@@ -202,7 +202,10 @@ async function poll(){
   if(j.status==="error"){ document.getElementById("progress").style.display="none";
     const e=document.getElementById("error"); e.style.display="block"; e.textContent="Fehler: "+(j.error||"unbekannt"); return; }
   fill.style.width=(j.progress||0)+"%";
-  stage.textContent=j.stage+" ("+Math.round(j.progress||0)+"%)";
+  if(j.status==="queued" && j.queue_pos>0)
+    stage.textContent="In Warteschlange — Position "+j.queue_pos;
+  else
+    stage.textContent=j.stage+" ("+Math.round(j.progress||0)+"%)";
   document.getElementById("threads").innerHTML=(j.threads||[]).map(t=>`${t.label}: ${t.pct}% · ${t.fps} fps`+(t.eta?` · ETA ${t.eta}`:"")).join("<br>");
   document.getElementById("pause").style.display  = (j.status==="running")?"inline-block":"none";
   document.getElementById("resume").style.display = (j.status==="paused") ?"inline-block":"none";

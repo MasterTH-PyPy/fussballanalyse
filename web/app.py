@@ -80,11 +80,53 @@ def save_presets(pr):
 
 
 PRESETS = load_presets()
-NUM_GPUS = max(1, int(os.environ.get("NUM_GPUS", "2")))   # alle GPUs nutzen
+NUM_GPUS = max(1, int(os.environ.get("NUM_GPUS", "2")))        # vorhandene GPUs
+SLOTS_PER_GPU = max(1, int(os.environ.get("SLOTS_PER_GPU", "2")))  # Streams je GPU
+TOTAL_SLOTS = NUM_GPUS * SLOTS_PER_GPU                         # gleichzeitige Tracker-Läufe
 
 jobs = {}        # analysis-id -> job dict (hat match_id)
 matches = {}     # match-id -> match dict
 jobq = queue.Queue()
+
+# GPU-Slot-Scheduler: jede GPU trägt SLOTS_PER_GPU gleichzeitige Streams.
+# Ein Spiel ohne Split belegt 1 Slot, mit Halbzeit-Split 2 Slots. Mehr Spiele
+# als Slots warten in der Reihenfolge ihres Eingangs.
+_slot_cond = threading.Condition()
+_gpu_cap = {g: SLOTS_PER_GPU for g in range(NUM_GPUS)}
+
+
+def acquire_slots(n):
+    """Blockiert, bis n Streams frei sind; gibt die GPU-IDs zurück (lastverteilt)."""
+    n = max(1, min(n, TOTAL_SLOTS))
+    with _slot_cond:
+        while sum(_gpu_cap.values()) < n:
+            _slot_cond.wait()
+        taken = []
+        for _ in range(n):
+            g = max(_gpu_cap, key=lambda k: _gpu_cap[k])   # GPU mit meiste freie Kapazität
+            _gpu_cap[g] -= 1
+            taken.append(g)
+    return taken
+
+
+def release_slots(ids):
+    with _slot_cond:
+        for g in ids:
+            _gpu_cap[g] = min(SLOTS_PER_GPU, _gpu_cap[g] + 1)
+        _slot_cond.notify_all()
+
+
+def queue_position(job):
+    """1-basierte Position eines wartenden Jobs; 0, wenn nicht in der Warteschlange."""
+    if job.get("status") != "queued":
+        return 0
+    created = job.get("created", 0)
+    ahead = sum(1 for j in jobs.values()
+                if j.get("status") == "queued" and j.get("created", 0) < created)
+    return ahead + 1
+
+
+app.jinja_env.globals["queue_position"] = queue_position
 PCT_RE = re.compile(r"(\d+(?:\.\d+)?)%")
 FPS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*fps")
 ETA_RE = re.compile(r"ETA\s+(\d+:\d+(?::\d+)?)")
@@ -342,12 +384,16 @@ def run_job(job):
     stem = str(Path(job["video"]).with_suffix(""))
     job["_prog"], job["_fps"], job["_eta"], job["_label"], job["_procs"] = {}, {}, {}, {}, {}
     job["preview"] = []
+    split = job.get("split") and job.get("has_ht")
+    gpus = acquire_slots(2 if split else 1)          # wartet, bis Streams frei sind
     try:
         save_job_meta(job)
         threading.Thread(target=preview_loop, args=(job, stem), daemon=True).start()
-        if job.get("split") and job.get("has_ht"):
+        if split:
+            g1, g2 = gpus[0], (gpus[1] if len(gpus) > 1 else gpus[0])
+            job["gpu_id"], job["gpu_id2"] = g1, g2
             job["status"], job["stage"] = "running", "Analysiere: beide Halbzeiten (parallel)"
-            res = _parallel([(1, job["gpu_id"], "h1"), (2, job["gpu_id2"], "h2")], job)
+            res = _parallel([(1, g1, "h1"), (2, g2, "h2")], job)
             if any(rc != 0 for rc in res.values()):
                 raise RuntimeError("Analyse einer Halbzeit fehlgeschlagen — siehe Server-Log.")
             job["stage"], job["progress"] = "Highlights filtern", 85.0
@@ -371,8 +417,9 @@ def run_job(job):
             job["highlights"], job["ball_pct"] = hls, None
             job["actions"], job["action_counts"] = acts, counts
         else:
+            job["gpu_id"] = gpus[0]
             job["status"], job["stage"] = "running", "Analysiere: Tracking (GPU)"
-            res = _parallel([(None, job["gpu_id"], "h1")], job)
+            res = _parallel([(None, gpus[0], "h1")], job)
             if res["h1"] != 0:
                 raise RuntimeError("Analyse (tracker_core) fehlgeschlagen — siehe Server-Log.")
             job["stage"], job["progress"] = "Highlights filtern", 85.0
@@ -383,6 +430,8 @@ def run_job(job):
         job["progress"], job["stage"], job["status"] = 100.0, "Fertig", "done"
     except Exception as e:
         job["status"], job["error"] = "error", str(e)
+    finally:
+        release_slots(gpus)
 
 
 def worker():
@@ -394,7 +443,8 @@ def worker():
             jobq.task_done()
 
 
-threading.Thread(target=worker, daemon=True).start()
+for _ in range(TOTAL_SLOTS):            # so viele Worker wie Streams -> echte Parallelität
+    threading.Thread(target=worker, daemon=True).start()
 
 
 def _signal_job(job, sig):
@@ -1248,7 +1298,7 @@ def api_job(jid):
                     "model": job.get("model"), "marks": marks_sec, "user_hl": user_hl,
                     "preset": PRESET_LABELS.get(job.get("preset"), job.get("preset") or ""),
                     "actions": job.get("actions", []), "action_counts": job.get("action_counts", {}),
-                    "preview": job.get("preview", [])})
+                    "queue_pos": queue_position(job), "preview": job.get("preview", [])})
 
 
 @app.route("/api/tracks/<jid>")

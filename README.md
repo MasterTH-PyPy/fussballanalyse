@@ -255,12 +255,19 @@ aus) und anklickbare Highlight-/Marker-Zeitpunkte im Ergebnisvideo.
 **Login & Rollen:** Beim ersten Start wird das Admin-Konto angelegt. Rollen:
 `admin` (Nutzer/Rollen verwalten + alles sehen), `analyst` (analysieren, eigene +
 freigegebene Spiele), `viewer` (nur freigegebene ansehen). Spiele haben einen
-Besitzer und lassen sich für andere freigeben. Jobs laufen über einen Worker
-nacheinander (serverseitig — Browser kann zu).
+Besitzer und lassen sich für andere freigeben.
+
+**Parallelität / Spieltag:** Analysen laufen serverseitig (Browser kann zu) über
+einen GPU-Slot-Scheduler: jede GPU trägt `SLOTS_PER_GPU` gleichzeitige Streams
+(Standard 2), insgesamt also `NUM_GPUS * SLOTS_PER_GPU` parallele Tracker-Läufe
+(2 GPUs × 2 = 4). Ein Spiel ohne Halbzeit-Split belegt 1 Slot, mit Split 2 Slots.
+Kommen am Spieltag mehr Spiele rein als Slots, werden sie in Eingangsreihenfolge
+abgearbeitet; die Analyse-/Spielseite zeigt die Warteschlangen-Position. Werte in
+`.env` setzen (`NUM_GPUS`, `SLOTS_PER_GPU`).
 
 ## Roadmap
 
 - **Phase 1 — GPU-Kern (erledigt):** Detection + Tracking auf der B60 via OpenVINO, Benchmark, Timeline-Picker, einstellbares Spielformat.
 - **Phase 2 — Team-Klassifikation:** Heim/Gast/Torwart/Schiri per Embedding-Clustering statt HSV.
 - **Phase 3 — Event-Erkennung (erweitert):** `events.py` filtert Highlight-Kandidaten aus Ball + Spielerverteilung; `actions.py` leitet Pässe (Ballbesitzwechsel) und Schüsse (Balltrajektorie Richtung Tor) ab. Offen: Teamzuordnung (Trikot/Seite), echtes Aktionsmodell, Feldkalibrierung.
-- **Phase 4 — Web-Oberfläche (erste Stufe erledigt):** Flask + Docker, Upload → Analyse → Highlights im Browser, Job-Queue. Ausbau: Marken im Browser, Multi-GPU-Worker, Team-Ansicht.
+- **Phase 4 — Web-Oberfläche (erweitert):** Flask + Docker, Upload → Analyse → Highlights/Aktionen im Browser, Rollen/Freigaben, Marker + Vollbild, technischer Bericht, GPU-Slot-Scheduler (mehrere Spiele parallel, Warteschlange am Spieltag). Offen: Team-Ansicht/Live-Streaming, Phase-2-Teamklassifikation.
