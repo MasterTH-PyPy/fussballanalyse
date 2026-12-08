@@ -19,6 +19,7 @@
     {% if m.team %}{{ m.team }} · {% endif %}{{ m.players_per_team }}v{{ m.players_per_team }}{% if m.side_home %} · Heim startet {{ m.side_home }}{% endif %}
     · Besitzer {{ m.owner or '—' }}
   </p>
+  {% if m.video %}<p><a href="/match/{{ m.id }}/report" class="markchip">📊 Technischer Bericht</a></p>{% endif %}
 
   {% if can_edit %}
   <details class="box">

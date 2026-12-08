@@ -17,6 +17,7 @@ import re
 import signal
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -29,6 +30,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))          # für events/actions-Import (liegen im Projektroot)
+import events as events_mod             # noqa: E402  (Intensitätskurve für den Bericht)
 DATA = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
 
@@ -769,6 +772,115 @@ def match_page(mid):
                            my_hl=my_hl, others=others,
                            share_players=share_players, share_groups=share_groups,
                            share_trainers=share_trainers)
+
+
+REPORT_MARKERS = ("linkes Tor", "rechtes Tor", "Chance", "Ecke", "Freistoß", "Elfmeter",
+                  "Foul", "Gelbe Karte", "Rote Karte", "Abseits", "Parade", "Sonstiges")
+
+
+def _intensity_series(job, n=140):
+    """Geglättete Intensitätskurve aus der Analyse-JSONL (wie events.py), auf 0..1 normiert."""
+    if not job:
+        return []
+    stem = str(Path(job["video"]).with_suffix(""))
+    files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
+             if job.get("split") and job.get("has_ht") else [stem + "_analysis.jsonl"])
+    series = []
+    for fp in files:
+        if not Path(fp).exists():
+            continue
+        try:
+            meta, frames = events_mod.load(fp)
+            if len(frames) < 2:
+                continue
+            s = events_mod.compute_interest(meta, frames)
+            dt = (frames[-1]["t"] - frames[0]["t"]) / max(1, len(frames) - 1)
+            win = max(1, int(events_mod.SMOOTH_SEC / dt)) if dt > 0 else 5
+            sm = events_mod.smooth(s, win)
+            series += [(s[i]["t"], sm[i]) for i in range(len(s))]
+        except Exception:
+            continue
+    series.sort(key=lambda x: x[0])
+    if not series:
+        return []
+    step = max(1, len(series) // n)
+    pts = series[::step]
+    mx = max((v for _, v in pts), default=1.0) or 1.0
+    return [{"t": round(t, 1), "v": round(v / mx, 3)} for t, v in pts]
+
+
+def build_report(m):
+    uh = m.get("user_highlights", {})
+    markers = []
+    for user, lst in uh.items():
+        for h in lst:
+            markers.append({"t": h["t"], "type": h["type"], "user": user,
+                            "team": goal_team(m, h["t"], h["type"])})
+    markers.sort(key=lambda x: x["t"])
+    counts = {k: 0 for k in REPORT_MARKERS}
+    for mk in markers:
+        if mk["type"] in counts:
+            counts[mk["type"]] += 1
+    goals = [g for g in markers if g["type"] in ("linkes Tor", "rechtes Tor")]
+    tore_home = sum(1 for g in goals if g["team"] == m.get("home"))
+    tore_away = sum(1 for g in goals if g["team"] == m.get("away"))
+
+    done = [j for j in match_analyses(m["id"]) if j.get("status") == "done"]
+    job = done[0] if done else None
+    acts = job.get("actions", []) if job else []
+    shots = sum(1 for a in acts if a.get("type", "").startswith(("Schuss", "Torschuss")))
+    on_target = sum(1 for a in acts if a.get("type", "").startswith("Torschuss"))
+    passes = ((job.get("action_counts") or {}).get("Pässe gesamt", 0)) if job else 0
+    conv = round(100 * len(goals) / shots) if shots else None
+    acc = round(100 * on_target / shots) if shots else None
+
+    fps = m.get("fps") or 25.0
+    mk = m.get("marks") or {}
+    t0 = (mk.get("start") or 0) / fps
+    t1 = (mk.get("end") if mk.get("end") is not None else (m.get("total") or 0)) / fps
+    span = (t1 - t0) if t1 > t0 else max((x["t"] for x in markers), default=1.0) or 1.0
+
+    def pct(t):
+        return max(0.0, min(100.0, (t - t0) / span * 100))
+
+    timeline = [{"pct": round(pct(x["t"]), 2), "type": x["type"], "team": x["team"] or "",
+                 "t": x["t"], "goal": x["type"] in ("linkes Tor", "rechtes Tor"), "shot": False}
+                for x in markers]
+    for a in acts:
+        if a.get("type", "").startswith(("Schuss", "Torschuss")):
+            timeline.append({"pct": round(pct(a["t"]), 2), "type": a["type"], "team": "",
+                             "t": a["t"], "goal": False, "shot": True})
+    timeline.sort(key=lambda x: x["t"])
+
+    curve = [{"x": round(pct(p["t"]), 2), "y": p["v"]} for p in _intensity_series(job)]
+    if curve:
+        line_path = "M " + " L ".join(f"{p['x']:.2f} {(1 - p['y']) * 100:.2f}" for p in curve)
+        area_path = (f"M {curve[0]['x']:.2f} 100 L "
+                     + " L ".join(f"{p['x']:.2f} {(1 - p['y']) * 100:.2f}" for p in curve)
+                     + f" L {curve[-1]['x']:.2f} 100 Z")
+    else:
+        line_path = area_path = ""
+
+    return {
+        "counts": counts, "marker_order": REPORT_MARKERS,
+        "tore": len(goals), "tore_home": tore_home, "tore_away": tore_away,
+        "chancen": counts.get("Chance", 0), "ecken": counts.get("Ecke", 0),
+        "fouls": counts.get("Foul", 0), "paraden": counts.get("Parade", 0),
+        "vorlagen": None,  # Assists: ohne Teamzuordnung der Pässe (noch) nicht ableitbar
+        "shots": shots, "on_target": on_target, "passes": passes,
+        "conv": conv, "acc": acc, "has_analysis": job is not None,
+        "n_markers": len(markers), "timeline": timeline,
+        "line_path": line_path, "area_path": area_path,
+    }
+
+
+@app.route("/match/<mid>/report")
+def match_report(mid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_view(m))
+    return render_template("report.html", m=m, r=build_report(m))
 
 
 @app.route("/match/<mid>/video")

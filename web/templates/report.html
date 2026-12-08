@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Technischer Bericht — {{ m.home }} vs {{ m.away }}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">⚽ Fußball<b>analyse</b></div>
+  <div class="right"><a href="/match/{{ m.id }}">← {{ m.home }} vs {{ m.away }}</a></div>
+</div>
+
+<div class="wrap" style="max-width:820px">
+  <h1 style="text-align:center;margin-bottom:.2rem">Technischer Bericht</h1>
+  <p class="meta" style="text-align:center">
+    <b>{{ m.home }}</b> {{ m.score or '—' }} <b>{{ m.away }}</b>
+    {% if m.date %} · {{ m.date }}{% endif %}{% if m.team %} · {{ m.team }}{% endif %}
+  </p>
+
+  <!-- Kennzahl-Kacheln -->
+  <div class="tiles">
+    <div class="tile"><div class="n" style="color:#22c55e">{{ r.tore }}</div><div>Tore</div></div>
+    <div class="tile"><div class="n" style="color:#3b82f6">{{ r.shots }}</div><div>Schüsse (erkannt)</div></div>
+    <div class="tile"><div class="n" style="color:#14b8a6">{{ r.chancen }}</div><div>Chancen</div></div>
+    <div class="tile"><div class="n" style="color:#a78bfa">{{ r.passes }}</div><div>Pässe (erkannt)</div></div>
+    <div class="tile"><div class="n" style="color:#f59e0b">{{ r.paraden }}</div><div>Paraden</div></div>
+    <div class="tile"><div class="n" style="color:#ef4444">{{ r.fouls }}</div><div>Fouls</div></div>
+  </div>
+
+  <!-- Intensitätskurve + Marken -->
+  <div class="box">
+    <strong>Rhythmus / Intensität</strong>
+    {% if r.line_path %}
+    <div class="rchart">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="rcurve">
+        <path d="{{ r.area_path }}" class="area"/>
+        <path d="{{ r.line_path }}" class="line" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <div class="flags">
+        {% for f in r.timeline %}
+        <span class="flag {{ 'goal' if f.goal else ('shot' if f.shot else 'mk') }}" style="left:{{ f.pct }}%"
+              title="{{ f.type }}{% if f.team %} — {{ f.team }}{% endif %} · {{ '%02d:%02d'|format((f.t//60)|int,(f.t%60)|int) }}">{% if f.goal %}⚽{% endif %}</span>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="axis"><span>Anpfiff</span><span>Spielende</span></div>
+    <p class="legend">Kurve = Spielintensität (Ballnähe Tor + Spielerdichte). Marken: ⚽ Tor · orange = erkannter Schuss · grün = gesetzter Marker. Zeiger für Details.</p>
+    {% else %}
+    <p class="hint">Noch keine Analyse vorhanden — die Intensitätskurve erscheint nach der ersten Analyse.
+      Die Marken unten stammen aus den gesetzten Markern.</p>
+    {% if r.timeline %}
+    <div class="rchart noanalyse">
+      <div class="flags">
+        {% for f in r.timeline %}
+        <span class="flag {{ 'goal' if f.goal else ('shot' if f.shot else 'mk') }}" style="left:{{ f.pct }}%"
+              title="{{ f.type }}{% if f.team %} — {{ f.team }}{% endif %} · {{ '%02d:%02d'|format((f.t//60)|int,(f.t%60)|int) }}">{% if f.goal %}⚽{% endif %}</span>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="axis"><span>Anpfiff</span><span>Spielende</span></div>
+    {% endif %}
+    {% endif %}
+  </div>
+
+  <!-- Angriff -->
+  <div class="box">
+    <strong style="color:#f59e0b">Angriff</strong>
+    <div class="rings">
+      <div class="ringwrap">
+        <div class="ring" style="--p:{{ r.conv or 0 }}"><div class="ring-in">{{ (r.conv ~ '%') if r.conv is not none else '—' }}</div></div>
+        <div class="rl">Schussverwertung<br><span class="hint">{{ r.tore }} Tore / {{ r.shots }} Schüsse</span></div>
+      </div>
+      <div class="ringwrap">
+        <div class="ring" style="--p:{{ r.acc or 0 }}"><div class="ring-in">{{ (r.acc ~ '%') if r.acc is not none else '—' }}</div></div>
+        <div class="rl">Schussgenauigkeit<br><span class="hint">{{ r.on_target }} aufs Tor / {{ r.shots }} Schüsse</span></div>
+      </div>
+    </div>
+    {% if not r.has_analysis %}<p class="hint">Schuss-Quoten brauchen eine Analyse (erkennt die Schüsse).</p>{% endif %}
+  </div>
+
+  <!-- Verteidigung -->
+  <div class="box">
+    <strong style="color:#eab308">Verteidigung</strong>
+    <div class="tiles" style="margin-top:.5rem">
+      <div class="tile"><div class="n" style="color:#eab308">{{ r.paraden }}</div><div>Paraden</div></div>
+      <div class="tile"><div class="n" style="color:#eab308">{{ r.fouls }}</div><div>Fouls</div></div>
+      <div class="tile"><div class="n" style="color:#eab308">{{ r.ecken }}</div><div>Ecken</div></div>
+    </div>
+  </div>
+
+  <!-- Volle Marker-Zählung -->
+  <div class="box">
+    <strong>Gesetzte Marker ({{ r.n_markers }})</strong>
+    <table style="margin-top:.5rem">
+      <tr><th>Typ</th><th style="text-align:right">Anzahl</th></tr>
+      {% for k in r.marker_order %}{% if r.counts[k] %}
+      <tr><td>{{ k }}{% if k in ('linkes Tor','rechtes Tor') and (r.tore_home or r.tore_away) %}{% endif %}</td>
+          <td style="text-align:right">{{ r.counts[k] }}</td></tr>
+      {% endif %}{% endfor %}
+      {% if r.tore %}
+      <tr><td class="hint" style="padding-left:1rem">davon {{ m.home }} / {{ m.away }} / unklar</td>
+          <td style="text-align:right" class="hint">{{ r.tore_home }} / {{ r.tore_away }} / {{ r.tore - r.tore_home - r.tore_away }}</td></tr>
+      {% endif %}
+      {% if r.n_markers == 0 %}<tr><td colspan="2" class="hint">Noch keine Marker gesetzt.</td></tr>{% endif %}
+    </table>
+  </div>
+
+  <p class="legend">
+    Quellen: Zählungen aus den im Spiel gesetzten Markern (aller Nutzer); Schüsse/Pässe aus der jüngsten Analyse
+    (Heuristik). Team-Zuordnung der Tore über „Heim verteidigt links/rechts" + Halbzeit. Paraden, Fouls, Ecken,
+    Vorlagen beruhen auf manuell gesetzten Markern — nichts davon ist erfunden. Für belastbare Zahlen Marker
+    vollständig setzen.
+  </p>
+</div>
+</body>
+</html>
