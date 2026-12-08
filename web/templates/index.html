@@ -28,7 +28,9 @@
 <div class="wrap">
   <h1>⚽ Fußballanalyse — Spiel hochladen</h1>
   <p style="font-size:.85rem; color:#999; margin-top:-.5rem;">
-    angemeldet als {{ session.user }} · <a href="/logout">abmelden</a></p>
+    angemeldet als {{ session.user }}{% if is_admin %} · <a href="/admin">Admin</a>{% endif %} · <a href="/logout">abmelden</a></p>
+
+  {% if can_analyze %}
   <form action="/upload" method="post" enctype="multipart/form-data">
     <label>Spielvideo</label>
     <input type="file" name="video" accept="video/*" required>
@@ -58,28 +60,33 @@
     <button type="submit" id="go">Weiter → Marker setzen</button>
   </form>
   <div id="status" style="margin-top:1rem; color:#9ad;"></div>
+  {% else %}
+  <p style="color:#999;">Du hast keine Analyse-Berechtigung (Rolle „viewer"). Unten erscheinen die für dich freigegebenen Analysen.</p>
+  {% endif %}
 
   {% if jobs %}
   <table>
-    <tr><th>Spiel</th><th>Status</th><th></th><th></th></tr>
+    <tr><th>Spiel</th><th>Besitzer</th><th>Status</th><th></th><th></th></tr>
     {% for j in jobs %}
     <tr>
       <td>{{ j.filename }}</td>
+      <td style="color:#999">{{ j.owner or '—' }}</td>
       <td>{{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}</td>
       <td><a href="/job/{{ j.id }}">öffnen →</a></td>
-      <td><form method="post" action="/delete/{{ j.id }}" style="margin:0"
+      <td>{% if is_admin or j.owner == me %}
+          <form method="post" action="/delete/{{ j.id }}" style="margin:0"
                 onsubmit="return confirm('Spiel und alle Dateien löschen?')">
-            <button class="del">löschen</button></form></td>
+            <button class="del">löschen</button></form>{% endif %}</td>
     </tr>
     {% endfor %}
   </table>
   {% endif %}
 </div>
 <script>
-  const f = document.querySelector("form");
+  const f = document.querySelector('form[action="/upload"]');
   const go = document.getElementById("go");
   const st = document.getElementById("status");
-  f.addEventListener("submit", () => {
+  if (f) f.addEventListener("submit", () => {
     go.disabled = true;
     go.textContent = "Lädt hoch …";
     st.textContent = "Video wird hochgeladen — bei großen Dateien dauert das einen Moment. Danach kommt der Marker-Schritt. Bitte nicht neu laden.";

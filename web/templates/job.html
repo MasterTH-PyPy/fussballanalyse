@@ -44,12 +44,30 @@
   .markchip { background:#223; color:#bcd; border:1px solid #2e4a63; border-radius:12px;
               padding:.2rem .6rem; margin:0 .2rem; cursor:pointer; font-variant-numeric:tabular-nums; }
   .markchip:hover { background:#2a3a52; }
+  .share { margin:.3rem 0 .6rem; background:#1b1b1b; border:1px solid #2a2a2a; border-radius:8px; padding:.6rem .8rem; font-size:.9rem; }
+  .share-row { display:flex; gap:.9rem; flex-wrap:wrap; margin:.4rem 0; color:#ccc; }
+  .share button { background:#1e7a46; color:#fff; border:0; border-radius:6px; padding:.35rem .8rem; cursor:pointer; margin-top:.3rem; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <a class="back" href="/">← neues Spiel</a>
   <h1>{{ job.filename }}</h1>
+
+  <div class="share">
+    <span class="info">Besitzer: {{ owner or '—' }}</span>
+    {% if can_share and all_users %}
+    <form method="post" action="/job/{{ job.id }}/share">
+      <strong>Freigeben für</strong>
+      <div class="share-row">
+        {% for u in all_users %}{% if u != owner %}
+        <label><input type="checkbox" name="shared" value="{{ u }}" {{ 'checked' if u in shared }}> {{ u }}</label>
+        {% endif %}{% endfor %}
+      </div>
+      <button type="submit">Freigabe speichern</button>
+    </form>
+    {% endif %}
+  </div>
 
   <div id="progress">
     <div class="bar"><div id="fill"></div></div>
@@ -199,7 +217,7 @@ async function poll(){
   fill.style.width=(j.progress||0)+"%";
   stage.textContent=j.stage+" ("+Math.round(j.progress||0)+"%)";
   document.getElementById("threads").innerHTML =
-    (j.threads||[]).map(t=>`${t.label}: ${t.pct}% · ${t.fps} fps`).join("<br>");
+    (j.threads||[]).map(t=>`${t.label}: ${t.pct}% · ${t.fps} fps`+(t.eta?` · ETA ${t.eta}`:"")).join("<br>");
   document.getElementById("pause").style.display  = (j.status==="running") ? "inline-block" : "none";
   document.getElementById("resume").style.display = (j.status==="paused")  ? "inline-block" : "none";
   if (j.status==="done"){ showResult(j); return; }

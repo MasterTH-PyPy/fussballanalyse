@@ -36,17 +36,42 @@ app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024 * 1024  # 8 GB
 app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(32)
 
 USERS_FILE = DATA / "users.json"
+ROLES = ("admin", "analyst", "viewer")
+ANALYZE_EP = {"upload", "setup_page", "start", "reanalyze"}
+VIEW_EP = {"job_page", "api_job", "video", "api_tracks", "job_share"}
 
 
 def load_users():
     try:
-        return json.loads(USERS_FILE.read_text(encoding="utf-8"))
+        raw = json.loads(USERS_FILE.read_text(encoding="utf-8"))
     except Exception:
         return {}
+    # Abwärtskompatibel: altes Format {name: hash} -> {name: {hash, role:admin}}
+    return {k: ({"hash": v, "role": "admin"} if isinstance(v, str) else v) for k, v in raw.items()}
 
 
 def save_users(u):
     USERS_FILE.write_text(json.dumps(u, indent=2), encoding="utf-8")
+
+
+def cur():
+    return session.get("user")
+
+
+def role_of(name):
+    return (load_users().get(name) or {}).get("role", "viewer")
+
+
+def is_admin():
+    return role_of(cur()) == "admin"
+
+
+def can_analyze():
+    return role_of(cur()) in ("admin", "analyst")
+
+
+def can_view(job):
+    return is_admin() or cur() == job.get("owner") or cur() in (job.get("shared") or [])
 
 
 @app.before_request
@@ -58,11 +83,21 @@ def require_login():
         return redirect(url_for("first_run"))
     if "user" not in session:
         return redirect(url_for("login"))
+    # Rollen-/Zugriffsprüfung
+    if ep.startswith("admin") and not is_admin():
+        abort(403, "Nur Admin darf Nutzer verwalten.")
+    if ep in ANALYZE_EP and not can_analyze():
+        abort(403, "Keine Berechtigung zum Analysieren.")
+    if ep in VIEW_EP:
+        job = jobs.get((request.view_args or {}).get("jid"))
+        if job and not can_view(job):
+            abort(403, "Kein Zugriff auf diese Analyse.")
 
 jobs = {}
 jobq = queue.Queue()
 PCT_RE = re.compile(r"(\d+(?:\.\d+)?)%")
 FPS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*fps")
+ETA_RE = re.compile(r"ETA\s+(\d+:\d+(?::\d+)?)")
 
 
 def video_meta(path):
@@ -101,6 +136,9 @@ def _run_tracker(job, half, gpu, slot):
         fh = FPS_RE.findall(buf)
         if fh:
             job["_fps"][slot] = float(fh[-1])
+        eh = ETA_RE.findall(buf)
+        if eh:
+            job["_eta"][slot] = eh[-1]
         buf = buf[-200:]
     proc.wait()
     return proc.returncode
@@ -119,6 +157,7 @@ def _parallel(tasks, job):
     for half, gpu, slot in tasks:
         job["_prog"][slot] = 0.0
         job["_fps"][slot] = 0.0
+        job["_eta"][slot] = ""
         job["_label"][slot] = f"HZ{half} · GPU {gpu}" if half else f"GPU {gpu}"
     res = {}
     threads = []
@@ -135,15 +174,21 @@ def _parallel(tasks, job):
     return res
 
 
+def save_job_meta(job):
+    """Lauf-Metadaten als <stem>_job.json sichern (ueberlebt Neustart)."""
+    stem = str(Path(job["video"]).with_suffix(""))
+    Path(stem + "_job.json").write_text(json.dumps({
+        "model": job.get("model", ""), "players_per_team": job.get("players_per_team", 0),
+        "fps_step": job.get("fps_step", 1), "split": job.get("split", False),
+        "owner": job.get("owner", ""), "shared": job.get("shared", []),
+    }), encoding="utf-8")
+
+
 def run_job(job):
     stem = str(Path(job["video"]).with_suffix(""))
-    job["_prog"], job["_fps"], job["_label"], job["_procs"] = {}, {}, {}, {}
+    job["_prog"], job["_fps"], job["_eta"], job["_label"], job["_procs"] = {}, {}, {}, {}, {}
     try:
-        # Lauf-Metadaten sichern (ueberlebt Neustart, fuer Modell-Anzeige)
-        Path(stem + "_job.json").write_text(json.dumps({
-            "model": job["model"], "players_per_team": job["players_per_team"],
-            "fps_step": job["fps_step"], "split": job.get("split", False),
-        }), encoding="utf-8")
+        save_job_meta(job)
         if job.get("split") and job.get("has_ht"):
             job["status"], job["stage"] = "running", "Analysiere: beide Halbzeiten (parallel, 2 GPUs)"
             res = _parallel([(1, job["gpu_id"], "h1"), (2, job["gpu_id2"], "h2")], job)
@@ -251,6 +296,7 @@ def rebuild_jobs_from_disk():
             "highlights": [], "ball_pct": None, "error": None,
             "created": p.stat().st_mtime, "split": jm.get("split", split),
             "has_ht": split, "marks": mk,
+            "owner": jm.get("owner", ""), "shared": jm.get("shared", []),
         }
         try:
             if split:
@@ -284,7 +330,7 @@ def first_run():
         u = request.form.get("username", "").strip()
         p = request.form.get("password", "")
         if u and len(p) >= 6:
-            save_users({u: generate_password_hash(p)})
+            save_users({u: {"hash": generate_password_hash(p), "role": "admin"}})
             session["user"] = u
             return redirect(url_for("index"))
         return render_template("login.html", first=True,
@@ -298,7 +344,7 @@ def login():
         u = request.form.get("username", "").strip()
         p = request.form.get("password", "")
         users = load_users()
-        if u in users and check_password_hash(users[u], p):
+        if u in users and check_password_hash(users[u]["hash"], p):
             session["user"] = u
             return redirect(url_for("index"))
         return render_template("login.html", err="Login fehlgeschlagen.")
@@ -311,10 +357,64 @@ def logout():
     return redirect(url_for("login"))
 
 
+@app.route("/admin")
+def admin():
+    return render_template("admin.html", users=load_users(), me=session.get("user"), roles=ROLES)
+
+
+@app.route("/admin/add", methods=["POST"])
+def admin_add():
+    u = request.form.get("username", "").strip()
+    p = request.form.get("password", "")
+    role = request.form.get("role", "analyst")
+    users = load_users()
+    if u and len(p) >= 6 and u not in users and role in ROLES:
+        users[u] = {"hash": generate_password_hash(p), "role": role}
+        save_users(users)
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/role", methods=["POST"])
+def admin_role():
+    u = request.form.get("username", "")
+    role = request.form.get("role", "")
+    users = load_users()
+    if u in users and role in ROLES:
+        users[u]["role"] = role
+        save_users(users)
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/delete", methods=["POST"])
+def admin_delete():
+    u = request.form.get("username", "")
+    users = load_users()
+    if u in users and len(users) > 1:        # nie den letzten Account löschen
+        users.pop(u)
+        save_users(users)
+        if u == session.get("user"):         # sich selbst gelöscht -> ausloggen
+            session.pop("user", None)
+            return redirect(url_for("login"))
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/password", methods=["POST"])
+def admin_password():
+    me = session.get("user")
+    p = request.form.get("password", "")
+    users = load_users()
+    if me in users and len(p) >= 6:
+        users[me]["hash"] = generate_password_hash(p)
+        save_users(users)
+    return redirect(url_for("admin"))
+
+
 @app.route("/")
 def index():
-    recent = sorted(jobs.values(), key=lambda j: j["created"], reverse=True)[:10]
-    return render_template("index.html", jobs=recent)
+    visible = [j for j in jobs.values() if can_view(j)]
+    recent = sorted(visible, key=lambda j: j["created"], reverse=True)[:10]
+    return render_template("index.html", jobs=recent, me=cur(),
+                           can_analyze=can_analyze(), is_admin=is_admin())
 
 
 @app.route("/upload", methods=["POST"])
@@ -336,6 +436,7 @@ def upload():
         "fps_step": int(request.form.get("fps_step", 2)),
         "gpu_id": int(request.form.get("gpu_id", 0)),
         "top": int(request.form.get("top", 12)),
+        "owner": cur(), "shared": [],
         "status": "setup", "stage": "Marker setzen", "progress": 0.0,
         "highlights": [], "error": None, "created": time.time(),
     }
@@ -416,9 +517,13 @@ def resume(jid):
 
 @app.route("/delete/<jid>", methods=["POST"])
 def delete(jid):
-    job = jobs.pop(jid, None)
-    if job:
-        delete_job_files(job)
+    job = jobs.get(jid)
+    if not job:
+        return redirect(url_for("index"))
+    if not (is_admin() or cur() == job.get("owner")):
+        abort(403)
+    jobs.pop(jid, None)
+    delete_job_files(job)
     return redirect(url_for("index"))
 
 
@@ -459,7 +564,7 @@ def reanalyze(jid):
         "top": old.get("top") or 12,
         "split": bool(request.form.get("split")),
         "has_ht": marks.get("ht_start") is not None and marks.get("ht_end") is not None,
-        "marks": marks,
+        "marks": marks, "owner": cur(), "shared": [],
         "status": "queued", "stage": "In Warteschlange (Re-Analyse)", "progress": 0.0,
         "highlights": [], "ball_pct": None, "error": None, "created": time.time(),
     }
@@ -472,7 +577,22 @@ def job_page(jid):
     job = jobs.get(jid)
     if not job:
         abort(404)
-    return render_template("job.html", job=job)
+    return render_template("job.html", job=job, me=cur(),
+                           all_users=sorted(load_users().keys()),
+                           can_share=(is_admin() or cur() == job.get("owner")),
+                           shared=job.get("shared", []), owner=job.get("owner", ""))
+
+
+@app.route("/job/<jid>/share", methods=["POST"])
+def job_share(jid):
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    if not (is_admin() or cur() == job.get("owner")):
+        abort(403)
+    job["shared"] = request.form.getlist("shared")
+    save_job_meta(job)
+    return redirect(url_for("job_page", jid=jid))
 
 
 @app.route("/api/job/<jid>")
@@ -483,7 +603,8 @@ def api_job(jid):
     keys = ("id", "status", "stage", "progress", "highlights", "error", "filename")
     threads = [{"label": job.get("_label", {}).get(s, s),
                 "pct": round(job.get("_prog", {}).get(s, 0.0), 1),
-                "fps": round(job.get("_fps", {}).get(s, 0.0), 1)}
+                "fps": round(job.get("_fps", {}).get(s, 0.0), 1),
+                "eta": job.get("_eta", {}).get(s, "")}
                for s in job.get("_prog", {})]
     fps = job.get("fps") or 25.0
     mk = job.get("marks") or {}
