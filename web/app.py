@@ -37,7 +37,9 @@ app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024 * 1024  # 8 GB
 app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(32)
 
 USERS_FILE = DATA / "users.json"
-ROLES = ("admin", "analyst", "viewer")
+ROLES = ("admin", "trainer", "spieler")
+HIGHLIGHT_TYPES = ("Tor", "Chance", "Ecke", "Freistoß", "Elfmeter", "Foul",
+                   "Gelbe Karte", "Rote Karte", "Abseits", "Parade", "Sonstiges")
 FORMS = (7, 9, 11)
 TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
          "C-Jugend", "B-Jugend", "A-Jugend", "2. Mannschaft", "1. Mannschaft")
@@ -77,7 +79,7 @@ def is_admin():
 
 
 def can_analyze():
-    return role_of(cur()) in ("admin", "analyst")
+    return role_of(cur()) in ("admin", "trainer", "analyst")  # analyst = Alt-Rolle
 
 
 def can_view(obj):
@@ -272,7 +274,7 @@ def delete_prefix(prefix):
 def save_match_meta(m):
     keys = ("id", "home", "away", "score", "date", "time", "note", "players_per_team",
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
-            "owner", "shared", "created")
+            "user_highlights", "owner", "shared", "created")
     (DATA / f"{m['id']}_match.json").write_text(
         json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
 
@@ -300,6 +302,7 @@ def rebuild_from_disk():
             continue
         mid = m.get("id") or p.name.split("_", 1)[0]
         m.setdefault("marks", {})
+        m.setdefault("user_highlights", {})
         m.setdefault("shared", [])
         # Video-Pfad wiederfinden
         vids = [q for q in DATA.glob(mid + "_*") if q.suffix.lower() in
@@ -476,7 +479,7 @@ def match_new():
         "team": request.form.get("team", "").strip(),            # Altersklasse / Mannschaft
         "side_home": request.form.get("side_home", "").strip(),  # links|rechts|""
         "video": None, "filename": None, "fps": 0, "total": 0, "width": 0, "height": 0,
-        "marks": {}, "owner": cur(), "shared": [], "created": time.time(),
+        "marks": {}, "user_highlights": {}, "owner": cur(), "shared": [], "created": time.time(),
     }
     matches[mid] = m
     save_match_meta(m)
@@ -493,10 +496,18 @@ def match_page(mid):
     mk = m.get("marks") or {}
     marks_sec = {k: round(v / fps, 2) for k, v in mk.items()
                  if k in ("start", "ht_start", "ht_end", "end") and isinstance(v, (int, float))}
+    start_sec = round((mk.get("start") or 0) / fps, 2)
+    end_sec = round((mk.get("end") if mk.get("end") is not None else (m.get("total") or 0)) / fps, 2)
+    uh = m.get("user_highlights", {})
+    can_edit = is_admin() or cur() == m.get("owner")
+    my_hl = sorted(uh.get(cur(), []), key=lambda h: h["t"])
+    others = ({u: sorted(v, key=lambda h: h["t"]) for u, v in uh.items() if u != cur() and v}
+              if can_edit else {})
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
-                           can_edit=(is_admin() or cur() == m.get("owner")),
-                           can_analyze=can_analyze(), all_users=sorted(load_users().keys()),
-                           forms=FORMS, teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec)
+                           can_edit=can_edit, can_analyze=can_analyze(),
+                           all_users=sorted(load_users().keys()), forms=FORMS, teams=TEAMS,
+                           num_gpus=NUM_GPUS, marks_sec=marks_sec, hl_types=HIGHLIGHT_TYPES,
+                           start_sec=start_sec, end_sec=end_sec, my_hl=my_hl, others=others)
 
 
 @app.route("/match/<mid>/video")
@@ -506,6 +517,46 @@ def match_video(mid):
         abort(404)
     require(can_view(m))
     return send_file(m["video"], conditional=True)
+
+
+@app.route("/match/<mid>/hl/add", methods=["POST"])
+def hl_add(mid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_view(m))
+    typ = request.form.get("type", "")
+    if typ not in HIGHLIGHT_TYPES:
+        abort(400)
+    try:
+        t = float(request.form.get("t", "0"))
+    except ValueError:
+        t = 0.0
+    fps, mk = m.get("fps") or 25.0, m.get("marks") or {}
+    lo = (mk.get("start") or 0) / fps
+    hi = (mk.get("end") if mk.get("end") is not None else (m.get("total") or 0)) / fps
+    if hi > lo:
+        t = min(max(t, lo), hi)                    # nur im Spielfenster
+    m.setdefault("user_highlights", {}).setdefault(cur(), []).append({"t": round(t, 2), "type": typ})
+    save_match_meta(m)
+    return redirect(url_for("match_page", mid=mid))
+
+
+@app.route("/match/<mid>/hl/del", methods=["POST"])
+def hl_del(mid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_view(m))
+    try:
+        idx = int(request.form.get("idx", "-1"))
+    except ValueError:
+        idx = -1
+    lst = m.get("user_highlights", {}).get(cur(), [])
+    if 0 <= idx < len(lst):
+        lst.pop(idx)
+        save_match_meta(m)
+    return redirect(url_for("match_page", mid=mid))
 
 
 @app.route("/match/<mid>/edit", methods=["POST"])

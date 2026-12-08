@@ -62,8 +62,6 @@
     {% else %}<p class="hint">Noch kein Video hochgeladen.</p>{% endif %}
   {% else %}
 
-    {% if can_edit %}
-    <h2>Marker setzen</h2>
     <div class="box">
       <video id="player" controls src="/match/{{ m.id }}/video"></video>
       <div class="seek">
@@ -74,6 +72,9 @@
         <button type="button" data-d="10">+10s</button>
         <button type="button" data-d="60">+1min</button>
       </div>
+
+      {% if can_edit %}
+      <h3>Spiel-Marker (Start / Pause / Ende)</h3>
       <form action="/match/{{ m.id }}/marks" method="post">
         <div class="marks">
           <div class="mk"><b>① Spielstart <span class="val" id="l_start">—</span></b><br><button type="button" data-k="start">Hier</button></div>
@@ -85,8 +86,39 @@
         <input type="hidden" name="ht_end" id="ht_end"><input type="hidden" name="end" id="end">
         <button type="submit">Marker speichern</button>
       </form>
+      {% endif %}
+
+      <h3>Eigene Highlights <span class="hint">(nur zwischen Spielstart und Spielende)</span></h3>
+      <form id="hlform" action="/match/{{ m.id }}/hl/add" method="post" class="row" style="margin:.4rem 0">
+        <select name="type" style="width:auto">{% for t in hl_types %}<option>{{ t }}</option>{% endfor %}</select>
+        <input type="hidden" name="t" id="hlt">
+        <button type="submit">An aktueller Stelle setzen</button>
+      </form>
+      {% if my_hl %}
+      <ul class="items" id="myhl">
+        {% for h in my_hl %}
+        <li data-t="{{ h.t }}">
+          <span>{{ h.type }}</span>
+          <span><span class="t">{{ '%02d:%02d'|format((h.t//60)|int, (h.t%60)|int) }}</span>
+            <form method="post" action="/match/{{ m.id }}/hl/del" style="display:inline;margin-left:.6rem">
+              <input type="hidden" name="idx" value="{{ loop.index0 }}"><button class="del">×</button></form></span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}<p class="hint">Noch keine eigenen Highlights.</p>{% endif %}
+
+      {% if can_edit and others %}
+      <h3>Highlights anderer</h3>
+      {% for u, lst in others.items() %}
+      <div class="hint" style="margin-top:.4rem"><b>{{ u }}</b></div>
+      <ul class="items">
+        {% for h in lst %}<li data-t="{{ h.t }}"><span>{{ h.type }}</span><span class="t">{{ '%02d:%02d'|format((h.t//60)|int, (h.t%60)|int) }}</span></li>{% endfor %}
+      </ul>
+      {% endfor %}
+      {% endif %}
     </div>
 
+    {% if can_edit %}
     <h2>Neue Analyse</h2>
     <form class="box row" action="/match/{{ m.id }}/analyze" method="post">
       <span>Modell
@@ -147,6 +179,19 @@
       document.getElementById("l_"+k).textContent=mmss(t);
     });
   }
+
+  // Eigene Highlights: Zeit beim Absenden setzen (ins Spielfenster geklemmt), Klick springt an
+  const WIN=[{{ start_sec }}, {{ end_sec }}];
+  const hlform=document.getElementById("hlform");
+  if(hlform&&player){
+    hlform.addEventListener("submit",()=>{ let t=player.currentTime;
+      if(WIN[1]>WIN[0]) t=Math.min(Math.max(t,WIN[0]),WIN[1]);
+      document.getElementById("hlt").value=t.toFixed(2); });
+  }
+  document.querySelectorAll("li[data-t]").forEach(li=>li.addEventListener("click",(e)=>{
+    if(e.target.closest("form")) return;
+    if(player){ player.currentTime=+li.dataset.t; player.play(); }
+  }));
 
   const FORM_BY_TEAM={"Bambini":7,"G-Jugend":7,"F-Jugend":7,"E-Jugend":7,"D-Jugend":9,
     "C-Jugend":11,"B-Jugend":11,"A-Jugend":11,"2. Mannschaft":11,"1. Mannschaft":11};
