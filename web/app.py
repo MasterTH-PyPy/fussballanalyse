@@ -11,6 +11,8 @@ import json
 import os
 import queue
 import re
+import signal
+import shutil
 import subprocess
 import threading
 import time
@@ -32,6 +34,7 @@ app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024 * 1024  # 8 GB
 jobs = {}
 jobq = queue.Queue()
 PCT_RE = re.compile(r"(\d+(?:\.\d+)?)%")
+FPS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*fps")
 
 
 def video_meta(path):
@@ -55,8 +58,9 @@ def _run_tracker(job, half, gpu, slot):
            "--no-preview", "--progress"]
     if half:
         cmd += ["--half", str(half)]
-    proc = subprocess.Popen(cmd, cwd=str(DATA), text=True,
+    proc = subprocess.Popen(cmd, cwd=str(DATA), text=True, start_new_session=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    job["_procs"][slot] = proc
     buf = ""
     while True:
         chunk = proc.stdout.read(128)
@@ -66,7 +70,10 @@ def _run_tracker(job, half, gpu, slot):
         hits = PCT_RE.findall(buf)
         if hits:
             job["_prog"][slot] = float(hits[-1])
-        buf = buf[-80:]
+        fh = FPS_RE.findall(buf)
+        if fh:
+            job["_fps"][slot] = float(fh[-1])
+        buf = buf[-200:]
     proc.wait()
     return proc.returncode
 
@@ -81,8 +88,10 @@ def _run_events(stem, top):
 
 def _parallel(tasks, job):
     """tasks: Liste (half, gpu, slot). Läuft parallel, hält job['progress'] (0–80) aktuell."""
-    for _, _, slot in tasks:
+    for half, gpu, slot in tasks:
         job["_prog"][slot] = 0.0
+        job["_fps"][slot] = 0.0
+        job["_label"][slot] = f"HZ{half} · GPU {gpu}" if half else f"GPU {gpu}"
     res = {}
     threads = []
     for half, gpu, slot in tasks:
@@ -100,7 +109,7 @@ def _parallel(tasks, job):
 
 def run_job(job):
     stem = str(Path(job["video"]).with_suffix(""))
-    job["_prog"] = {}
+    job["_prog"], job["_fps"], job["_label"], job["_procs"] = {}, {}, {}, {}
     try:
         if job.get("split") and job.get("has_ht"):
             job["status"], job["stage"] = "running", "Analyse beide Halbzeiten (parallel, 2 GPUs)"
@@ -142,6 +151,32 @@ def worker():
 
 
 threading.Thread(target=worker, daemon=True).start()
+
+
+def delete_job_files(job):
+    """Alle Dateien eines Jobs entfernen (Video + Marks + Analyse + Highlights, inkl. _h1/_h2)."""
+    for p in DATA.glob(job["id"] + "_*"):
+        try:
+            shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink()
+        except OSError:
+            pass
+
+
+# Verwaiste Uploads ohne Analyse (Status "setup") nach dieser Zeit automatisch löschen
+SETUP_TTL = int(os.environ.get("SETUP_TTL_MIN", "120")) * 60
+
+
+def janitor():
+    while True:
+        now = time.time()
+        for jid, job in list(jobs.items()):
+            if job.get("status") == "setup" and now - job.get("created", now) > SETUP_TTL:
+                jobs.pop(jid, None)
+                delete_job_files(job)
+        time.sleep(600)
+
+
+threading.Thread(target=janitor, daemon=True).start()
 
 
 @app.route("/")
@@ -219,6 +254,41 @@ def start(jid):
     return redirect(url_for("job_page", jid=jid))
 
 
+def _signal_job(job, sig):
+    for proc in job.get("_procs", {}).values():
+        if proc and proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(proc.pid), sig)
+            except (ProcessLookupError, OSError):
+                pass
+
+
+@app.route("/pause/<jid>", methods=["POST"])
+def pause(jid):
+    job = jobs.get(jid)
+    if job and job.get("status") == "running":
+        _signal_job(job, signal.SIGSTOP)
+        job["status"], job["stage"] = "paused", "Pausiert"
+    return ("", 204)
+
+
+@app.route("/resume/<jid>", methods=["POST"])
+def resume(jid):
+    job = jobs.get(jid)
+    if job and job.get("status") == "paused":
+        _signal_job(job, signal.SIGCONT)
+        job["status"], job["stage"] = "running", "Analyse läuft (fortgesetzt)"
+    return ("", 204)
+
+
+@app.route("/delete/<jid>", methods=["POST"])
+def delete(jid):
+    job = jobs.pop(jid, None)
+    if job:
+        delete_job_files(job)
+    return redirect(url_for("index"))
+
+
 @app.route("/job/<jid>")
 def job_page(jid):
     job = jobs.get(jid)
@@ -233,7 +303,11 @@ def api_job(jid):
     if not job:
         abort(404)
     keys = ("id", "status", "stage", "progress", "highlights", "error", "filename")
-    return jsonify({k: job[k] for k in keys} | {"ball_pct": job.get("ball_pct")})
+    threads = [{"label": job.get("_label", {}).get(s, s),
+                "pct": round(job.get("_prog", {}).get(s, 0.0), 1),
+                "fps": round(job.get("_fps", {}).get(s, 0.0), 1)}
+               for s in job.get("_prog", {})]
+    return jsonify({k: job[k] for k in keys} | {"ball_pct": job.get("ball_pct"), "threads": threads})
 
 
 @app.route("/api/tracks/<jid>")

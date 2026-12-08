@@ -7,14 +7,18 @@
 <style>
   :root { color-scheme: dark; }
   body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:1.5rem; }
-  .wrap { max-width:1000px; margin:0 auto; }
+  .wrap { max-width:1250px; margin:0 auto; }
   a.back { color:#4ea1ff; text-decoration:none; font-size:.9rem; }
   h1 { font-size:1.2rem; }
   .bar { height:16px; background:#222; border-radius:8px; overflow:hidden; margin:.5rem 0; }
   .bar > div { height:100%; background:#1e7a46; width:0; transition:width .4s; }
   #stage { color:#bbb; font-size:.9rem; }
+  #threads { color:#9ad; font-size:.85rem; margin-top:.3rem; font-variant-numeric:tabular-nums; }
+  .pr { margin-top:.6rem; display:flex; gap:.5rem; }
+  .pr button { background:#333; color:#eee; border:1px solid #555; border-radius:6px; padding:.4rem .9rem; cursor:pointer; }
+  .pr button:hover { background:#3d3d3d; }
   .layout { display:flex; gap:1.2rem; flex-wrap:wrap; margin-top:1rem; }
-  .vidbox { position:relative; width:100%; max-width:640px; }
+  .vidbox { position:relative; width:100%; max-width:900px; }
   video { width:100%; display:block; background:#000; border-radius:8px; }
   canvas { position:absolute; top:0; left:0; pointer-events:none; }
   .ctrl { margin:.4rem 0; color:#bbb; font-size:.9rem; }
@@ -36,6 +40,11 @@
   <div id="progress">
     <div class="bar"><div id="fill"></div></div>
     <div id="stage">…</div>
+    <div id="threads"></div>
+    <div class="pr">
+      <button id="pause" style="display:none">⏸ Pause</button>
+      <button id="resume" style="display:none">▶ Fortsetzen</button>
+    </div>
   </div>
 
   <div id="result" style="display:none">
@@ -119,10 +128,11 @@ function showResult(j){
   if (j.ball_pct!=null)
     document.getElementById("ballinfo").textContent = "Ball in "+j.ball_pct+"% der Frames erkannt.";
   const player=document.getElementById("player"), list=document.getElementById("list");
-  (j.highlights||[]).forEach(h=>{
+  const hls=(j.highlights||[]).slice().sort((a,b)=>a.peak-b.peak);   // chronologisch
+  hls.forEach(h=>{
     const li=document.createElement("li");
     const hz = h.half ? ("HZ"+h.half+" · ") : "";
-    li.innerHTML="<span>"+hz+"#"+h.rank+" "+h.type+"</span><span class='t'>"+mmss(h.peak)+"</span>";
+    li.innerHTML="<span>"+hz+h.type+"</span><span class='t'>"+mmss(h.peak)+"</span>";
     li.onclick=()=>{ player.currentTime=Math.max(0,h.start); player.play(); };
     list.appendChild(li);
   });
@@ -138,9 +148,15 @@ async function poll(){
   }
   fill.style.width=(j.progress||0)+"%";
   stage.textContent=j.stage+" ("+Math.round(j.progress||0)+"%)";
+  document.getElementById("threads").innerHTML =
+    (j.threads||[]).map(t=>`${t.label}: ${t.pct}% · ${t.fps} fps`).join("<br>");
+  document.getElementById("pause").style.display  = (j.status==="running") ? "inline-block" : "none";
+  document.getElementById("resume").style.display = (j.status==="paused")  ? "inline-block" : "none";
   if (j.status==="done"){ showResult(j); return; }
   setTimeout(poll, 1500);
 }
+document.getElementById("pause").onclick  = ()=>fetch("/pause/"+JID,  {method:"POST"});
+document.getElementById("resume").onclick = ()=>fetch("/resume/"+JID, {method:"POST"});
 poll();
 </script>
 </body>

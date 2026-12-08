@@ -20,6 +20,8 @@
   table { width:100%; border-collapse:collapse; margin-top:1.5rem; font-size:.9rem; }
   td, th { text-align:left; padding:.4rem .3rem; border-bottom:1px solid #2a2a2a; }
   a { color:#4ea1ff; text-decoration:none; }
+  .del { background:#3a1a1a; color:#f99; border:1px solid #633; border-radius:5px; padding:.25rem .5rem; cursor:pointer; }
+  .del:hover { background:#4a1f1f; }
 </style>
 </head>
 <body>
@@ -57,12 +59,15 @@
 
   {% if jobs %}
   <table>
-    <tr><th>Spiel</th><th>Status</th><th></th></tr>
+    <tr><th>Spiel</th><th>Status</th><th></th><th></th></tr>
     {% for j in jobs %}
     <tr>
       <td>{{ j.filename }}</td>
       <td>{{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}</td>
       <td><a href="/job/{{ j.id }}">öffnen →</a></td>
+      <td><form method="post" action="/delete/{{ j.id }}" style="margin:0"
+                onsubmit="return confirm('Spiel und alle Dateien löschen?')">
+            <button class="del">löschen</button></form></td>
     </tr>
     {% endfor %}
   </table>
