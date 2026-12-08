@@ -48,6 +48,8 @@
         </div>
       </div>
       <div class="hl">
+        <strong id="umarklbl" style="display:none">Manuelle Marker</strong>
+        <ul id="umarks"></ul>
         <strong>Highlight-Kandidaten</strong>
         <ul id="list"></ul>
       </div>
@@ -101,6 +103,15 @@ function showResult(j){
   if(j.preset||j.model) document.getElementById("modelinfo").textContent=
     "Qualität: "+(j.preset||"—")+(j.model?" (Modell "+j.model+")":"");
   renderMarks(j.marks);
+  const um=document.getElementById("umarks"), uml=j.user_hl||[];
+  document.getElementById("umarklbl").style.display = uml.length ? "block" : "none";
+  uml.forEach(h=>{
+    const li=document.createElement("li"); li.className="manual";
+    const who=h.mine?"":(" · "+h.user);
+    li.innerHTML="<span>● "+h.type+who+"</span><span class='t'>"+mmss(h.t)+"</span>";
+    li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,h.t); p.play(); };
+    um.appendChild(li);
+  });
   const list=document.getElementById("list");
   (j.highlights||[]).slice().sort((a,b)=>a.peak-b.peak).forEach(h=>{
     const li=document.createElement("li");

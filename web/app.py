@@ -38,7 +38,7 @@ app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(32)
 
 USERS_FILE = DATA / "users.json"
 ROLES = ("admin", "trainer", "spieler")
-HIGHLIGHT_TYPES = ("Tor", "Chance", "Ecke", "Freistoß", "Elfmeter", "Foul",
+HIGHLIGHT_TYPES = ("Tor links", "Tor rechts", "Chance", "Ecke", "Freistoß", "Elfmeter", "Foul",
                    "Gelbe Karte", "Rote Karte", "Abseits", "Parade", "Sonstiges")
 FORMS = (7, 9, 11)
 TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
@@ -885,9 +885,20 @@ def api_job(jid):
     mk = job.get("marks") or {}
     marks_sec = {k: round(v / fps, 2) for k, v in mk.items()
                  if k in ("start", "ht_start", "ht_end", "end") and isinstance(v, (int, float))}
+    # manuell gesetzte Marker des Spiels (eigene + ggf. fremde) mit in die Analyse ziehen
+    mm = matches.get(job.get("match_id")) or {}
+    me, owner = cur(), mm.get("owner")
+    can_e = is_admin() or me == owner
+    user_hl = []
+    for u, lst in (mm.get("user_highlights") or {}).items():
+        if u != me and not can_e:
+            continue
+        for h in lst:
+            user_hl.append({"t": h["t"], "type": h["type"], "user": u, "mine": u == me})
+    user_hl.sort(key=lambda h: h["t"])
     return jsonify({k: job[k] for k in keys} |
                    {"ball_pct": job.get("ball_pct"), "threads": threads,
-                    "model": job.get("model"), "marks": marks_sec,
+                    "model": job.get("model"), "marks": marks_sec, "user_hl": user_hl,
                     "preset": PRESET_LABELS.get(job.get("preset"), job.get("preset") or ""),
                     "preview": job.get("preview", [])})
 

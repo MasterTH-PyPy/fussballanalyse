@@ -98,6 +98,7 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 .hl li{padding:.6rem .7rem;border:1px solid var(--border);border-radius:9px;margin-bottom:.45rem;
   cursor:pointer;display:flex;justify-content:space-between;gap:.5rem;background:var(--surface)}
 .hl li:hover{border-color:var(--accent2);background:var(--surface2)}
+.hl li.manual{border-left:3px solid var(--accent)}
 .err{color:#ffb4b4;background:#2a1414;border:1px solid #5a2a2a;padding:.8rem;border-radius:9px}
 
 /* Match-Viewer: normal gestapelt (Video oben, Highlight-Editor darunter) */
