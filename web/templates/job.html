@@ -46,6 +46,12 @@
           <label><input type="checkbox" id="ovtoggle"> Tracking-Overlay</label>
           <button type="button" id="fs">⛶ Vollbild</button>
         </div>
+        <div class="speed"><span class="hint">Tempo:</span>
+          <button type="button" data-s="1" class="on">1×</button>
+          <button type="button" data-s="1.5">1,5×</button>
+          <button type="button" data-s="2">2×</button>
+          <button type="button" data-s="3">3×</button>
+        </div>
       </div>
       <div class="hl">
         {% if match %}
@@ -143,6 +149,9 @@ async function delMark(h){
   const r=await fetch("/match/"+MID+"/hl/del",{method:"POST",body:fd});
   if(r.ok) refreshMarks();
 }
+document.querySelectorAll(".speed button").forEach(b=>b.addEventListener("click",()=>{
+  const p=player(); if(!p) return; p.playbackRate=parseFloat(b.dataset.s);
+  document.querySelectorAll(".speed button").forEach(x=>x.classList.toggle("on",x===b)); }));
 document.querySelectorAll(".quickhl .qh").forEach(b=>b.addEventListener("click",()=>addMark(b.dataset.type,b)));
 (function(){ const a=document.getElementById("hladd");
   if(a) a.addEventListener("click",()=>addMark(document.getElementById("hltype").value,a)); })();

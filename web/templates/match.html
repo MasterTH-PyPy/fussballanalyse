@@ -76,6 +76,12 @@
           <button type="button" data-d="10">+10s</button>
           <button type="button" data-d="60">+1min</button>
         </div>
+        <div class="speed"><span class="hint">Tempo:</span>
+          <button type="button" data-s="1" class="on">1×</button>
+          <button type="button" data-s="1.5">1,5×</button>
+          <button type="button" data-s="2">2×</button>
+          <button type="button" data-s="3">3×</button>
+        </div>
 
         {% if can_edit %}
         <h3>Spiel-Marker (Start / Pause / Ende)</h3>
@@ -219,6 +225,9 @@
   }
   if (player) {
     document.querySelectorAll(".seek button").forEach(b=>b.onclick=()=>{ player.currentTime=Math.max(0,player.currentTime+(+b.dataset.d)); });
+    document.querySelectorAll(".speed button").forEach(b=>b.onclick=()=>{
+      player.playbackRate=parseFloat(b.dataset.s);
+      document.querySelectorAll(".speed button").forEach(x=>x.classList.toggle("on",x===b)); });
     document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{
       const k=b.dataset.k,t=player.currentTime;
       document.getElementById(k).value=t.toFixed(2);

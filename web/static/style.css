@@ -105,6 +105,11 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 .quickhl .qh{padding:.55rem .8rem;font-size:.95rem;border-radius:9px;cursor:pointer}
 .quickhl .qh.goal{font-weight:700;background:var(--accent);color:#06240f;border-color:var(--accent)}
 .quickhl .qh.ok{outline:2px solid var(--accent);transform:scale(.97)}
+
+/* Playback-Tempo */
+.speed{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin:.4rem 0}
+.speed button{padding:.35rem .65rem}
+.speed button.on{background:var(--accent);color:#06240f;border-color:var(--accent);font-weight:700}
 .err{color:#ffb4b4;background:#2a1414;border:1px solid #5a2a2a;padding:.8rem;border-radius:9px}
 
 /* Match-Viewer: normal gestapelt (Video oben, Highlight-Editor darunter) */
