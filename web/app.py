@@ -38,7 +38,7 @@ app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(32)
 
 USERS_FILE = DATA / "users.json"
 ROLES = ("admin", "trainer", "spieler")
-HIGHLIGHT_TYPES = ("Tor links", "Tor rechts", "Chance", "Ecke", "Freistoß", "Elfmeter", "Foul",
+HIGHLIGHT_TYPES = ("linkes Tor", "rechtes Tor", "Chance", "Ecke", "Freistoß", "Elfmeter", "Foul",
                    "Gelbe Karte", "Rote Karte", "Abseits", "Parade", "Sonstiges")
 FORMS = (7, 9, 11)
 TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
@@ -651,12 +651,14 @@ def match_page(mid):
     owner = m.get("owner")
     share_players = all_players() if role_of(owner) == "admin" else players_of(owner)
     share_groups = load_groups().get(owner, {})
+    share_trainers = [t for t in trainers() if t != owner]
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
                            can_edit=can_edit, can_analyze=can_analyze(),
                            forms=FORMS, teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
                            hl_types=HIGHLIGHT_TYPES, start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
-                           share_players=share_players, share_groups=share_groups)
+                           share_players=share_players, share_groups=share_groups,
+                           share_trainers=share_trainers)
 
 
 @app.route("/match/<mid>/video")
