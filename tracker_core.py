@@ -367,18 +367,32 @@ def draw_preview(frame, persons, ball, frame_no, fps_live, cfg) -> np.ndarray:
 def run(video: str, model_pt: str, cfg: Config,
         marks_path: Optional[str], decode_backend: str,
         benchmark: bool, preview: bool, max_frames: Optional[int],
-        progress: bool = False, progress_every: float = 1.0):
+        progress: bool = False, progress_every: float = 1.0,
+        out_path: Optional[str] = None):
 
     model = load_tracker_model(model_pt, cfg)
 
     cap = open_capture(video, decode_backend)
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 1920
+    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1080
     marks = load_marks(marks_path, total)
 
     start_f = int(marks.get("start") or 0)
     end_f = int(marks.get("end") or (total - 1))
     ht_s, ht_e = marks.get("ht_start"), marks.get("ht_end")
+
+    # Analyse-Ausgabe (JSONL): Meta-Kopf + pro Frame Spieler-/Ball-Positionen
+    out_f = None
+    if out_path:
+        out_f = open(out_path, "w", encoding="utf-8")
+        out_f.write(json.dumps({
+            "type": "meta", "video": video, "fps": src_fps,
+            "width": width, "height": height,
+            "players_per_team": cfg.players_per_team, "teams": cfg.teams,
+            "start_frame": start_f, "fps_step": cfg.fps_step,
+        }) + "\n")
 
     print(f"\n[Engine] {total} Frames @ {src_fps:.1f} fps | Analyse {start_f}..{end_f} "
           f"| jeder {cfg.fps_step}. Frame | Format {cfg.teams}x{cfg.players_per_team}")
@@ -463,6 +477,13 @@ def run(video: str, model_pt: str, cfg: Config,
                 elif cl == cfg.ball_class and (ball is None or cf > ball[4]):
                     ball = (x1, y1, x2, y2, float(cf))
 
+        # Analyse-Zeile schreiben: Ballmittelpunkt + Spieler (ID, Fußpunkt)
+        if out_f is not None:
+            bc = [int((ball[0] + ball[2]) / 2), int((ball[1] + ball[3]) / 2)] if ball else None
+            pl = [[tid, int((x1 + x2) / 2), int(y2)] for (x1, y1, x2, y2, tid, cf) in persons]
+            out_f.write(json.dumps({"f": frame_no, "t": round(frame_no / src_fps, 3),
+                                    "b": bc, "p": pl}) + "\n")
+
         # Live-FPS (gleitend über die letzte Sekunde)
         now = time.perf_counter()
         roll.append(now)
@@ -494,10 +515,14 @@ def run(video: str, model_pt: str, cfg: Config,
         frame_no += cfg.fps_step
 
     cap.release()
+    if out_f is not None:
+        out_f.close()
     if preview:
         cv2.destroyAllWindows()
     if progress:
         print()  # Zeilenumbruch nach dem Fortschrittsbalken
+    if out_path:
+        print(f"[Output] Analyse geschrieben -> {out_path}  (für events.py)")
 
     # ── Benchmark-Auswertung ────────────────────────────────────────────────
     measured = max(0, n_proc - cfg.warmup)
@@ -555,6 +580,10 @@ def build_parser():
     p.add_argument("--no-preview", action="store_true")
     p.add_argument("--max-frames", type=int, default=None,
                    help="Nur so viele Frames messen (schneller Benchmark)")
+    p.add_argument("--out", default=None,
+                   help="Analyse-Ausgabe (JSONL); Standard <video>_analysis.jsonl")
+    p.add_argument("--no-out", action="store_true",
+                   help="keine Analyse-Ausgabe schreiben (z. B. beim reinen Benchmark)")
     p.add_argument("--export-only", action="store_true",
                    help="Nur OpenVINO-Export erzeugen, dann beenden")
     return p
@@ -591,11 +620,15 @@ def main():
     if args.pick_marks:
         pick_marks_interactive(args.video, marks_path)
 
+    out_path = None if args.no_out else (
+        args.out or str(Path(args.video).with_name(Path(args.video).stem + "_analysis.jsonl")))
+
     run(video=args.video, model_pt=args.model, cfg=cfg,
         marks_path=marks_path, decode_backend=args.decode,
         benchmark=args.benchmark, preview=not args.no_preview,
         max_frames=args.max_frames,
-        progress=args.progress, progress_every=args.progress_every)
+        progress=args.progress, progress_every=args.progress_every,
+        out_path=out_path)
 
 
 if __name__ == "__main__":
