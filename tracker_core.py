@@ -39,6 +39,7 @@ Typischer Ablauf:
 
 import argparse
 import json
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -63,12 +64,14 @@ class Config:
     person_class: int = 0
     ball_class: int = 32
 
-    # Inferenz
+    # Inferenz / Backend
+    backend: str = "openvino"        # openvino (Intel Arc/XPU) | cuda (NVIDIA) | cpu
+    gpu_id: int = 0                  # welche GPU bei Multi-GPU (0, 1, ...) — eine pro Analyse
+    device: str = ""                 # leer = automatisch aus backend/gpu_id abgeleitet
     conf: float = 0.30
     iou: float = 0.45
     imgsz: int = 1280
-    device: str = "xpu"              # xpu (Arc-GPU) | cpu | npu
-    precision: str = "fp16"          # fp16 | int8 | fp32
+    precision: str = "fp16"          # fp16 | int8 | fp32  (betrifft nur den OpenVINO-Export)
     tracker: str = "bytetrack.yaml"  # oder botsort.yaml (BoT-SORT, stabiler bei Verdeckung)
 
     # Ablauf
@@ -195,10 +198,26 @@ def ensure_openvino_export(model_pt: str, cfg: Config) -> Path:
     return out
 
 
+def resolve_device(cfg: "Config") -> str:
+    """Effektiver ultralytics-Device-String aus Backend + GPU-ID (oder Override)."""
+    if cfg.device:
+        return cfg.device
+    if cfg.backend == "cuda":
+        return str(cfg.gpu_id)   # ultralytics: 0, 1, ...
+    if cfg.backend == "cpu":
+        return "cpu"
+    return "xpu"                 # OpenVINO auf Intel-GPU
+
+
 def load_tracker_model(model_pt: str, cfg: Config):
     from ultralytics import YOLO
+    if cfg.backend in ("cuda", "cpu"):
+        # Natives PyTorch-Modell direkt laden — kein OpenVINO-Export
+        print(f"[Modell] Lade {model_pt} direkt (Backend: {cfg.backend}, Device: {resolve_device(cfg)})")
+        return YOLO(model_pt)
+    # OpenVINO (Intel Arc / XPU)
     ov_dir = ensure_openvino_export(model_pt, cfg)
-    print(f"[Modell] Lade OpenVINO-Modell auf '{cfg.device}' ...")
+    print(f"[Modell] Lade OpenVINO-Modell '{ov_dir}' auf '{resolve_device(cfg)}' ...")
     return YOLO(str(ov_dir))
 
 
@@ -398,6 +417,8 @@ def run(video: str, model_pt: str, cfg: Config,
         conf=cfg.conf, iou=cfg.iou, classes=[cfg.person_class, cfg.ball_class],
         tracker=cfg.tracker, verbose=False,
     )
+    if cfg.backend == "cuda" and cfg.precision == "fp16":
+        track_kwargs["half"] = True
 
     while frame_no <= end_f:
         if max_frames and n_proc >= max_frames + cfg.warmup:
@@ -485,7 +506,7 @@ def run(video: str, model_pt: str, cfg: Config,
     print("  BENCHMARK")
     print("=" * 64)
     print(f"  Modell           : {model_pt}  ({cfg.precision}, imgsz={cfg.imgsz})")
-    print(f"  Device           : {cfg.device}   Tracker: {cfg.tracker}")
+    print(f"  Backend / Device : {cfg.backend} / {cfg.device}   Tracker: {cfg.tracker}")
     print(f"  Verarbeitet      : {measured} Frames (nach {cfg.warmup} Warmup)")
     if measured and wall > 0:
         print(f"  Ende-zu-Ende     : {measured / wall:6.1f} fps  ({wall:.1f}s)")
@@ -508,8 +529,12 @@ def build_parser():
     p.add_argument("--video", help="Pfad zum Spielvideo")
     p.add_argument("--model", default="yolo26s.pt",
                    help="YOLO-Modell (yolo26n/s/m/l.pt oder yolo11*.pt)")
-    p.add_argument("--device", default="xpu",
-                   help="xpu (Arc-GPU) | cpu | npu")
+    p.add_argument("--backend", default="openvino", choices=["openvino", "cuda", "cpu"],
+                   help="openvino = Intel Arc/XPU (Standard) | cuda = NVIDIA | cpu")
+    p.add_argument("--gpu-id", type=int, default=0,
+                   help="Welche GPU bei Multi-GPU (0, 1, ...); pro Analyse eine GPU")
+    p.add_argument("--device", default=None,
+                   help="Optionaler expliziter Device-Override (sonst aus --backend/--gpu-id)")
     p.add_argument("--precision", default="fp16", choices=["fp16", "int8", "fp32"])
     p.add_argument("--imgsz", type=int, default=1280)
     p.add_argument("--conf", type=float, default=0.30)
@@ -539,13 +564,21 @@ def main():
     args = build_parser().parse_args()
     cfg = Config(
         players_per_team=args.players_per_team, teams=args.teams,
-        conf=args.conf, imgsz=args.imgsz, device=args.device,
+        backend=args.backend, gpu_id=args.gpu_id, device=(args.device or ""),
+        conf=args.conf, imgsz=args.imgsz,
         precision=args.precision, tracker=args.tracker, fps_step=max(1, args.fps_step),
     )
+    # Multi-GPU-Pinning für OpenVINO: nur die gewählte Intel-GPU für diesen Prozess sichtbar machen
+    if cfg.backend == "openvino" and cfg.gpu_id and not cfg.device:
+        os.environ["ONEAPI_DEVICE_SELECTOR"] = f"level_zero:{cfg.gpu_id}"
+    cfg.device = resolve_device(cfg)
 
     if args.export_only:
-        ensure_openvino_export(args.model, cfg)
-        print("[OK] Export fertig. Jetzt mit --video benchmarken.")
+        if cfg.backend != "openvino":
+            print(f"[Hinweis] --export-only betrifft nur OpenVINO; bei '{cfg.backend}' nicht nötig.")
+        else:
+            ensure_openvino_export(args.model, cfg)
+            print("[OK] Export fertig. Jetzt mit --video benchmarken.")
         return
 
     if not args.video or not Path(args.video).exists():

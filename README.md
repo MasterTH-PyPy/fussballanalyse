@@ -152,7 +152,9 @@ python tracker_core.py --video spiel.mp4 --progress --no-preview
 | Flag | Bedeutung |
 |------|-----------|
 | `--model` | `yolo26n/s/m/l.pt` (oder `yolo11*.pt`) — n = schnellste, l = genaueste |
-| `--device` | `xpu` (Arc-GPU, Standard) · `cpu` · `npu` |
+| `--backend` | `openvino` (Intel Arc/XPU, Standard) · `cuda` (NVIDIA) · `cpu` |
+| `--gpu-id` | Welche GPU bei Multi-GPU (0, 1, ...) — eine GPU pro Analyse |
+| `--device` | Optionaler expliziter Device-Override (sonst aus `--backend`/`--gpu-id`) |
 | `--precision` | `fp16` (Standard) · `int8` (schneller, kleiner Genauigkeitsverlust) · `fp32` |
 | `--imgsz` | Inferenz-Auflösung (Standard 1280; höher = kleine Spieler besser, langsamer) |
 | `--players-per-team` | 7 / 9 / 11 — Spielformat (Jugend) |
