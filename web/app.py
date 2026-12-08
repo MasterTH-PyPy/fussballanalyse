@@ -39,6 +39,8 @@ app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(32)
 USERS_FILE = DATA / "users.json"
 ROLES = ("admin", "analyst", "viewer")
 FORMS = (7, 9, 11)
+TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
+         "C-Jugend", "B-Jugend", "A-Jugend", "2. Mannschaft", "1. Mannschaft")
 NUM_GPUS = max(1, int(os.environ.get("NUM_GPUS", "2")))   # alle GPUs nutzen
 
 jobs = {}        # analysis-id -> job dict (hat match_id)
@@ -269,7 +271,7 @@ def delete_prefix(prefix):
 
 def save_match_meta(m):
     keys = ("id", "home", "away", "score", "date", "time", "note", "players_per_team",
-            "side_home", "filename", "fps", "total", "width", "height", "marks",
+            "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
             "owner", "shared", "created")
     (DATA / f"{m['id']}_match.json").write_text(
         json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
@@ -454,7 +456,7 @@ def index():
     visible.sort(key=lambda m: (m.get("date") or "", m.get("created") or 0), reverse=True)
     rows = [{"m": m, "n": len(match_analyses(m["id"]))} for m in visible]
     return render_template("index.html", rows=rows, me=cur(),
-                           can_analyze=can_analyze(), is_admin=is_admin(), forms=FORMS)
+                           can_analyze=can_analyze(), is_admin=is_admin(), forms=FORMS, teams=TEAMS)
 
 
 @app.route("/match/new", methods=["POST"])
@@ -471,6 +473,7 @@ def match_new():
         "time": request.form.get("time", "").strip(),
         "note": request.form.get("note", "").strip(),
         "players_per_team": ppt if ppt in FORMS else 9,
+        "team": request.form.get("team", "").strip(),            # Altersklasse / Mannschaft
         "side_home": request.form.get("side_home", "").strip(),  # links|rechts|""
         "video": None, "filename": None, "fps": 0, "total": 0, "width": 0, "height": 0,
         "marks": {}, "owner": cur(), "shared": [], "created": time.time(),
@@ -493,7 +496,7 @@ def match_page(mid):
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
                            can_edit=(is_admin() or cur() == m.get("owner")),
                            can_analyze=can_analyze(), all_users=sorted(load_users().keys()),
-                           forms=FORMS, num_gpus=NUM_GPUS, marks_sec=marks_sec)
+                           forms=FORMS, teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec)
 
 
 @app.route("/match/<mid>/video")
@@ -503,6 +506,28 @@ def match_video(mid):
         abort(404)
     require(can_view(m))
     return send_file(m["video"], conditional=True)
+
+
+@app.route("/match/<mid>/edit", methods=["POST"])
+def match_edit(mid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(is_admin() or cur() == m.get("owner"))
+    ppt = int(request.form.get("players_per_team", m["players_per_team"]))
+    m.update(
+        home=request.form.get("home", "").strip() or m["home"],
+        away=request.form.get("away", "").strip() or m["away"],
+        score=request.form.get("score", "").strip(),
+        date=request.form.get("date", "").strip(),
+        time=request.form.get("time", "").strip(),
+        note=request.form.get("note", "").strip(),
+        players_per_team=ppt if ppt in FORMS else m["players_per_team"],
+        team=request.form.get("team", "").strip(),
+        side_home=request.form.get("side_home", "").strip(),
+    )
+    save_match_meta(m)
+    return redirect(url_for("match_page", mid=mid))
 
 
 @app.route("/match/<mid>/upload", methods=["POST"])

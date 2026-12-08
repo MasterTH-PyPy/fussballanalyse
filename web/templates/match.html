@@ -29,6 +29,9 @@
   .row { display:flex; gap:.8rem; align-items:center; flex-wrap:wrap; }
   .hint { color:#999; font-size:.85rem; }
   label.ck { color:#ccc; }
+  details.box summary { cursor:pointer; color:#bbb; font-weight:bold; }
+  .editgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:.7rem; margin:.7rem 0; }
+  .editgrid label { color:#aeb6bf; font-size:.82rem; display:block; margin-bottom:.2rem; }
 </style>
 </head>
 <body>
@@ -37,9 +40,39 @@
   <h1>{{ m.home }} vs {{ m.away }}</h1>
   <p class="meta">
     {{ m.score or 'ohne Ergebnis' }} · {{ m.date or '' }} {{ m.time or '' }} ·
-    {{ m.players_per_team }}v{{ m.players_per_team }}{% if m.side_home %} · Heim startet {{ m.side_home }}{% endif %}
+    {% if m.team %}{{ m.team }} · {% endif %}{{ m.players_per_team }}v{{ m.players_per_team }}{% if m.side_home %} · Heim startet {{ m.side_home }}{% endif %}
     · Besitzer {{ m.owner or '—' }}
   </p>
+
+  {% if can_edit %}
+  <details class="box">
+    <summary>Spiel bearbeiten</summary>
+    <form action="/match/{{ m.id }}/edit" method="post">
+      <div class="editgrid">
+        <div><label>Heim</label><input name="home" value="{{ m.home }}"></div>
+        <div><label>Gast</label><input name="away" value="{{ m.away }}"></div>
+        <div><label>Ergebnis</label><input name="score" value="{{ m.score }}" placeholder="3:1"></div>
+        <div><label>Datum</label><input type="date" name="date" value="{{ m.date }}"></div>
+        <div><label>Uhrzeit</label><input type="time" name="time" value="{{ m.time }}"></div>
+        <div><label>Mannschaft</label>
+          <select name="team" id="team_e"><option value="">—</option>
+            {% for t in teams %}<option value="{{ t }}" {{ 'selected' if t==m.team }}>{{ t }}</option>{% endfor %}
+          </select></div>
+        <div><label>Spielform</label>
+          <select name="players_per_team" id="ppt_e">
+            {% for f in forms %}<option value="{{ f }}" {{ 'selected' if f==m.players_per_team }}>{{ f }}v{{ f }}</option>{% endfor %}
+          </select></div>
+        <div><label>Heim startet</label>
+          <select name="side_home"><option value="">—</option>
+            <option value="links" {{ 'selected' if m.side_home=='links' }}>links</option>
+            <option value="rechts" {{ 'selected' if m.side_home=='rechts' }}>rechts</option>
+          </select></div>
+        <div><label>Notiz</label><input name="note" value="{{ m.note }}"></div>
+      </div>
+      <button type="submit">Speichern</button>
+    </form>
+  </details>
+  {% endif %}
 
   {% if not m.video %}
     {% if can_edit %}
@@ -141,6 +174,12 @@
       document.getElementById("l_"+k).textContent=mmss(t);
     });
   }
+
+  // Mannschaft -> Spielform vorschlagen (Bearbeiten-Formular)
+  const FORM_BY_TEAM={"Bambini":7,"G-Jugend":7,"F-Jugend":7,"E-Jugend":7,"D-Jugend":9,
+    "C-Jugend":11,"B-Jugend":11,"A-Jugend":11,"2. Mannschaft":11,"1. Mannschaft":11};
+  const te=document.getElementById("team_e"), pe=document.getElementById("ppt_e");
+  if(te&&pe) te.addEventListener("change",()=>{ const f=FORM_BY_TEAM[te.value]; if(f) pe.value=String(f); });
 
   // Upload mit Fortschrittsbalken (XHR)
   const upform=document.getElementById("upform");
