@@ -100,6 +100,8 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 .hl li:hover{border-color:var(--accent2);background:var(--surface2)}
 .hl li.manual{border-left:3px solid var(--accent)}
 .hl li.shot{border-left:3px solid #f59e0b}
+.clip{margin-left:.5rem;text-decoration:none;color:var(--muted);cursor:pointer}
+.clip:hover{color:var(--accent)}
 
 /* Technischer Bericht */
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:.7rem;margin:.8rem 0}

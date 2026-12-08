@@ -271,7 +271,8 @@
     myHl.forEach(h=>{
       const li=document.createElement("li"); li.dataset.t=h.t;
       const team=h.team?` — ${h.team}`:"";
-      li.innerHTML=`<span>${h.type}${team}</span><span><span class="t">${mmss(h.t)}</span>`
+      const clip=`<a class="clip" href="/match/{{ m.id }}/clip?t=${encodeURIComponent(h.t.toFixed(2))}&label=${encodeURIComponent(h.type)}" download title="Clip herunterladen" onclick="event.stopPropagation()">⬇</a>`;
+      li.innerHTML=`<span>${h.type}${team}</span><span><span class="t">${mmss(h.t)}</span>${clip}`
         +`<button class="del" data-del="1" style="margin-left:.6rem">×</button></span>`;
       li.querySelector("[data-del]").addEventListener("click",(e)=>{ e.stopPropagation(); delHl(h); });
       ul.appendChild(li);

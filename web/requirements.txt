@@ -1,5 +1,6 @@
 # Webinterface + Analyse-Abhängigkeiten (Container, headless — kein GUI/xrdp nötig)
 flask
+gunicorn
 ultralytics[export-openvino]
 opencv-python-headless==4.11.0.86
 numpy

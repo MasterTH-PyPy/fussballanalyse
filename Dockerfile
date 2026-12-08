@@ -36,11 +36,14 @@ RUN pip install --no-cache-dir torch torchvision \
 COPY web/requirements.txt /app/web/requirements.txt
 RUN pip install --no-cache-dir -r /app/web/requirements.txt
 
-COPY tracker_core.py events.py /app/
+COPY tracker_core.py events.py actions.py /app/
 COPY web /app/web
 
 ENV DATA_DIR=/data
 VOLUME ["/data"]
 EXPOSE 8000
 
-CMD ["python", "/app/web/app.py"]
+# 1 Worker (gemeinsamer Job-/Queue-/GPU-Scheduler-State) + Threads für parallele HTTP-Anfragen.
+# Langer Timeout wegen großer Uploads; Analysen laufen ohnehin in Subprozessen/Threads.
+CMD ["gunicorn", "--chdir", "/app/web", "-w", "1", "-k", "gthread", "--threads", "8", \
+     "--timeout", "1800", "-b", "0.0.0.0:8000", "app:app"]

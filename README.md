@@ -265,6 +265,27 @@ Kommen am Spieltag mehr Spiele rein als Slots, werden sie in Eingangsreihenfolge
 abgearbeitet; die Analyse-/Spielseite zeigt die Warteschlangen-Position. Werte in
 `.env` setzen (`NUM_GPUS`, `SLOTS_PER_GPU`).
 
+**Server:** Im Container läuft **gunicorn** (1 Worker + Threads — der Job-/Queue-/
+GPU-Scheduler-State ist prozessweit, mehrere Worker würden ihn zerreißen). Für
+Zugriff von außen gehört **HTTPS davor** (z. B. Nginx Proxy Manager / Reverse-Proxy
+auf `:8000`); den Container nicht ungeschützt ins Internet stellen.
+
+### Upgrade / Migration
+
+Datenschema wird versioniert (`data/meta.json`). Beim Start laufen nötige
+Migrationen **automatisch und idempotent**, vorher wird ein Backup aller
+JSON-Zustände unter `data/backups/pre-migrate-<zeitstempel>/` angelegt. Upgrade:
+
+```bash
+cp -r data data.bak            # optional, zusätzliche Sicherung
+git pull
+docker compose up --build -d   # Migrationen laufen beim Start
+```
+
+Bestehende Daten bleiben erhalten; alte Analysen werden aus `./data`
+rekonstruiert. Für alte Analysen ohne Pässe/Schüsse auf der Analyseseite einmal
+**„↻ CPU-Teil neu"** drücken (rechnet Highlights + Aktionen ohne GPU neu).
+
 ## Roadmap
 
 - **Phase 1 — GPU-Kern (erledigt):** Detection + Tracking auf der B60 via OpenVINO, Benchmark, Timeline-Picker, einstellbares Spielformat.

@@ -570,6 +570,66 @@ def rebuild_from_disk():
         jobs[jid] = job
 
 
+# ── Schema-Migrationen (laufen einmal beim Start, mit Backup) ─────────────────
+SCHEMA_VERSION = 2
+META_FILE = DATA / "meta.json"
+
+
+def _schema_version():
+    try:
+        return int(json.loads(META_FILE.read_text(encoding="utf-8")).get("schema", 1))
+    except Exception:
+        return 1                      # vor Einführung der Versionierung
+
+
+def _set_schema(v):
+    META_FILE.write_text(json.dumps({"schema": v}, indent=2), encoding="utf-8")
+
+
+def _backup_data(tag):
+    import datetime
+    bdir = DATA / "backups" / f"{tag}-{datetime.datetime.now():%Y%m%d-%H%M%S}"
+    bdir.mkdir(parents=True, exist_ok=True)
+    for p in DATA.glob("*.json"):
+        try:
+            shutil.copy2(p, bdir / p.name)
+        except OSError:
+            pass
+    return bdir
+
+
+def _migrate_v2_users_trainers():
+    """users.json: Einzel-Feld 'trainer' -> Liste 'trainers'."""
+    if not USERS_FILE.exists():
+        return
+    try:
+        u = json.loads(USERS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    changed = False
+    for rec in u.values():
+        if isinstance(rec, dict) and "trainer" in rec and "trainers" not in rec:
+            t = rec.pop("trainer")
+            rec["trainers"] = [t] if t else []
+            changed = True
+    if changed:
+        USERS_FILE.write_text(json.dumps(u, indent=2), encoding="utf-8")
+
+
+def run_migrations():
+    cur = _schema_version()
+    fresh = not META_FILE.exists() and not USERS_FILE.exists()
+    if fresh or cur >= SCHEMA_VERSION:
+        _set_schema(SCHEMA_VERSION)    # Neuinstallation bzw. schon aktuell: nur markieren
+        return
+    backup = _backup_data("pre-migrate")
+    if cur < 2:
+        _migrate_v2_users_trainers()
+    _set_schema(SCHEMA_VERSION)
+    print(f"[Migration] Schema {cur} -> {SCHEMA_VERSION} (Backup: {backup})")
+
+
+run_migrations()
 rebuild_from_disk()
 
 
@@ -1023,6 +1083,50 @@ def match_video(mid):
         abort(404)
     require(can_view(m))
     return send_file(m["video"], conditional=True)
+
+
+def _cleanup_clips(max_age_sec=3600):
+    cdir = DATA / "clips"
+    if not cdir.exists():
+        return
+    now = time.time()
+    for p in cdir.glob("*.mp4"):
+        try:
+            if now - p.stat().st_mtime > max_age_sec:
+                p.unlink()
+        except OSError:
+            pass
+
+
+@app.route("/match/<mid>/clip")
+def match_clip(mid):
+    """Kurzen Ausschnitt um einen Zeitpunkt als MP4 schneiden (ffmpeg) und zum Download geben."""
+    m = matches.get(mid)
+    if not m or not m.get("video"):
+        abort(404)
+    require(can_view(m))
+    _cleanup_clips()
+    try:
+        t = max(0.0, float(request.args.get("t", "0")))
+        pre = float(request.args.get("pre", "8"))
+        post = float(request.args.get("post", "7"))
+    except ValueError:
+        abort(400, "Ungültige Zeit.")
+    start, dur = max(0.0, t - pre), max(1.0, pre + post)
+    label = secure_filename(request.args.get("label", "clip"))[:40] or "clip"
+    cdir = DATA / "clips"
+    cdir.mkdir(exist_ok=True)
+    out = cdir / f"{mid}_{int(t)}_{uuid.uuid4().hex[:6]}.mp4"
+    cmd = ["ffmpeg", "-y", "-ss", f"{start:.2f}", "-i", m["video"], "-t", f"{dur:.2f}",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+           "-c:a", "aac", "-movflags", "+faststart", str(out)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0 or not out.exists():
+        abort(500, "Clip-Erstellung fehlgeschlagen.")
+    mm, ss = int(t // 60), int(t % 60)
+    teams = secure_filename(f"{m.get('home', 'Heim')}-{m.get('away', 'Gast')}")
+    name = f"{teams}_{label}_{mm:02d}-{ss:02d}.mp4"
+    return send_file(str(out), as_attachment=True, download_name=name, conditional=False)
 
 
 @app.route("/match/<mid>/hl/add", methods=["POST"])
