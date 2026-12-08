@@ -184,18 +184,19 @@ def main():
                      f"{fmt_ts(h['end']):<7} {h['score']:<7.2f} {h['type']}")
     text = "\n".join(lines)
 
+    ball_frames = sum(1 for s in series if s["has_ball"])
+    ball_pct = round(100 * ball_frames / len(series))
+
     txt_path.write_text(text + "\n", encoding="utf-8")
     json_path.write_text(json.dumps(
-        {"video": meta.get("video"), "highlights": highlights}, indent=2, ensure_ascii=False),
-        encoding="utf-8")
+        {"video": meta.get("video"), "ball_pct": ball_pct, "highlights": highlights},
+        indent=2, ensure_ascii=False), encoding="utf-8")
 
     print(text)
     print(f"\n[Output] {txt_path}")
     print(f"[Output] {json_path}")
-    ball_frames = sum(1 for s in series if s["has_ball"])
-    print(f"[Info] Ball in {ball_frames}/{len(series)} Frames erkannt "
-          f"({100*ball_frames/len(series):.0f}%) — "
-          f"{'gut, Ball-Signale zählen voll' if ball_frames/len(series) > 0.4 else 'niedrig, Erkennung stützt sich v. a. auf Spielerverteilung'}.")
+    print(f"[Info] Ball in {ball_frames}/{len(series)} Frames erkannt ({ball_pct}%) — "
+          f"{'gut, Ball-Signale zählen voll' if ball_pct > 40 else 'niedrig, Erkennung stützt sich v. a. auf Spielerverteilung'}.")
 
 
 if __name__ == "__main__":

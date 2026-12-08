@@ -1,0 +1,14 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8000:8000"
+    devices:
+      - /dev/dri:/dev/dri          # Intel-Arc-GPU in den Container durchreichen
+    group_add:
+      - video
+      - render                     # ggf. durch numerische GID ersetzen: `getent group render`
+    volumes:
+      - ./data:/data               # Uploads, Modelle/Exporte und Ergebnisse (persistent)
+    restart: unless-stopped
+    # Zweite GPU für parallele Worker (spätere Ausbaustufe) steht über /dev/dri bereits bereit.

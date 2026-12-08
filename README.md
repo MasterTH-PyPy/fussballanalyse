@@ -210,9 +210,33 @@ Multi-GPU bringt Tempo über parallele Läufe: zwei Halbzeiten oder zwei Spiele.
 
 ---
 
+## Webinterface (Docker)
+
+Der ganze Fluss in einem Rutsch über den Browser — **kein xrdp/GUI nötig**:
+Video hochladen → Format wählen → Analyse + Highlight-Filter laufen automatisch
+hintereinander → Ergebnis mit Videoplayer, in dem die Highlight-Kandidaten per
+Klick angesprungen werden. Mehrere Spiele landen in einer Queue und werden der
+Reihe nach abgearbeitet.
+
+```bash
+docker compose up --build
+# dann im Browser:  http://SERVER-IP:8000
+```
+
+- Die Intel-Arc-GPU wird über `/dev/dri` in den Container durchgereicht (siehe
+  `docker-compose.yml`); OpenVINO läuft darin auf der B60. Klappt der GPU-Zugriff
+  nicht, ggf. die `render`-Gruppe durch ihre numerische GID ersetzen
+  (`getent group render`).
+- Uploads, Modelle/Exporte und Ergebnisse liegen persistent in `./data`.
+- Der erste Lauf lädt das Modell und erzeugt den OpenVINO-Export (dauert einmalig).
+
+**v1-Stand:** ein Worker (Jobs sequenziell), ganzes Video. Als Nächstes:
+Halbzeit-Marken im Browser setzen (statt OpenCV-Picker) und mehrere Worker je GPU
+(Multi-GPU-Parallelität aus der Queue).
+
 ## Roadmap
 
 - **Phase 1 — GPU-Kern (erledigt):** Detection + Tracking auf der B60 via OpenVINO, Benchmark, Timeline-Picker, einstellbares Spielformat.
 - **Phase 2 — Team-Klassifikation:** Heim/Gast/Torwart/Schiri per Embedding-Clustering statt HSV.
 - **Phase 3 — Event-Erkennung (erste Stufe erledigt):** `events.py` filtert Highlight-Kandidaten aus Ball + Spielerverteilung. Ausbaustufen: besseres Ballmodell, Feldkalibrierung, Pass/Schuss/Tor präziser.
-- **Phase 4 — Web-Oberfläche:** Upload, Einstellungen (Spielformat etc.), Fortschritt, Ergebnis-/Highlight-Ansicht.
+- **Phase 4 — Web-Oberfläche (erste Stufe erledigt):** Flask + Docker, Upload → Analyse → Highlights im Browser, Job-Queue. Ausbau: Marken im Browser, Multi-GPU-Worker, Team-Ansicht.

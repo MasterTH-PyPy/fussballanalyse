@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fußballanalyse</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:2rem; }
+  .wrap { max-width:720px; margin:0 auto; }
+  h1 { font-size:1.4rem; }
+  form { background:#1b1b1b; border:1px solid #2a2a2a; border-radius:10px; padding:1.2rem; }
+  label { display:block; margin:.8rem 0 .3rem; color:#bbb; font-size:.9rem; }
+  input, select { width:100%; padding:.55rem; background:#222; color:#eee;
+                  border:1px solid #333; border-radius:6px; box-sizing:border-box; }
+  .row { display:flex; gap:1rem; } .row > div { flex:1; }
+  button { margin-top:1.2rem; width:100%; padding:.7rem; background:#1e7a46; color:#fff;
+           border:0; border-radius:8px; font-size:1rem; cursor:pointer; }
+  button:hover { background:#239152; }
+  table { width:100%; border-collapse:collapse; margin-top:1.5rem; font-size:.9rem; }
+  td, th { text-align:left; padding:.4rem .3rem; border-bottom:1px solid #2a2a2a; }
+  a { color:#4ea1ff; text-decoration:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>⚽ Fußballanalyse — Spiel hochladen</h1>
+  <form action="/upload" method="post" enctype="multipart/form-data">
+    <label>Spielvideo</label>
+    <input type="file" name="video" accept="video/*" required>
+    <div class="row">
+      <div>
+        <label>Spieler pro Team</label>
+        <select name="players_per_team">
+          <option value="7">7er</option>
+          <option value="9" selected>9er</option>
+          <option value="11">11er</option>
+        </select>
+      </div>
+      <div>
+        <label>Modell</label>
+        <select name="model">
+          <option value="yolo26n.pt">yolo26n (schnell)</option>
+          <option value="yolo26s.pt" selected>yolo26s (ausgewogen)</option>
+          <option value="yolo26m.pt">yolo26m (genauer)</option>
+        </select>
+      </div>
+    </div>
+    <div class="row">
+      <div><label>Jeder N-te Frame</label><input type="number" name="fps_step" value="2" min="1"></div>
+      <div><label>GPU</label><input type="number" name="gpu_id" value="0" min="0"></div>
+      <div><label>Top Highlights</label><input type="number" name="top" value="12" min="1"></div>
+    </div>
+    <button type="submit">Analyse starten</button>
+  </form>
+
+  {% if jobs %}
+  <table>
+    <tr><th>Spiel</th><th>Status</th><th></th></tr>
+    {% for j in jobs %}
+    <tr>
+      <td>{{ j.filename }}</td>
+      <td>{{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}</td>
+      <td><a href="/job/{{ j.id }}">öffnen →</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</div>
+</body>
+</html>
