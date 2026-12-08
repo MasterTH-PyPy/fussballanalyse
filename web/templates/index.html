@@ -51,8 +51,9 @@
       <div><label>GPU</label><input type="number" name="gpu_id" value="0" min="0"></div>
       <div><label>Top Highlights</label><input type="number" name="top" value="12" min="1"></div>
     </div>
-    <button type="submit">Analyse starten</button>
+    <button type="submit" id="go">Analyse starten</button>
   </form>
+  <div id="status" style="margin-top:1rem; color:#9ad;"></div>
 
   {% if jobs %}
   <table>
@@ -67,5 +68,15 @@
   </table>
   {% endif %}
 </div>
+<script>
+  const f = document.querySelector("form");
+  const go = document.getElementById("go");
+  const st = document.getElementById("status");
+  f.addEventListener("submit", () => {
+    go.disabled = true;
+    go.textContent = "Lädt hoch & startet …";
+    st.textContent = "Video wird hochgeladen — bei großen Dateien dauert das einen Moment. Bitte nicht neu laden.";
+  });
+</script>
 </body>
 </html>
