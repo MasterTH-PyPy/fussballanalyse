@@ -99,6 +99,12 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
   cursor:pointer;display:flex;justify-content:space-between;gap:.5rem;background:var(--surface)}
 .hl li:hover{border-color:var(--accent2);background:var(--surface2)}
 .hl li.manual{border-left:3px solid var(--accent)}
+
+/* Schnell-Buttons zum Markieren */
+.quickhl{display:flex;flex-wrap:wrap;gap:.5rem;margin:.4rem 0}
+.quickhl .qh{padding:.55rem .8rem;font-size:.95rem;border-radius:9px;cursor:pointer}
+.quickhl .qh.goal{font-weight:700;background:var(--accent);color:#06240f;border-color:var(--accent)}
+.quickhl .qh.ok{outline:2px solid var(--accent);transform:scale(.97)}
 .err{color:#ffb4b4;background:#2a1414;border:1px solid #5a2a2a;padding:.8rem;border-radius:9px}
 
 /* Match-Viewer: normal gestapelt (Video oben, Highlight-Editor darunter) */

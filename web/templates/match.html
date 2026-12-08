@@ -96,12 +96,19 @@
       </div>
 
       <div class="hl" id="hlpanel">
-        <h3>Eigene Highlights <span class="hint">(nur zwischen Spielstart und Spielende)</span></h3>
-        <form id="hlform" action="/match/{{ m.id }}/hl/add" method="post" class="row" style="margin:.4rem 0">
-          <select name="type" id="hltype" style="width:auto">{% for t in hl_types %}<option>{{ t }}</option>{% endfor %}</select>
-          <input type="hidden" name="t" id="hlt">
-          <button type="submit">An aktueller Stelle setzen</button>
-        </form>
+        <h3>Highlight an aktueller Stelle <span class="hint">(ein Klick genügt)</span></h3>
+        <div class="quickhl">
+          <button type="button" class="qh goal" data-type="linkes Tor">⚽ Tor&nbsp;links</button>
+          <button type="button" class="qh goal" data-type="rechtes Tor">⚽ Tor&nbsp;rechts</button>
+          <button type="button" class="qh" data-type="Chance">Chance</button>
+          <button type="button" class="qh" data-type="Ecke">Ecke</button>
+          <button type="button" class="qh" data-type="Parade">Parade</button>
+          <button type="button" class="qh" data-type="Foul">Foul</button>
+        </div>
+        <div class="row" style="margin:.5rem 0">
+          <select id="hltype" style="width:auto">{% for t in hl_types %}<option>{{ t }}</option>{% endfor %}</select>
+          <button type="button" id="hladd">weiteres setzen</button>
+        </div>
         <ul class="items" id="myhl"></ul>
         <p class="hint" id="myhl_empty">Noch keine eigenen Highlights.</p>
 
@@ -110,7 +117,7 @@
         {% for u, lst in others.items() %}
         <div class="hint" style="margin-top:.4rem"><b>{{ u }}</b></div>
         <ul class="items">
-          {% for h in lst %}<li data-t="{{ h.t }}"><span>{{ h.type }}</span><span class="t">{{ '%02d:%02d'|format((h.t//60)|int, (h.t%60)|int) }}</span></li>{% endfor %}
+          {% for h in lst %}<li data-t="{{ h.t }}"><span>{{ h.type }}{% if h.team %} — {{ h.team }}{% endif %}</span><span class="t">{{ '%02d:%02d'|format((h.t//60)|int, (h.t%60)|int) }}</span></li>{% endfor %}
         </ul>
         {% endfor %}
         {% endif %}
@@ -142,7 +149,7 @@
            {% for j in analyses %}
            <li>
              <a href="/job/{{ j.id }}">{{ j.model or 'Analyse' }} — {{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}</a>
-             {% if can_edit %}<form method="post" action="/job/{{ j.id }}/delete" style="margin:0"
+             {% if can_edit or j.started_by == me %}<form method="post" action="/job/{{ j.id }}/delete" style="margin:0"
                   onsubmit="return confirm('Analyse löschen?')"><button class="del">löschen</button></form>{% endif %}
            </li>
            {% endfor %}
@@ -220,7 +227,8 @@
     ul.innerHTML=""; empty.style.display = myHl.length ? "none" : "block";
     myHl.forEach(h=>{
       const li=document.createElement("li"); li.dataset.t=h.t;
-      li.innerHTML=`<span>${h.type}</span><span><span class="t">${mmss(h.t)}</span>`
+      const team=h.team?` — ${h.team}`:"";
+      li.innerHTML=`<span>${h.type}${team}</span><span><span class="t">${mmss(h.t)}</span>`
         +`<button class="del" data-del="1" style="margin-left:.6rem">×</button></span>`;
       li.querySelector("[data-del]").addEventListener("click",(e)=>{ e.stopPropagation(); delHl(h); });
       ul.appendChild(li);
@@ -231,19 +239,18 @@
     const r=await fetch(HLDEL,{method:"POST",body:fd});
     if(r.ok){ myHl=(await r.json()).hl; renderMyHl(); }
   }
-  const hlform=document.getElementById("hlform");
-  if(hlform&&player){
-    hlform.addEventListener("submit",async(e)=>{
-      e.preventDefault();
-      let t=player.currentTime;
-      if(WIN[1]>WIN[0]) t=Math.min(Math.max(t,WIN[0]),WIN[1]);
-      const fd=new FormData();
-      fd.append("type",document.getElementById("hltype").value);
-      fd.append("t",t.toFixed(2)); fd.append("ajax","1");
-      const r=await fetch(HLADD,{method:"POST",body:fd});
-      if(r.ok){ myHl=(await r.json()).hl; renderMyHl(); }
-    });
+  async function addHl(type, btn){                 // Ein-Klick: am aktuellen Zeitpunkt setzen
+    if(!player) return;
+    let t=player.currentTime;
+    if(WIN[1]>WIN[0]) t=Math.min(Math.max(t,WIN[0]),WIN[1]);
+    const fd=new FormData(); fd.append("type",type); fd.append("t",t.toFixed(2)); fd.append("ajax","1");
+    if(btn){ btn.classList.add("ok"); setTimeout(()=>btn.classList.remove("ok"),450); }
+    const r=await fetch(HLADD,{method:"POST",body:fd});
+    if(r.ok){ myHl=(await r.json()).hl; renderMyHl(); }
   }
+  document.querySelectorAll(".quickhl .qh").forEach(b=>b.addEventListener("click",()=>addHl(b.dataset.type,b)));
+  const hladd=document.getElementById("hladd");
+  if(hladd) hladd.addEventListener("click",()=>addHl(document.getElementById("hltype").value,hladd));
   renderMyHl();
 
   // Klick auf einen Eintrag springt an die Stelle (Delegation, auch für „Highlights anderer")

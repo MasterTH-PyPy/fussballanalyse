@@ -107,8 +107,8 @@ function showResult(j){
   document.getElementById("umarklbl").style.display = uml.length ? "block" : "none";
   uml.forEach(h=>{
     const li=document.createElement("li"); li.className="manual";
-    const who=h.mine?"":(" · "+h.user);
-    li.innerHTML="<span>● "+h.type+who+"</span><span class='t'>"+mmss(h.t)+"</span>";
+    const who=h.mine?"":(" · "+h.user), team=h.team?(" — "+h.team):"";
+    li.innerHTML="<span>● "+h.type+team+who+"</span><span class='t'>"+mmss(h.t)+"</span>";
     li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,h.t); p.play(); };
     um.appendChild(li);
   });

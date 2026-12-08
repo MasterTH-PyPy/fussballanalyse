@@ -53,6 +53,8 @@ DEFAULT_PRESETS = {
     "gruendlich": {"model": "yolo26l.pt", "imgsz": 1280, "fps_step": 1},
 }
 PRESETS_FILE = DATA / "presets.json"
+# Bekannte YOLO26-Modelle (klein -> groß); eigener Pfad bleibt zusätzlich möglich.
+YOLO_MODELS = ("yolo26n.pt", "yolo26s.pt", "yolo26m.pt", "yolo26l.pt", "yolo26x.pt")
 
 
 def load_presets():
@@ -245,7 +247,7 @@ def save_job_meta(job):
         "model": job.get("model", ""), "players_per_team": job.get("players_per_team", 0),
         "fps_step": job.get("fps_step", 1), "imgsz": job.get("imgsz", 1280),
         "preset": job.get("preset", ""), "split": job.get("split", False),
-        "match_id": job.get("match_id", ""),
+        "match_id": job.get("match_id", ""), "started_by": job.get("started_by", ""),
     }), encoding="utf-8")
 
 
@@ -417,7 +419,7 @@ def rebuild_from_disk():
             "status": "done", "stage": "Fertig (geladen)", "progress": 100.0,
             "highlights": [], "ball_pct": None, "error": None,
             "created": p.stat().st_mtime, "split": jm.get("split", split),
-            "has_ht": split, "marks": mk,
+            "has_ht": split, "marks": mk, "started_by": jm.get("started_by", ""),
             "owner": parent.get("owner", ""), "shared": parent.get("shared", []),
         }
         try:
@@ -479,7 +481,7 @@ def logout():
 def admin():
     return render_template("admin.html", users=load_users(), me=cur(), roles=ROLES,
                            trainers=trainers(), presets=PRESETS, preset_keys=PRESET_KEYS,
-                           preset_labels=PRESET_LABELS)
+                           preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS)
 
 
 @app.route("/admin/presets", methods=["POST"])
@@ -652,8 +654,8 @@ def match_page(mid):
     end_sec = round((mk.get("end") if mk.get("end") is not None else (m.get("total") or 0)) / fps, 2)
     uh = m.get("user_highlights", {})
     can_edit = is_admin() or cur() == m.get("owner")
-    my_hl = sorted(uh.get(cur(), []), key=lambda h: h["t"])
-    others = ({u: sorted(v, key=lambda h: h["t"]) for u, v in uh.items() if u != cur() and v}
+    my_hl = _my_hl_view(m, cur())
+    others = ({u: _my_hl_view(m, u) for u, v in uh.items() if u != cur() and v}
               if can_edit else {})
     owner = m.get("owner")
     if is_admin() or cur() == owner:          # Besitzer/Admin: alle Empfänger
@@ -707,8 +709,36 @@ def hl_add(mid):
     return redirect(url_for("match_page", mid=mid))
 
 
+def _opp(side):
+    return "rechts" if side == "links" else ("links" if side == "rechts" else "")
+
+
+def goal_team(m, t, typ):
+    """Welches Team hat bei einem Tor-Marker getroffen? '' wenn nicht ableitbar.
+    Nutzt 'Heim verteidigt links/rechts' (side_home) in HZ1 und den Seitenwechsel in HZ2."""
+    side = {"linkes Tor": "links", "rechtes Tor": "rechts"}.get(typ)
+    if not side or not m.get("side_home"):
+        return ""
+    fps, mk = m.get("fps") or 25.0, m.get("marks") or {}
+    half, hs, he = 1, mk.get("ht_start"), mk.get("ht_end")
+    if hs is not None and he is not None:
+        ts = t * fps
+        if ts >= he:
+            half = 2
+        elif ts >= hs:
+            return ""                       # Tor-Marker in der Pause -> unklar
+    home_def = m["side_home"] if half == 1 else _opp(m["side_home"])
+    # Tor fällt ins 'side'-Tor -> Torschütze ist das Team, das dieses Tor NICHT verteidigt
+    return (m.get("away") or "Gast") if home_def == side else (m.get("home") or "Heim")
+
+
+def _my_hl_view(m, user):
+    return [{"t": h["t"], "type": h["type"], "team": goal_team(m, h["t"], h["type"])}
+            for h in sorted(m.get("user_highlights", {}).get(user, []), key=lambda h: h["t"])]
+
+
 def _sorted_my_hl(m):
-    return sorted(m.get("user_highlights", {}).get(cur(), []), key=lambda h: h["t"])
+    return _my_hl_view(m, cur())
 
 
 @app.route("/match/<mid>/hl/del", methods=["POST"])
@@ -837,7 +867,7 @@ def match_analyze(mid):
         "model": pr["model"], "imgsz": pr["imgsz"], "fps_step": pr["fps_step"], "preset": quality,
         "gpu_id": 0, "gpu_id2": min(1, NUM_GPUS - 1), "top": int(request.form.get("top", 12)),
         "split": split, "has_ht": has_ht, "marks": marks,
-        "owner": m.get("owner", ""), "shared": m.get("shared", []),
+        "owner": m.get("owner", ""), "shared": m.get("shared", []), "started_by": cur(),
         "status": "queued", "stage": "In Warteschlange", "progress": 0.0,
         "highlights": [], "ball_pct": None, "error": None, "created": time.time(),
     }
@@ -917,7 +947,8 @@ def api_job(jid):
         if u != me and not can_e:
             continue
         for h in lst:
-            user_hl.append({"t": h["t"], "type": h["type"], "user": u, "mine": u == me})
+            user_hl.append({"t": h["t"], "type": h["type"], "user": u, "mine": u == me,
+                            "team": goal_team(mm, h["t"], h["type"])})
     user_hl.sort(key=lambda h: h["t"])
     return jsonify({k: job[k] for k in keys} |
                    {"ball_pct": job.get("ball_pct"), "threads": threads,
@@ -983,7 +1014,7 @@ def job_delete(jid):
     job = jobs.get(jid)
     if not job:
         return redirect(url_for("index"))
-    require(is_admin() or cur() == job.get("owner"))
+    require(is_admin() or cur() == job.get("owner") or cur() == job.get("started_by"))
     mid = job.get("match_id")
     jobs.pop(jid, None)
     delete_prefix(jid)
