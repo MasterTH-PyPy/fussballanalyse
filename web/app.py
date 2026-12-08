@@ -179,6 +179,58 @@ def janitor():
 threading.Thread(target=janitor, daemon=True).start()
 
 
+def rebuild_jobs_from_disk():
+    """Beim Start fertige Analysen aus ./data wieder in die Job-Liste laden."""
+    VIDEO_EXT = {".mp4", ".mkv", ".avi", ".mov", ".m4v"}
+    for p in sorted(DATA.iterdir()):
+        if not p.is_file() or p.suffix.lower() not in VIDEO_EXT or "_" not in p.name:
+            continue
+        jid, filename = p.name.split("_", 1)
+        if len(jid) != 12 or jid in jobs:
+            continue
+        stem = str(p.with_suffix(""))
+        single = Path(stem + "_analysis_highlights.json")
+        split = Path(stem + "_h1_analysis_highlights.json").exists()
+        if not single.exists() and not split:
+            continue  # keine fertige Analyse -> nicht laden
+        try:
+            fps, total, w, h = video_meta(p)
+        except Exception:
+            fps, total, w, h = 25.0, 0, 1920, 1080
+        job = {
+            "id": jid, "video": str(p), "filename": filename,
+            "fps": fps, "total": total, "width": w, "height": h,
+            "duration": round(total / fps, 2) if fps else 0,
+            "players_per_team": 0, "model": "", "fps_step": 1,
+            "gpu_id": 0, "gpu_id2": 1, "top": 12,
+            "status": "done", "stage": "Fertig (geladen)", "progress": 100.0,
+            "highlights": [], "ball_pct": None, "error": None,
+            "created": p.stat().st_mtime, "split": split, "has_ht": split,
+        }
+        try:
+            if split:
+                hls = []
+                for hh in (1, 2):
+                    jf = Path(stem + f"_h{hh}_analysis_highlights.json")
+                    if jf.exists():
+                        d = json.loads(jf.read_text(encoding="utf-8"))
+                        job[f"ball_pct_h{hh}"] = d.get("ball_pct")
+                        for it in d.get("highlights", []):
+                            it["half"] = hh
+                            hls.append(it)
+                job["highlights"] = hls
+            else:
+                d = json.loads(single.read_text(encoding="utf-8"))
+                job["highlights"] = d.get("highlights", [])
+                job["ball_pct"] = d.get("ball_pct")
+        except Exception:
+            pass
+        jobs[jid] = job
+
+
+rebuild_jobs_from_disk()
+
+
 @app.route("/")
 def index():
     recent = sorted(jobs.values(), key=lambda j: j["created"], reverse=True)[:10]
