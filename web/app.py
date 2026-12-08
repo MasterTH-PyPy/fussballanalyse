@@ -260,6 +260,18 @@ def _run_events(stem, top):
     return json.loads(Path(stem + "_analysis_highlights.json").read_text(encoding="utf-8"))
 
 
+def _run_actions(stem):
+    """Pässe/Schüsse ableiten (CPU-Nachlauf). Fehler brechen die Analyse nicht ab."""
+    try:
+        ev = subprocess.run(["python", str(ROOT / "actions.py"), stem + "_analysis.jsonl"],
+                            cwd=str(DATA), text=True, capture_output=True)
+        if ev.returncode != 0:
+            return {}
+        return json.loads(Path(stem + "_analysis_actions.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
 def _parallel(tasks, job):
     for half, gpu, slot in tasks:
         job["_prog"][slot], job["_fps"][slot], job["_eta"][slot] = 0.0, 0.0, ""
@@ -327,17 +339,25 @@ def run_job(job):
             if any(rc != 0 for rc in res.values()):
                 raise RuntimeError("Analyse einer Halbzeit fehlgeschlagen — siehe Server-Log.")
             job["stage"], job["progress"] = "Highlights filtern", 85.0
-            hls = []
+            hls, acts, counts = [], [], {}
             for h in (1, 2):
                 d = _run_events(stem + f"_h{h}", job["top"])
                 job[f"ball_pct_h{h}"] = d.get("ball_pct")
                 for it in d.get("highlights", []):
                     it["half"] = h
                     hls.append(it)
+                a = _run_actions(stem + f"_h{h}")
+                for it in a.get("actions", []):
+                    it["half"] = h
+                    acts.append(it)
+                for k, v in a.get("counts", {}).items():
+                    counts[k] = counts.get(k, 0) + v
             hls.sort(key=lambda x: -x.get("score", 0))
             for i, it in enumerate(hls, 1):
                 it["rank"] = i
+            acts.sort(key=lambda x: x.get("t", 0))
             job["highlights"], job["ball_pct"] = hls, None
+            job["actions"], job["action_counts"] = acts, counts
         else:
             job["status"], job["stage"] = "running", "Analysiere: Tracking (GPU)"
             res = _parallel([(None, job["gpu_id"], "h1")], job)
@@ -346,6 +366,8 @@ def run_job(job):
             job["stage"], job["progress"] = "Highlights filtern", 85.0
             d = _run_events(stem, job["top"])
             job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
+            a = _run_actions(stem)
+            job["actions"], job["action_counts"] = a.get("actions", []), a.get("counts", {})
         job["progress"], job["stage"], job["status"] = 100.0, "Fertig", "done"
     except Exception as e:
         job["status"], job["error"] = "error", str(e)
@@ -461,17 +483,26 @@ def rebuild_from_disk():
         }
         try:
             if split:
-                hls = []
+                hls, acts, counts = [], [], {}
                 for hh in (1, 2):
                     d = _read(stem + f"_h{hh}_analysis_highlights.json")
                     job[f"ball_pct_h{hh}"] = d.get("ball_pct")
                     for it in d.get("highlights", []):
                         it["half"] = hh
                         hls.append(it)
-                job["highlights"] = hls
+                    a = _read(stem + f"_h{hh}_analysis_actions.json")
+                    for it in a.get("actions", []):
+                        it["half"] = hh
+                        acts.append(it)
+                    for k, v in a.get("counts", {}).items():
+                        counts[k] = counts.get(k, 0) + v
+                acts.sort(key=lambda x: x.get("t", 0))
+                job["highlights"], job["actions"], job["action_counts"] = hls, acts, counts
             else:
                 d = json.loads(single.read_text(encoding="utf-8"))
                 job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
+                a = _read(stem + "_analysis_actions.json")
+                job["actions"], job["action_counts"] = a.get("actions", []), a.get("counts", {})
         except Exception:
             pass
         jobs[jid] = job
@@ -1020,6 +1051,7 @@ def api_job(jid):
                    {"ball_pct": job.get("ball_pct"), "threads": threads,
                     "model": job.get("model"), "marks": marks_sec, "user_hl": user_hl,
                     "preset": PRESET_LABELS.get(job.get("preset"), job.get("preset") or ""),
+                    "actions": job.get("actions", []), "action_counts": job.get("action_counts", {}),
                     "preview": job.get("preview", [])})
 
 

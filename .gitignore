@@ -22,5 +22,14 @@ env/
 
 # Projekt-Outputs (pro Video / lokal)
 *_marks.json
+*_analysis.jsonl
+*_analysis_highlights.json
+*_analysis_actions.json
+*_events.txt
+*_actions.txt
+*_job.json
 events-timestamp.*
 player_profiles.pkl
+
+# Web-Laufzeitdaten (Docker-Volume)
+/data/

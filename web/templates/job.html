@@ -73,6 +73,9 @@
         <ul id="umarks"></ul>
         <strong>Highlight-Kandidaten</strong>
         <ul id="list"></ul>
+        <strong id="actlbl" style="display:none">Aktionen (Pässe / Schüsse)</strong>
+        <div id="actsum" class="hint" style="margin:.2rem 0"></div>
+        <ul id="acts"></ul>
       </div>
     </div>
   </div>
@@ -118,6 +121,24 @@ function drawLoop(){
 }
 
 const MID = "{{ match.id if match else '' }}";
+
+function renderActions(list, counts){
+  const lbl=document.getElementById("actlbl"), sum=document.getElementById("actsum"),
+        ul=document.getElementById("acts");
+  if(!ul) return;
+  ul.innerHTML="";
+  if(!list.length){ lbl.style.display="none"; sum.textContent=""; return; }
+  lbl.style.display="block";
+  sum.textContent=Object.entries(counts).filter(([k,v])=>v).map(([k,v])=>k+": "+v).join(" · ");
+  list.forEach(a=>{
+    const li=document.createElement("li");
+    const shot=/Schuss|Chance/.test(a.type); if(shot) li.className="shot";
+    const who=(a.from!=null&&a.to!=null)?` <span class='hint'>#${a.from}→#${a.to}</span>`:"";
+    li.innerHTML="<span>"+hz(a.half)+a.type+who+"</span><span class='t'>"+mmss(a.t)+"</span>";
+    li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,a.t-3); p.play(); };
+    ul.appendChild(li);
+  });
+}
 
 function renderUmarks(list){
   const um=document.getElementById("umarks"); if(!um) return;
@@ -171,6 +192,7 @@ function showResult(j){
     li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,h.start); p.play(); };
     list.appendChild(li);
   });
+  renderActions(j.actions||[], j.action_counts||{});
   loadTracks().then(()=>requestAnimationFrame(drawLoop));
 }
 

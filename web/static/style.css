@@ -99,6 +99,7 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
   cursor:pointer;display:flex;justify-content:space-between;gap:.5rem;background:var(--surface)}
 .hl li:hover{border-color:var(--accent2);background:var(--surface2)}
 .hl li.manual{border-left:3px solid var(--accent)}
+.hl li.shot{border-left:3px solid #f59e0b}
 
 /* Schnell-Buttons zum Markieren */
 .quickhl{display:flex;flex-wrap:wrap;gap:.5rem;margin:.4rem 0}

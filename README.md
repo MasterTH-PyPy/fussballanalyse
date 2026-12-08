@@ -160,6 +160,19 @@ Ergebnis: Rangliste der Highlight-Kandidaten (Start/Peak/Ende + Typ),
 Bewertung kombiniert Ballposition/-tempo mit der Spielerverteilung und bleibt
 dadurch robust, wenn der Ball nicht jeden Frame erkannt wird.
 
+**6. Pässe/Schüsse ableiten** (CPU, ebenfalls ohne GPU, nachjustierbar):
+
+```bash
+python actions.py spiel_analysis.jsonl
+```
+
+Ergebnis: `spiel_analysis_actions.txt`/`.json` mit erkannten Pässen
+(Ballbesitzwechsel zwischen Spielern, kurz/mittel/lang) und Schüssen
+(Ball schnell Richtung Tor, erreicht die Tor-Zone). Grenzen: hängt an der
+Ballerkennung, kennt (noch) keine Teamzuordnung — Gegner-Ballgewinne zählen
+wie Pässe, Schüsse sind eine Heuristik. Als grobe Orientierung gedacht, nicht
+als exakte Statistik. Schwellen per `--poss-radius` / `--shot-speed` anpassbar.
+
 ### Pro Halbzeit aufteilen — zwei GPUs parallel
 
 Mit gesetzten Marken (`ht_start`/`ht_end`) lässt sich das Spiel an der Pause in
@@ -249,5 +262,5 @@ nacheinander (serverseitig — Browser kann zu).
 
 - **Phase 1 — GPU-Kern (erledigt):** Detection + Tracking auf der B60 via OpenVINO, Benchmark, Timeline-Picker, einstellbares Spielformat.
 - **Phase 2 — Team-Klassifikation:** Heim/Gast/Torwart/Schiri per Embedding-Clustering statt HSV.
-- **Phase 3 — Event-Erkennung (erste Stufe erledigt):** `events.py` filtert Highlight-Kandidaten aus Ball + Spielerverteilung. Ausbaustufen: besseres Ballmodell, Feldkalibrierung, Pass/Schuss/Tor präziser.
+- **Phase 3 — Event-Erkennung (erweitert):** `events.py` filtert Highlight-Kandidaten aus Ball + Spielerverteilung; `actions.py` leitet Pässe (Ballbesitzwechsel) und Schüsse (Balltrajektorie Richtung Tor) ab. Offen: Teamzuordnung (Trikot/Seite), echtes Aktionsmodell, Feldkalibrierung.
 - **Phase 4 — Web-Oberfläche (erste Stufe erledigt):** Flask + Docker, Upload → Analyse → Highlights im Browser, Job-Queue. Ausbau: Marken im Browser, Multi-GPU-Worker, Team-Ansicht.
