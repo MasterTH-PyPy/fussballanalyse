@@ -164,7 +164,15 @@ dadurch robust, wenn der Ball nicht jeden Frame erkannt wird.
 
 Mit gesetzten Marken (`ht_start`/`ht_end`) lässt sich das Spiel an der Pause in
 zwei unabhängige Läufe teilen. Jede Halbzeit auf einer eigenen B60 → grob halbe
-Wall-Time:
+Wall-Time.
+
+In **einem Befehl** (Wrapper-Skript, beide Halbzeiten parallel + Highlights):
+
+```bash
+./run_match.sh spiel.mp4 9      # Video, Spieler/Team; nutzt GPU 0 + GPU 1
+```
+
+Oder manuell:
 
 ```bash
 # beide Halbzeiten gleichzeitig, je eine GPU
