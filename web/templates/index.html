@@ -51,7 +51,7 @@
       <div><label>GPU</label><input type="number" name="gpu_id" value="0" min="0"></div>
       <div><label>Top Highlights</label><input type="number" name="top" value="12" min="1"></div>
     </div>
-    <button type="submit" id="go">Analyse starten</button>
+    <button type="submit" id="go">Weiter → Marker setzen</button>
   </form>
   <div id="status" style="margin-top:1rem; color:#9ad;"></div>
 
@@ -74,8 +74,8 @@
   const st = document.getElementById("status");
   f.addEventListener("submit", () => {
     go.disabled = true;
-    go.textContent = "Lädt hoch & startet …";
-    st.textContent = "Video wird hochgeladen — bei großen Dateien dauert das einen Moment. Bitte nicht neu laden.";
+    go.textContent = "Lädt hoch …";
+    st.textContent = "Video wird hochgeladen — bei großen Dateien dauert das einen Moment. Danach kommt der Marker-Schritt. Bitte nicht neu laden.";
   });
 </script>
 </body>

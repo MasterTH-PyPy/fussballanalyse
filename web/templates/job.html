@@ -7,16 +7,19 @@
 <style>
   :root { color-scheme: dark; }
   body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:1.5rem; }
-  .wrap { max-width:960px; margin:0 auto; }
+  .wrap { max-width:1000px; margin:0 auto; }
   a.back { color:#4ea1ff; text-decoration:none; font-size:.9rem; }
   h1 { font-size:1.2rem; }
   .bar { height:16px; background:#222; border-radius:8px; overflow:hidden; margin:.5rem 0; }
   .bar > div { height:100%; background:#1e7a46; width:0; transition:width .4s; }
   #stage { color:#bbb; font-size:.9rem; }
   .layout { display:flex; gap:1.2rem; flex-wrap:wrap; margin-top:1rem; }
-  video { width:100%; max-width:600px; background:#000; border-radius:8px; }
+  .vidbox { position:relative; width:100%; max-width:640px; }
+  video { width:100%; display:block; background:#000; border-radius:8px; }
+  canvas { position:absolute; top:0; left:0; pointer-events:none; }
+  .ctrl { margin:.4rem 0; color:#bbb; font-size:.9rem; }
   .hl { flex:1; min-width:260px; }
-  .hl ul { list-style:none; padding:0; margin:0; max-height:420px; overflow:auto; }
+  .hl ul { list-style:none; padding:0; margin:.3rem 0 0; max-height:460px; overflow:auto; }
   .hl li { padding:.5rem .6rem; border:1px solid #2a2a2a; border-radius:7px; margin-bottom:.4rem;
            cursor:pointer; display:flex; justify-content:space-between; gap:.5rem; }
   .hl li:hover { background:#1e1e1e; border-color:#1e7a46; }
@@ -38,7 +41,13 @@
   <div id="result" style="display:none">
     <div class="info" id="ballinfo"></div>
     <div class="layout">
-      <video id="player" controls src="/video/{{ job.id }}"></video>
+      <div>
+        <div class="vidbox">
+          <video id="player" controls src="/video/{{ job.id }}"></video>
+          <canvas id="overlay"></canvas>
+        </div>
+        <label class="ctrl"><input type="checkbox" id="ovtoggle" checked> Tracking-Overlay anzeigen</label>
+      </div>
       <div class="hl">
         <strong>Highlight-Kandidaten</strong>
         <ul id="list"></ul>
@@ -56,26 +65,74 @@ const stage = document.getElementById("stage");
 
 function mmss(sec){ const m=Math.floor(sec/60), s=Math.floor(sec%60);
   return String(m).padStart(2,"0")+":"+String(s).padStart(2,"0"); }
+function idColor(id){ const h=(id*47)%360; return `hsl(${h} 80% 60%)`; }
+
+let tracks=null, meta=null;
+
+async function loadTracks(){
+  try{
+    const d = await (await fetch("/api/tracks/"+JID)).json();
+    meta = d; tracks = (d.frames||[]).sort((a,b)=>a.t-b.t);
+  }catch(e){ tracks=[]; }
+}
+
+function nearest(t){
+  if(!tracks || !tracks.length) return null;
+  let lo=0, hi=tracks.length-1;
+  while(lo<hi){ const m=(lo+hi)>>1; if(tracks[m].t < t) lo=m+1; else hi=m; }
+  return tracks[lo];
+}
+
+function drawLoop(){
+  const player=document.getElementById("player");
+  const cv=document.getElementById("overlay");
+  const on=document.getElementById("ovtoggle").checked;
+  const ctx=cv.getContext("2d");
+  const W=player.clientWidth, H=player.clientHeight;
+  if(cv.width!==W) cv.width=W;
+  if(cv.height!==H) cv.height=H;
+  ctx.clearRect(0,0,W,H);
+  if(on && meta && tracks && tracks.length){
+    const fr=nearest(player.currentTime);
+    if(fr){
+      const sx=W/meta.width, sy=H/meta.height;
+      ctx.lineWidth=2; ctx.font="11px system-ui";
+      (fr.p||[]).forEach(([id,x,y])=>{
+        const px=x*sx, py=y*sy;
+        ctx.strokeStyle=idColor(id); ctx.fillStyle=idColor(id);
+        ctx.beginPath(); ctx.arc(px,py,5,0,6.283); ctx.stroke();
+        ctx.fillText("#"+id, px+6, py-6);
+      });
+      if(fr.b){
+        const bx=fr.b[0]*sx, by=fr.b[1]*sy;
+        ctx.strokeStyle="#ffdd33"; ctx.lineWidth=3;
+        ctx.beginPath(); ctx.arc(bx,by,8,0,6.283); ctx.stroke();
+      }
+    }
+  }
+  requestAnimationFrame(drawLoop);
+}
 
 function showResult(j){
   document.getElementById("progress").style.display="none";
   document.getElementById("result").style.display="block";
   if (j.ball_pct!=null)
-    document.getElementById("ballinfo").textContent =
-      "Ball in "+j.ball_pct+"% der Frames erkannt.";
+    document.getElementById("ballinfo").textContent = "Ball in "+j.ball_pct+"% der Frames erkannt.";
   const player=document.getElementById("player"), list=document.getElementById("list");
   (j.highlights||[]).forEach(h=>{
     const li=document.createElement("li");
-    li.innerHTML="<span>#"+h.rank+" "+h.type+"</span><span class='t'>"+mmss(h.peak)+"</span>";
+    const hz = h.half ? ("HZ"+h.half+" · ") : "";
+    li.innerHTML="<span>"+hz+"#"+h.rank+" "+h.type+"</span><span class='t'>"+mmss(h.peak)+"</span>";
     li.onclick=()=>{ player.currentTime=Math.max(0,h.start); player.play(); };
     list.appendChild(li);
   });
+  loadTracks().then(()=>requestAnimationFrame(drawLoop));
 }
 
 async function poll(){
   const j = await (await fetch("/api/job/"+JID)).json();
   if (j.status==="error"){
-    stage.parentElement.style.display="none";
+    document.getElementById("progress").style.display="none";
     const e=document.getElementById("error"); e.style.display="block";
     e.textContent="Fehler: "+(j.error||"unbekannt"); return;
   }

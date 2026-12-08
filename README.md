@@ -230,9 +230,11 @@ docker compose up --build
 - Uploads, Modelle/Exporte und Ergebnisse liegen persistent in `./data`.
 - Der erste Lauf lädt das Modell und erzeugt den OpenVINO-Export (dauert einmalig).
 
-**v1-Stand:** ein Worker (Jobs sequenziell), ganzes Video. Als Nächstes:
-Halbzeit-Marken im Browser setzen (statt OpenCV-Picker) und mehrere Worker je GPU
-(Multi-GPU-Parallelität aus der Queue).
+Enthalten: Marken im Browser setzen (HTML5-Player, kein OpenCV-Picker nötig),
+Tracking-Overlay auf dem Ergebnisvideo (Spielerpunkte + Ball), anklickbare
+Highlight-Zeitpunkte, und optionale Halbzeit-Aufteilung auf zwei GPUs (gleiche
+GPU-Nummer = beide Halbzeiten auf einer GPU, die B60 schafft zwei Tasks).
+Jobs laufen über einen Worker nacheinander.
 
 ## Roadmap
 

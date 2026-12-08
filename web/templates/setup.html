@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marker setzen — {{ job.filename }}</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:1.5rem; }
+  .wrap { max-width:900px; margin:0 auto; }
+  a.back { color:#4ea1ff; text-decoration:none; font-size:.9rem; }
+  h1 { font-size:1.2rem; }
+  video { width:100%; background:#000; border-radius:8px; margin:.5rem 0; }
+  .marks { display:grid; grid-template-columns:1fr 1fr; gap:.6rem; margin:.6rem 0 1rem; }
+  .mark { background:#1b1b1b; border:1px solid #2a2a2a; border-radius:8px; padding:.6rem; }
+  .mark b { display:block; color:#bbb; font-size:.85rem; margin-bottom:.35rem; }
+  .mark .val { color:#4ea1ff; font-variant-numeric:tabular-nums; margin-left:.5rem; }
+  .mark button { background:#243; color:#cfe; border:1px solid #2e5; border-radius:6px;
+                 padding:.35rem .6rem; cursor:pointer; }
+  .seek { margin:.3rem 0 1rem; color:#999; font-size:.85rem; }
+  .seek button { background:#222; color:#ccc; border:1px solid #333; border-radius:5px;
+                 padding:.25rem .5rem; margin-right:.3rem; cursor:pointer; }
+  .go { display:flex; gap:.8rem; margin-top:.5rem; }
+  .go button { flex:1; padding:.7rem; border:0; border-radius:8px; font-size:1rem; cursor:pointer; }
+  #go-start { background:#1e7a46; color:#fff; } #go-start:hover { background:#239152; }
+  #whole { background:#333; color:#ddd; }
+  .hint { color:#999; font-size:.85rem; }
+  .split { background:#1b1b1b; border:1px solid #2a2a2a; border-radius:8px; padding:.7rem; margin:.4rem 0 1rem; }
+  .split .gpus { margin:.5rem 0; color:#ccc; }
+  .split input[type=number] { width:3.5rem; padding:.3rem; background:#222; color:#eee; border:1px solid #333; border-radius:5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="back" href="/">← Abbrechen</a>
+  <h1>Marker setzen — {{ job.filename }}</h1>
+  <p class="hint">Video abspielen/scrubben, an der passenden Stelle die Marke setzen.
+     Pause-Marken leer lassen, wenn es keine Halbzeitpause gibt.</p>
+
+  <video id="player" controls src="/video/{{ job.id }}"></video>
+  <div class="seek">
+    Springen:
+    <button type="button" data-d="-60">−1 min</button>
+    <button type="button" data-d="-10">−10 s</button>
+    <button type="button" data-d="-1">−1 s</button>
+    <button type="button" data-d="1">+1 s</button>
+    <button type="button" data-d="10">+10 s</button>
+    <button type="button" data-d="60">+1 min</button>
+  </div>
+
+  <form id="form" action="/start/{{ job.id }}" method="post">
+    <div class="marks">
+      <div class="mark"><b>① Spielstart <span class="val" id="l_start">—</span></b>
+        <button type="button" data-k="start">Hier setzen</button></div>
+      <div class="mark"><b>② Pausenstart <span class="val" id="l_ht_start">—</span></b>
+        <button type="button" data-k="ht_start">Hier setzen</button></div>
+      <div class="mark"><b>③ Pauseende <span class="val" id="l_ht_end">—</span></b>
+        <button type="button" data-k="ht_end">Hier setzen</button></div>
+      <div class="mark"><b>④ Spielende <span class="val" id="l_end">—</span></b>
+        <button type="button" data-k="end">Hier setzen</button></div>
+    </div>
+    <input type="hidden" name="start" id="start">
+    <input type="hidden" name="ht_start" id="ht_start">
+    <input type="hidden" name="ht_end" id="ht_end">
+    <input type="hidden" name="end" id="end">
+
+    <div class="split">
+      <label><input type="checkbox" name="split" value="1"> Beide Halbzeiten parallel analysieren (schneller)</label>
+      <div class="gpus">
+        1. Halbzeit → GPU <input type="number" name="gpu1" value="0" min="0">
+        &nbsp;&nbsp; 2. Halbzeit → GPU <input type="number" name="gpu2" value="1" min="0">
+      </div>
+      <span class="hint">Gleiche GPU-Nummer = beide Halbzeiten auf einer GPU (die B60 schafft zwei Tasks gleichzeitig).
+      Braucht gesetzte Pause-Marken (② und ③).</span>
+    </div>
+
+    <div class="go">
+      <button type="submit" id="go-start">Analyse starten</button>
+      <button type="submit" id="whole">Ganzes Video (ohne Marker)</button>
+    </div>
+  </form>
+</div>
+
+<script>
+  const player = document.getElementById("player");
+  function mmss(s){ const m=Math.floor(s/60), x=Math.floor(s%60);
+    return String(m).padStart(2,"0")+":"+String(x).padStart(2,"0"); }
+
+  document.querySelectorAll(".seek button").forEach(b=>{
+    b.onclick = ()=>{ player.currentTime = Math.max(0, player.currentTime + (+b.dataset.d)); };
+  });
+
+  document.querySelectorAll(".mark button").forEach(b=>{
+    b.onclick = ()=>{
+      const k = b.dataset.k, t = player.currentTime;
+      document.getElementById(k).value = t.toFixed(2);
+      document.getElementById("l_"+k).textContent = mmss(t);
+    };
+  });
+
+  // "Ganzes Video": Marken leeren, dann senden
+  document.getElementById("whole").addEventListener("click", ()=>{
+    ["start","ht_start","ht_end","end"].forEach(k=>document.getElementById(k).value="");
+  });
+</script>
+</body>
+</html>
