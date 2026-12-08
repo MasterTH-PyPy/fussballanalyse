@@ -688,7 +688,13 @@ def hl_add(mid):
         t = min(max(t, lo), hi)                    # nur im Spielfenster
     m.setdefault("user_highlights", {}).setdefault(cur(), []).append({"t": round(t, 2), "type": typ})
     save_match_meta(m)
+    if request.form.get("ajax"):
+        return jsonify(hl=_sorted_my_hl(m))
     return redirect(url_for("match_page", mid=mid))
+
+
+def _sorted_my_hl(m):
+    return sorted(m.get("user_highlights", {}).get(cur(), []), key=lambda h: h["t"])
 
 
 @app.route("/match/<mid>/hl/del", methods=["POST"])
@@ -697,14 +703,32 @@ def hl_del(mid):
     if not m:
         abort(404)
     require(can_view(m))
-    try:
-        idx = int(request.form.get("idx", "-1"))
-    except ValueError:
-        idx = -1
     lst = m.get("user_highlights", {}).get(cur(), [])
-    if 0 <= idx < len(lst):
-        lst.pop(idx)
+    removed = False
+    typ, tv = request.form.get("type"), request.form.get("t")
+    if typ is not None and tv not in (None, ""):      # robust per Wert löschen
+        try:
+            tf = round(float(tv), 2)
+        except ValueError:
+            tf = None
+        if tf is not None:
+            for i, h in enumerate(lst):
+                if h.get("type") == typ and round(float(h.get("t", 0)), 2) == tf:
+                    lst.pop(i)
+                    removed = True
+                    break
+    if not removed:                                   # Fallback: per Index
+        try:
+            idx = int(request.form.get("idx", "-1"))
+        except ValueError:
+            idx = -1
+        if 0 <= idx < len(lst):
+            lst.pop(idx)
+            removed = True
+    if removed:
         save_match_meta(m)
+    if request.form.get("ajax"):
+        return jsonify(hl=_sorted_my_hl(m))
     return redirect(url_for("match_page", mid=mid))
 
 

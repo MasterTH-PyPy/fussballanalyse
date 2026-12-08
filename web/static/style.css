@@ -100,12 +100,19 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 .hl li:hover{border-color:var(--accent2);background:var(--surface2)}
 .err{color:#ffb4b4;background:#2a1414;border:1px solid #5a2a2a;padding:.8rem;border-radius:9px}
 
-/* Fullscreen viewer */
+/* Match-Viewer: normal gestapelt (Video oben, Highlight-Editor darunter) */
+.viewer{display:block}
+.viewer .vcol{max-width:1100px}
+.fsbtn{margin-top:.6rem}
+
+/* Fullscreen viewer (Analyse- und Spielseite) */
 #viewer:fullscreen{display:flex;gap:1rem;height:100vh;background:var(--bg);padding:1rem;align-items:flex-start}
 #viewer:fullscreen .vidbox{width:auto;max-width:none}
 #viewer:fullscreen video{max-height:calc(100vh - 2rem);width:auto;max-width:100%}
-#viewer:fullscreen .hl{max-width:340px}
-#viewer:fullscreen .hl ul{max-height:calc(100vh - 4rem)}
+#viewer:fullscreen .vcol{flex:1 1 auto;min-width:0;max-width:none;max-height:calc(100vh - 2rem);overflow:auto}
+#viewer:fullscreen .vcol video{max-height:calc(100vh - 9rem)}
+#viewer:fullscreen .hl{flex:0 0 340px;max-width:340px;max-height:calc(100vh - 2rem);overflow:auto}
+#viewer:fullscreen .hl ul{max-height:none}
 
 /* Login */
 .center{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1rem}

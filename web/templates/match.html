@@ -65,59 +65,57 @@
     <div class="layout">
      <div style="flex:2 1 460px; min-width:320px">
     <div class="box">
-      <video id="player" controls src="/match/{{ m.id }}/video"></video>
-      <div class="seek">
-        <button type="button" data-d="-60">−1min</button>
-        <button type="button" data-d="-10">−10s</button>
-        <button type="button" data-d="-1">−1s</button>
-        <button type="button" data-d="1">+1s</button>
-        <button type="button" data-d="10">+10s</button>
-        <button type="button" data-d="60">+1min</button>
+     <div id="viewer" class="viewer">
+      <div class="vcol">
+        <div class="vidbox"><video id="player" controls src="/match/{{ m.id }}/video"></video></div>
+        <div class="seek">
+          <button type="button" data-d="-60">−1min</button>
+          <button type="button" data-d="-10">−10s</button>
+          <button type="button" data-d="-1">−1s</button>
+          <button type="button" data-d="1">+1s</button>
+          <button type="button" data-d="10">+10s</button>
+          <button type="button" data-d="60">+1min</button>
+        </div>
+
+        {% if can_edit %}
+        <h3>Spiel-Marker (Start / Pause / Ende)</h3>
+        <form action="/match/{{ m.id }}/marks" method="post">
+          <div class="marks">
+            <div class="mk"><b>① Spielstart <span class="val" id="l_start">—</span></b><br><button type="button" data-k="start">Hier</button></div>
+            <div class="mk"><b>② Pausenstart <span class="val" id="l_ht_start">—</span></b><br><button type="button" data-k="ht_start">Hier</button></div>
+            <div class="mk"><b>③ Pauseende <span class="val" id="l_ht_end">—</span></b><br><button type="button" data-k="ht_end">Hier</button></div>
+            <div class="mk"><b>④ Spielende <span class="val" id="l_end">—</span></b><br><button type="button" data-k="end">Hier</button></div>
+          </div>
+          <input type="hidden" name="start" id="start"><input type="hidden" name="ht_start" id="ht_start">
+          <input type="hidden" name="ht_end" id="ht_end"><input type="hidden" name="end" id="end">
+          <button type="submit">Marker speichern</button>
+        </form>
+        {% endif %}
+
+        <button type="button" id="fs" class="fsbtn">⛶ Vollbild</button>
       </div>
 
-      {% if can_edit %}
-      <h3>Spiel-Marker (Start / Pause / Ende)</h3>
-      <form action="/match/{{ m.id }}/marks" method="post">
-        <div class="marks">
-          <div class="mk"><b>① Spielstart <span class="val" id="l_start">—</span></b><br><button type="button" data-k="start">Hier</button></div>
-          <div class="mk"><b>② Pausenstart <span class="val" id="l_ht_start">—</span></b><br><button type="button" data-k="ht_start">Hier</button></div>
-          <div class="mk"><b>③ Pauseende <span class="val" id="l_ht_end">—</span></b><br><button type="button" data-k="ht_end">Hier</button></div>
-          <div class="mk"><b>④ Spielende <span class="val" id="l_end">—</span></b><br><button type="button" data-k="end">Hier</button></div>
-        </div>
-        <input type="hidden" name="start" id="start"><input type="hidden" name="ht_start" id="ht_start">
-        <input type="hidden" name="ht_end" id="ht_end"><input type="hidden" name="end" id="end">
-        <button type="submit">Marker speichern</button>
-      </form>
-      {% endif %}
+      <div class="hl" id="hlpanel">
+        <h3>Eigene Highlights <span class="hint">(nur zwischen Spielstart und Spielende)</span></h3>
+        <form id="hlform" action="/match/{{ m.id }}/hl/add" method="post" class="row" style="margin:.4rem 0">
+          <select name="type" id="hltype" style="width:auto">{% for t in hl_types %}<option>{{ t }}</option>{% endfor %}</select>
+          <input type="hidden" name="t" id="hlt">
+          <button type="submit">An aktueller Stelle setzen</button>
+        </form>
+        <ul class="items" id="myhl"></ul>
+        <p class="hint" id="myhl_empty">Noch keine eigenen Highlights.</p>
 
-      <h3>Eigene Highlights <span class="hint">(nur zwischen Spielstart und Spielende)</span></h3>
-      <form id="hlform" action="/match/{{ m.id }}/hl/add" method="post" class="row" style="margin:.4rem 0">
-        <select name="type" style="width:auto">{% for t in hl_types %}<option>{{ t }}</option>{% endfor %}</select>
-        <input type="hidden" name="t" id="hlt">
-        <button type="submit">An aktueller Stelle setzen</button>
-      </form>
-      {% if my_hl %}
-      <ul class="items" id="myhl">
-        {% for h in my_hl %}
-        <li data-t="{{ h.t }}">
-          <span>{{ h.type }}</span>
-          <span><span class="t">{{ '%02d:%02d'|format((h.t//60)|int, (h.t%60)|int) }}</span>
-            <form method="post" action="/match/{{ m.id }}/hl/del" style="display:inline;margin-left:.6rem">
-              <input type="hidden" name="idx" value="{{ loop.index0 }}"><button class="del">×</button></form></span>
-        </li>
+        {% if can_edit and others %}
+        <h3 style="margin-top:1rem">Highlights anderer</h3>
+        {% for u, lst in others.items() %}
+        <div class="hint" style="margin-top:.4rem"><b>{{ u }}</b></div>
+        <ul class="items">
+          {% for h in lst %}<li data-t="{{ h.t }}"><span>{{ h.type }}</span><span class="t">{{ '%02d:%02d'|format((h.t//60)|int, (h.t%60)|int) }}</span></li>{% endfor %}
+        </ul>
         {% endfor %}
-      </ul>
-      {% else %}<p class="hint">Noch keine eigenen Highlights.</p>{% endif %}
-
-      {% if can_edit and others %}
-      <h3>Highlights anderer</h3>
-      {% for u, lst in others.items() %}
-      <div class="hint" style="margin-top:.4rem"><b>{{ u }}</b></div>
-      <ul class="items">
-        {% for h in lst %}<li data-t="{{ h.t }}"><span>{{ h.type }}</span><span class="t">{{ '%02d:%02d'|format((h.t//60)|int, (h.t%60)|int) }}</span></li>{% endfor %}
-      </ul>
-      {% endfor %}
-      {% endif %}
+        {% endif %}
+      </div>
+     </div>
     </div>
      </div>
 
@@ -203,18 +201,59 @@
     });
   }
 
-  // Eigene Highlights: Zeit beim Absenden setzen (ins Spielfenster geklemmt), Klick springt an
+  // Eigene Highlights (AJAX, damit der Vollbild-Modus beim Setzen/Löschen erhalten bleibt)
   const WIN=[{{ start_sec }}, {{ end_sec }}];
+  const HLADD="/match/{{ m.id }}/hl/add", HLDEL="/match/{{ m.id }}/hl/del";
+  let myHl={{ my_hl | tojson }};
+
+  function renderMyHl(){
+    const ul=document.getElementById("myhl"), empty=document.getElementById("myhl_empty");
+    if(!ul) return;
+    ul.innerHTML=""; empty.style.display = myHl.length ? "none" : "block";
+    myHl.forEach(h=>{
+      const li=document.createElement("li"); li.dataset.t=h.t;
+      li.innerHTML=`<span>${h.type}</span><span><span class="t">${mmss(h.t)}</span>`
+        +`<button class="del" data-del="1" style="margin-left:.6rem">×</button></span>`;
+      li.querySelector("[data-del]").addEventListener("click",(e)=>{ e.stopPropagation(); delHl(h); });
+      ul.appendChild(li);
+    });
+  }
+  async function delHl(h){
+    const fd=new FormData(); fd.append("type",h.type); fd.append("t",h.t); fd.append("ajax","1");
+    const r=await fetch(HLDEL,{method:"POST",body:fd});
+    if(r.ok){ myHl=(await r.json()).hl; renderMyHl(); }
+  }
   const hlform=document.getElementById("hlform");
   if(hlform&&player){
-    hlform.addEventListener("submit",()=>{ let t=player.currentTime;
+    hlform.addEventListener("submit",async(e)=>{
+      e.preventDefault();
+      let t=player.currentTime;
       if(WIN[1]>WIN[0]) t=Math.min(Math.max(t,WIN[0]),WIN[1]);
-      document.getElementById("hlt").value=t.toFixed(2); });
+      const fd=new FormData();
+      fd.append("type",document.getElementById("hltype").value);
+      fd.append("t",t.toFixed(2)); fd.append("ajax","1");
+      const r=await fetch(HLADD,{method:"POST",body:fd});
+      if(r.ok){ myHl=(await r.json()).hl; renderMyHl(); }
+    });
   }
-  document.querySelectorAll("li[data-t]").forEach(li=>li.addEventListener("click",(e)=>{
-    if(e.target.closest("form")) return;
+  renderMyHl();
+
+  // Klick auf einen Eintrag springt an die Stelle (Delegation, auch für „Highlights anderer")
+  document.addEventListener("click",(e)=>{
+    const li=e.target.closest("li[data-t]"); if(!li) return;
+    if(e.target.closest("form")||e.target.closest("[data-del]")) return;
     if(player){ player.currentTime=+li.dataset.t; player.play(); }
-  }));
+  });
+
+  // Vollbild für Video + Highlight-Editor
+  const viewer=document.getElementById("viewer"), fsb=document.getElementById("fs");
+  if(fsb&&viewer){
+    fsb.onclick=()=>{ if(document.fullscreenElement) document.exitFullscreen();
+                      else viewer.requestFullscreen().catch(()=>{}); };
+    document.addEventListener("fullscreenchange",()=>{
+      fsb.textContent = document.fullscreenElement ? "⛶ Vollbild verlassen" : "⛶ Vollbild";
+    });
+  }
 
   const FORM_BY_TEAM={"Bambini":7,"G-Jugend":7,"F-Jugend":7,"E-Jugend":7,"D-Jugend":9,
     "C-Jugend":11,"B-Jugend":11,"A-Jugend":11,"2. Mannschaft":11,"1. Mannschaft":11};
