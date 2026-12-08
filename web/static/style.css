@@ -15,7 +15,7 @@ h3{font-size:.95rem;color:var(--muted);margin:.3rem 0}
 strong{font-weight:700}
 
 /* Layout */
-.wrap{max-width:1100px;margin:0 auto;padding:1.6rem}
+.wrap{max-width:1360px;margin:0 auto;padding:1.6rem}
 .topbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;
   gap:1rem;padding:.85rem 1.4rem;background:rgba(18,23,30,.82);backdrop-filter:blur(10px);
   border-bottom:1px solid var(--border)}
@@ -88,7 +88,7 @@ tbody tr:hover,table tr:hover{background:var(--surface)}
 
 /* Video + overlay + highlights */
 .layout{display:flex;gap:1.3rem;flex-wrap:wrap;margin-top:.7rem}
-.vidbox{position:relative;width:100%;max-width:900px}
+.vidbox{position:relative;width:100%;max-width:1100px}
 video{width:100%;display:block;background:#000;border-radius:10px}
 canvas{position:absolute;top:0;left:0;pointer-events:none}
 .ctrl{margin:.5rem 0;color:var(--muted)}

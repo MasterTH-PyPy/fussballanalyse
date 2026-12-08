@@ -44,12 +44,37 @@ FORMS = (7, 9, 11)
 TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
          "C-Jugend", "B-Jugend", "A-Jugend", "2. Mannschaft", "1. Mannschaft")
 # Qualitätsstufen statt roher Modellwahl: (Modell, Inferenzauflösung, jeder N-te Frame)
-PRESETS = {
+# Vom Admin editierbar und in presets.json persistiert.
+PRESET_KEYS = ("schnell", "normal", "gruendlich")
+PRESET_LABELS = {"schnell": "schnell", "normal": "normal", "gruendlich": "gründlich"}
+DEFAULT_PRESETS = {
     "schnell":    {"model": "yolo26n.pt", "imgsz": 960,  "fps_step": 3},
     "normal":     {"model": "yolo26s.pt", "imgsz": 1280, "fps_step": 2},
     "gruendlich": {"model": "yolo26l.pt", "imgsz": 1280, "fps_step": 1},
 }
-PRESET_LABELS = {"schnell": "schnell", "normal": "normal", "gruendlich": "gründlich"}
+PRESETS_FILE = DATA / "presets.json"
+
+
+def load_presets():
+    pr = {k: dict(v) for k, v in DEFAULT_PRESETS.items()}
+    try:
+        saved = json.loads(PRESETS_FILE.read_text(encoding="utf-8"))
+        for k in PRESET_KEYS:
+            s = saved.get(k)
+            if isinstance(s, dict):
+                pr[k]["model"] = str(s.get("model", pr[k]["model"])).strip() or pr[k]["model"]
+                pr[k]["imgsz"] = int(s.get("imgsz", pr[k]["imgsz"]))
+                pr[k]["fps_step"] = max(1, int(s.get("fps_step", pr[k]["fps_step"])))
+    except Exception:
+        pass
+    return pr
+
+
+def save_presets(pr):
+    PRESETS_FILE.write_text(json.dumps(pr, indent=2), encoding="utf-8")
+
+
+PRESETS = load_presets()
 NUM_GPUS = max(1, int(os.environ.get("NUM_GPUS", "2")))   # alle GPUs nutzen
 
 jobs = {}        # analysis-id -> job dict (hat match_id)
@@ -445,7 +470,30 @@ def logout():
 # ── Admin ────────────────────────────────────────────────────────────────────
 @app.route("/admin")
 def admin():
-    return render_template("admin.html", users=load_users(), me=cur(), roles=ROLES, trainers=trainers())
+    return render_template("admin.html", users=load_users(), me=cur(), roles=ROLES,
+                           trainers=trainers(), presets=PRESETS, preset_keys=PRESET_KEYS,
+                           preset_labels=PRESET_LABELS)
+
+
+@app.route("/admin/presets", methods=["POST"])
+def admin_presets():
+    global PRESETS
+    pr = {k: dict(v) for k, v in PRESETS.items()}
+    for k in PRESET_KEYS:
+        model = request.form.get(f"{k}_model", "").strip()
+        if model:
+            pr[k]["model"] = model
+        try:
+            pr[k]["imgsz"] = int(request.form.get(f"{k}_imgsz", pr[k]["imgsz"]))
+        except (TypeError, ValueError):
+            pass
+        try:
+            pr[k]["fps_step"] = max(1, int(request.form.get(f"{k}_fps_step", pr[k]["fps_step"])))
+        except (TypeError, ValueError):
+            pass
+    save_presets(pr)
+    PRESETS = pr
+    return redirect(url_for("admin"))
 
 
 @app.route("/admin/add", methods=["POST"])

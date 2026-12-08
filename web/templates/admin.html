@@ -67,6 +67,25 @@
     <button type="submit" style="margin-top:.9rem">Anlegen</button>
   </form>
 
+  <h2>Qualitätsstufen / YOLO-Modelle</h2>
+  <p class="hint">Bestimmt, welches Modell, welche Inferenzauflösung und welchen Frame-Abstand
+    die Auswahl „schnell/normal/gründlich" beim Analysieren verwendet. Modellname frei wählbar
+    (z. B. <code>yolo26m.pt</code> oder ein eigener Pfad im Container).</p>
+  <form class="box" method="post" action="/admin/presets">
+    <table>
+      <tr><th>Stufe</th><th>Modell</th><th>Auflösung</th><th>jeder N-te Frame</th></tr>
+      {% for k in preset_keys %}
+      <tr>
+        <td><b>{{ preset_labels[k] }}</b></td>
+        <td><input name="{{ k }}_model" value="{{ presets[k].model }}" autocomplete="off" style="width:100%"></td>
+        <td><input type="number" name="{{ k }}_imgsz" value="{{ presets[k].imgsz }}" min="320" step="32" style="width:6rem"></td>
+        <td><input type="number" name="{{ k }}_fps_step" value="{{ presets[k].fps_step }}" min="1" style="width:5rem"></td>
+      </tr>
+      {% endfor %}
+    </table>
+    <button type="submit" style="margin-top:.9rem">Speichern</button>
+  </form>
+
   <h2>Eigenes Passwort ändern</h2>
   <form class="box" method="post" action="/admin/password">
     <label class="f">Neues Passwort (mind. 6 Zeichen)</label>
