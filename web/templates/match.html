@@ -130,12 +130,20 @@
         <p class="hint" id="myhl_empty">Noch keine eigenen Highlights.</p>
 
         {% if can_edit and others %}
-        <h3 style="margin-top:1rem">Highlights anderer</h3>
+        <div class="row" style="justify-content:space-between;align-items:center;margin-top:1rem">
+          <h3 style="margin:0">Highlights anderer</h3>
+          <select id="otherfilter" style="width:auto">
+            <option value="">alle</option>
+            {% for u in others.keys() %}<option value="{{ u }}">{{ u }}</option>{% endfor %}
+          </select>
+        </div>
         {% for u, lst in others.items() %}
-        <div class="hint" style="margin-top:.4rem"><b>{{ u }}</b></div>
-        <ul class="items">
-          {% for h in lst %}<li data-t="{{ h.t }}"><span>{{ h.type }}{% if h.team %} — {{ h.team }}{% endif %}</span><span class="t">{{ '%02d:%02d'|format((h.t//60)|int, (h.t%60)|int) }}</span></li>{% endfor %}
-        </ul>
+        <div class="otherblock" data-user="{{ u }}">
+          <div class="hint" style="margin-top:.4rem"><b>{{ u }}</b></div>
+          <ul class="items">
+            {% for h in lst %}<li data-t="{{ h.t }}"><span>{{ h.type }}{% if h.team %} — {{ h.team }}{% endif %}</span><span class="t">{{ '%02d:%02d'|format((h.t//60)|int, (h.t%60)|int) }}</span></li>{% endfor %}
+          </ul>
+        </div>
         {% endfor %}
         {% endif %}
       </div>
@@ -283,6 +291,14 @@
     const li=e.target.closest("li[data-t]"); if(!li) return;
     if(e.target.closest("form")||e.target.closest("[data-del]")) return;
     if(player){ player.currentTime=+li.dataset.t; player.play(); }
+  });
+
+  // Highlights anderer: nach Benutzer filtern (zusätzlich zu "alle")
+  const of=document.getElementById("otherfilter");
+  if(of) of.addEventListener("change",()=>{
+    const v=of.value;
+    document.querySelectorAll(".otherblock").forEach(b=>{
+      b.style.display = (!v || b.dataset.user===v) ? "" : "none"; });
   });
 
   // Vollbild für Video + Highlight-Editor

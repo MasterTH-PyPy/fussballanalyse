@@ -16,10 +16,18 @@
   <h1>Benutzerverwaltung</h1>
   <p class="hint">angemeldet als {{ me }}</p>
 
-  <table>
+  <div class="utabs">
+    <button class="ut on" data-role="">Alle ({{ users|length }})</button>
+    <button class="ut" data-role="admin">Admins ({{ users.values()|selectattr('role','equalto','admin')|list|length }})</button>
+    <button class="ut" data-role="trainer">Trainer ({{ users.values()|selectattr('role','equalto','trainer')|list|length }})</button>
+    <button class="ut" data-role="spieler">Spieler ({{ users.values()|selectattr('role','equalto','spieler')|list|length }})</button>
+  </div>
+  <input id="ufilter" placeholder="Nach Name filtern…" autocomplete="off" style="margin:.4rem 0 .8rem">
+
+  <table id="utable">
     <tr><th>Benutzer</th><th>Rolle</th><th>Trainer</th><th></th></tr>
     {% for u, rec in users.items() %}
-    <tr>
+    <tr data-role="{{ rec.role }}" data-name="{{ u|lower }}">
       <td>{{ u }}{% if u == me %} <span class="hint">(du)</span>{% endif %}</td>
       <td>
         <form method="post" action="/admin/role" style="margin:0">
@@ -51,8 +59,29 @@
       </td>
     </tr>
     {% endfor %}
+    <tr id="unone" style="display:none"><td colspan="4" class="hint">Keine Treffer.</td></tr>
   </table>
   <p class="legend">admin = Nutzer verwalten + alles sehen · trainer = Spiele anlegen/analysieren, eigene + freigegebene · spieler = freigegebene Spiele ansehen + eigene Highlights setzen</p>
+
+  <script>
+    (function(){
+      const rows=[...document.querySelectorAll("#utable tr[data-role]")];
+      const tabs=[...document.querySelectorAll(".ut")], none=document.getElementById("unone");
+      const fin=document.getElementById("ufilter");
+      let role="";
+      function apply(){
+        const q=(fin.value||"").trim().toLowerCase(); let shown=0;
+        rows.forEach(r=>{
+          const ok=(!role||r.dataset.role===role)&&(!q||r.dataset.name.includes(q));
+          r.style.display=ok?"":"none"; if(ok) shown++;
+        });
+        none.style.display=shown?"none":"";
+      }
+      tabs.forEach(b=>b.onclick=()=>{ role=b.dataset.role;
+        tabs.forEach(x=>x.classList.toggle("on",x===b)); apply(); });
+      fin.addEventListener("input",apply);
+    })();
+  </script>
 
   <h2>Neuen Benutzer anlegen</h2>
   <form class="box" method="post" action="/admin/add">

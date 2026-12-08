@@ -34,24 +34,24 @@
   <h2>Gruppen</h2>
   {% if groups %}
     {% for g, mem in groups.items() %}
-    <div class="box">
-      <div class="row" style="justify-content:space-between">
-        <strong>{{ g }}</strong>
+    <div class="box grp" data-group="{{ g }}">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:.6rem">
+        <form method="post" action="/group/rename" class="row" style="margin:0;gap:.4rem;flex:1">
+          <input type="hidden" name="old" value="{{ g }}">
+          <input name="new" value="{{ g }}" style="max-width:260px" aria-label="Gruppenname">
+          <button type="submit">umbenennen</button>
+        </form>
         <form method="post" action="/group/delete" onsubmit="return confirm('Gruppe „{{ g }}“ löschen?')" style="margin:0">
           <input type="hidden" name="name" value="{{ g }}"><button class="del">löschen</button>
         </form>
       </div>
-      <form method="post" action="/group/save">
-        <input type="hidden" name="name" value="{{ g }}">
-        {% if players %}
-        <div class="row" style="margin:.5rem 0">
-          {% for p in players %}
-          <label class="ck"><input type="checkbox" name="members" value="{{ p }}" {{ 'checked' if p in mem }}> {{ p }}</label>
-          {% endfor %}
-        </div>
-        <button type="submit">Mitglieder speichern</button>
-        {% else %}<p class="hint">Keine Spieler zum Zuordnen.</p>{% endif %}
-      </form>
+
+      {% if players %}
+      <div class="f" style="margin-top:.6rem">In der Gruppe <span class="hint">(Klick entfernt)</span></div>
+      <div class="chips members"></div>
+      <div class="f" style="margin-top:.5rem">Verfügbar <span class="hint">(Klick fügt hinzu)</span></div>
+      <div class="chips avail"></div>
+      {% else %}<p class="hint" style="margin-top:.5rem">Dir sind keine Spieler zugewiesen.</p>{% endif %}
 
       {% if cotrainers %}
       <form method="post" action="/group/share" style="margin-top:.6rem">
@@ -87,5 +87,37 @@
   <p class="hint">Dir hat noch kein Trainer eine Gruppe geteilt.</p>
   {% endif %}
 </div>
+
+<script>
+  const ALLPLAYERS = {{ players|tojson }};
+  const GROUPS = {{ groups|tojson }};
+  function renderGroup(box){
+    const g=box.dataset.group, mem=GROUPS[g]||[];
+    const mEl=box.querySelector(".members"), aEl=box.querySelector(".avail");
+    if(!mEl||!aEl) return;
+    mEl.innerHTML = mem.length
+      ? mem.map(p=>`<span class="chip in" data-p="${p}">${p}<button class="x" data-act="remove" title="entfernen">×</button></span>`).join("")
+      : `<span class="hint">noch niemand</span>`;
+    const avail=ALLPLAYERS.filter(p=>!mem.includes(p));
+    aEl.innerHTML = avail.length
+      ? avail.map(p=>`<button class="chip out" data-p="${p}" data-act="add">+ ${p}</button>`).join("")
+      : `<span class="hint">alle zugeordnet</span>`;
+  }
+  async function member(box, player, act){
+    const g=box.dataset.group;
+    const fd=new FormData(); fd.append("group",g); fd.append("player",player); fd.append("act",act); fd.append("ajax","1");
+    const r=await fetch("/group/member",{method:"POST",body:fd});
+    if(r.ok){ GROUPS[g]=(await r.json()).members; renderGroup(box); }
+  }
+  document.querySelectorAll(".box.grp").forEach(box=>{
+    renderGroup(box);
+    box.addEventListener("click",(e)=>{
+      const b=e.target.closest("[data-act]"); if(!b) return;
+      e.preventDefault();
+      const host=b.closest("[data-p]"); if(!host) return;
+      member(box, host.dataset.p, b.dataset.act);
+    });
+  });
+</script>
 </body>
 </html>

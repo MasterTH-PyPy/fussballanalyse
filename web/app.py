@@ -686,6 +686,49 @@ def group_delete():
     return redirect(url_for("team"))
 
 
+@app.route("/group/rename", methods=["POST"])
+def group_rename():
+    require(can_analyze())
+    old, new = request.form.get("old", ""), request.form.get("new", "").strip()
+    g = load_groups()
+    mine = g.get(cur(), {})
+    if old in mine and new and new != old and new not in mine:
+        mine[new] = mine.pop(old)
+        # Reihenfolge bewahren wäre nett, aber dict reicht hier
+        save_groups(g)
+        s = load_group_shares()                    # Freigaben mit umbenennen
+        if old in s.get(cur(), {}):
+            s[cur()][new] = s[cur()].pop(old)
+            save_group_shares(s)
+    return redirect(url_for("team"))
+
+
+@app.route("/group/member", methods=["POST"])
+def group_member():
+    """Einzelnen Spieler per Klick zur Gruppe hinzufügen/entfernen (AJAX)."""
+    require(can_analyze())
+    name = request.form.get("group", "")
+    player = request.form.get("player", "")
+    act = request.form.get("act", "")
+    g = load_groups()
+    mine = g.setdefault(cur(), {})
+    ok = False
+    if name in mine and player in set(players_of(cur())):
+        members = mine[name]
+        if act == "add" and player not in members:
+            members.append(player)
+            members.sort()
+            ok = True
+        elif act == "remove" and player in members:
+            members.remove(player)
+            ok = True
+        if ok:
+            save_groups(g)
+    if request.form.get("ajax"):
+        return jsonify(members=mine.get(name, []))
+    return redirect(url_for("team"))
+
+
 @app.route("/group/share", methods=["POST"])
 def group_share():
     """Trainer teilt eine eigene Gruppe mit Co-Trainern (Lese-/Nutzungsrecht)."""
