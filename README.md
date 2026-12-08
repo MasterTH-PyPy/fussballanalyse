@@ -230,11 +230,20 @@ docker compose up --build
 - Uploads, Modelle/Exporte und Ergebnisse liegen persistent in `./data`.
 - Der erste Lauf lädt das Modell und erzeugt den OpenVINO-Export (dauert einmalig).
 
-Enthalten: Marken im Browser setzen (HTML5-Player, kein OpenCV-Picker nötig),
-Tracking-Overlay auf dem Ergebnisvideo (Spielerpunkte + Ball), anklickbare
-Highlight-Zeitpunkte, und optionale Halbzeit-Aufteilung auf zwei GPUs (gleiche
-GPU-Nummer = beide Halbzeiten auf einer GPU, die B60 schafft zwei Tasks).
-Jobs laufen über einen Worker nacheinander.
+**Spiel-Modell:** Ein **Spiel** (Heim vs Gast, Ergebnis, Datum, Spielform 7/9/11)
+wird angelegt, einmal das Video hochgeladen und die Marker gesetzt; darunter
+beliebig viele **Analysen** (verschiedene Modelle) — alte Ergebnisse bleiben
+erhalten. Enthalten: Marker im Browser (HTML5-Player, kein OpenCV-Picker),
+Halbzeit-Split über alle GPUs (default an; gleiche GPU-Nr = beide Halbzeiten auf
+einer GPU), Live-Vorschau der erkannten Highlights während der Analyse,
+Fortschritt mit FPS+ETA je Thread, Pause/Fortsetzen, Tracking-Overlay (default
+aus) und anklickbare Highlight-/Marker-Zeitpunkte im Ergebnisvideo.
+
+**Login & Rollen:** Beim ersten Start wird das Admin-Konto angelegt. Rollen:
+`admin` (Nutzer/Rollen verwalten + alles sehen), `analyst` (analysieren, eigene +
+freigegebene Spiele), `viewer` (nur freigegebene ansehen). Spiele haben einen
+Besitzer und lassen sich für andere freigeben. Jobs laufen über einen Worker
+nacheinander (serverseitig — Browser kann zu).
 
 ## Roadmap
 

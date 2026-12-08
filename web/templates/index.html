@@ -3,94 +3,73 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Fußballanalyse</title>
+<title>Spiele — Fußballanalyse</title>
 <style>
   :root { color-scheme: dark; }
   body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:2rem; }
-  .wrap { max-width:720px; margin:0 auto; }
-  h1 { font-size:1.4rem; }
-  form { background:#1b1b1b; border:1px solid #2a2a2a; border-radius:10px; padding:1.2rem; }
-  label { display:block; margin:.8rem 0 .3rem; color:#bbb; font-size:.9rem; }
-  input, select { width:100%; padding:.55rem; background:#222; color:#eee;
-                  border:1px solid #333; border-radius:6px; box-sizing:border-box; }
-  .row { display:flex; gap:1rem; } .row > div { flex:1; }
-  button { margin-top:1.2rem; width:100%; padding:.7rem; background:#1e7a46; color:#fff;
-           border:0; border-radius:8px; font-size:1rem; cursor:pointer; }
-  button:hover { background:#239152; }
-  table { width:100%; border-collapse:collapse; margin-top:1.5rem; font-size:.9rem; }
-  td, th { text-align:left; padding:.4rem .3rem; border-bottom:1px solid #2a2a2a; }
+  .wrap { max-width:820px; margin:0 auto; }
+  h1 { font-size:1.4rem; margin-bottom:.2rem; }
+  .user { font-size:.85rem; color:#999; margin-top:0; }
   a { color:#4ea1ff; text-decoration:none; }
-  .del { background:#3a1a1a; color:#f99; border:1px solid #633; border-radius:5px; padding:.25rem .5rem; cursor:pointer; }
+  form.new { background:#1b1b1b; border:1px solid #2a2a2a; border-radius:10px; padding:1.1rem; margin:1rem 0; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:.7rem; }
+  label.f { display:block; color:#bbb; font-size:.8rem; }
+  input, select { width:100%; padding:.5rem; background:#222; color:#eee; border:1px solid #333; border-radius:6px; box-sizing:border-box; }
+  button { margin-top:1rem; padding:.6rem 1.1rem; background:#1e7a46; color:#fff; border:0; border-radius:8px; cursor:pointer; font-size:1rem; }
+  button:hover { background:#239152; }
+  table { width:100%; border-collapse:collapse; margin-top:1.3rem; font-size:.92rem; }
+  td, th { text-align:left; padding:.5rem .4rem; border-bottom:1px solid #2a2a2a; }
+  .del { background:#3a1a1a; color:#f99; border:1px solid #633; border-radius:5px; padding:.25rem .5rem; margin:0; cursor:pointer; font-size:.85rem; }
   .del:hover { background:#4a1f1f; }
+  .hint { color:#999; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>⚽ Fußballanalyse — Spiel hochladen</h1>
-  <p style="font-size:.85rem; color:#999; margin-top:-.5rem;">
-    angemeldet als {{ session.user }}{% if is_admin %} · <a href="/admin">Admin</a>{% endif %} · <a href="/logout">abmelden</a></p>
+  <h1>⚽ Spiele</h1>
+  <p class="user">angemeldet als {{ session.user }}{% if is_admin %} · <a href="/admin">Admin</a>{% endif %} · <a href="/logout">abmelden</a></p>
 
   {% if can_analyze %}
-  <form action="/upload" method="post" enctype="multipart/form-data">
-    <label>Spielvideo</label>
-    <input type="file" name="video" accept="video/*" required>
-    <div class="row">
-      <div>
-        <label>Spieler pro Team</label>
+  <form class="new" action="/match/new" method="post">
+    <strong>Neues Spiel anlegen</strong>
+    <div class="grid" style="margin-top:.6rem">
+      <div><label class="f">Heim</label><input name="home" placeholder="SKV" required></div>
+      <div><label class="f">Gast</label><input name="away" placeholder="TSV" required></div>
+      <div><label class="f">Ergebnis</label><input name="score" placeholder="3:1"></div>
+      <div><label class="f">Datum</label><input type="date" name="date"></div>
+      <div><label class="f">Uhrzeit</label><input type="time" name="time"></div>
+      <div><label class="f">Spielform</label>
         <select name="players_per_team">
-          <option value="7">7er</option>
-          <option value="9" selected>9er</option>
-          <option value="11">11er</option>
-        </select>
-      </div>
-      <div>
-        <label>Modell</label>
-        <select name="model">
-          <option value="yolo26n.pt">yolo26n (schnell)</option>
-          <option value="yolo26s.pt" selected>yolo26s (ausgewogen)</option>
-          <option value="yolo26m.pt">yolo26m (genauer)</option>
-        </select>
-      </div>
+          {% for f in forms %}<option value="{{ f }}" {{ 'selected' if f==9 }}>{{ f }}v{{ f }}</option>{% endfor %}
+        </select></div>
+      <div><label class="f">Heim startet</label>
+        <select name="side_home"><option value="">—</option><option value="links">links</option><option value="rechts">rechts</option></select></div>
+      <div><label class="f">Notiz</label><input name="note"></div>
     </div>
-    <div class="row">
-      <div><label>Jeder N-te Frame</label><input type="number" name="fps_step" value="2" min="1"></div>
-      <div><label>GPU</label><input type="number" name="gpu_id" value="0" min="0"></div>
-      <div><label>Top Highlights</label><input type="number" name="top" value="12" min="1"></div>
-    </div>
-    <button type="submit" id="go">Weiter → Marker setzen</button>
+    <button type="submit">Spiel anlegen</button>
   </form>
-  <div id="status" style="margin-top:1rem; color:#9ad;"></div>
-  {% else %}
-  <p style="color:#999;">Du hast keine Analyse-Berechtigung (Rolle „viewer"). Unten erscheinen die für dich freigegebenen Analysen.</p>
   {% endif %}
 
-  {% if jobs %}
+  {% if rows %}
   <table>
-    <tr><th>Spiel</th><th>Besitzer</th><th>Status</th><th></th><th></th></tr>
-    {% for j in jobs %}
+    <tr><th>Spiel</th><th>Ergebnis</th><th>Datum</th><th>Analysen</th><th></th><th></th></tr>
+    {% for r in rows %}
     <tr>
-      <td>{{ j.filename }}</td>
-      <td style="color:#999">{{ j.owner or '—' }}</td>
-      <td>{{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}</td>
-      <td><a href="/job/{{ j.id }}">öffnen →</a></td>
-      <td>{% if is_admin or j.owner == me %}
-          <form method="post" action="/delete/{{ j.id }}" style="margin:0"
-                onsubmit="return confirm('Spiel und alle Dateien löschen?')">
-            <button class="del">löschen</button></form>{% endif %}</td>
+      <td>{{ r.m.home }} vs {{ r.m.away }}</td>
+      <td>{{ r.m.score or '—' }}</td>
+      <td>{{ r.m.date or '—' }} {{ r.m.time or '' }}</td>
+      <td>{{ r.n }}</td>
+      <td><a href="/match/{{ r.m.id }}">öffnen →</a></td>
+      <td>{% if is_admin or r.m.owner == me %}
+        <form method="post" action="/match/{{ r.m.id }}/delete" style="margin:0"
+              onsubmit="return confirm('Spiel inkl. aller Analysen löschen?')">
+          <button class="del">löschen</button></form>{% endif %}</td>
     </tr>
     {% endfor %}
   </table>
+  {% else %}
+  <p class="hint">Noch keine Spiele{% if not can_analyze %} für dich freigegeben{% endif %}.</p>
   {% endif %}
 </div>
-<script>
-  const f = document.querySelector('form[action="/upload"]');
-  const go = document.getElementById("go");
-  const st = document.getElementById("status");
-  if (f) f.addEventListener("submit", () => {
-    go.disabled = true;
-    go.textContent = "Lädt hoch …";
-    st.textContent = "Video wird hochgeladen — bei großen Dateien dauert das einen Moment. Danach kommt der Marker-Schritt. Bitte nicht neu laden.";
-  });
-</script>
 </body>
 </html>
