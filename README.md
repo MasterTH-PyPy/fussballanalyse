@@ -143,9 +143,42 @@ python tracker_core.py --video spiel.mp4 --model yolo26s.pt --benchmark --no-pre
 
 **4. Kompletter Durchlauf mit Fortschrittsbalken (headless, z. B. über SSH):**
 
+Schreibt die Analyse nach `spiel_analysis.jsonl` (Spieler + Ball pro Frame):
+
 ```bash
 python tracker_core.py --video spiel.mp4 --progress --no-preview
 ```
+
+**5. Highlights herausfiltern** (CPU, Sekunden, ohne GPU — beliebig wiederholbar):
+
+```bash
+python events.py spiel_analysis.jsonl --top 12 --clip-pad 4
+```
+
+Ergebnis: Rangliste der Highlight-Kandidaten (Start/Peak/Ende + Typ),
+`spiel_analysis_events.txt` und `spiel_analysis_highlights.json`. Die
+Bewertung kombiniert Ballposition/-tempo mit der Spielerverteilung und bleibt
+dadurch robust, wenn der Ball nicht jeden Frame erkannt wird.
+
+### Pro Halbzeit aufteilen — zwei GPUs parallel
+
+Mit gesetzten Marken (`ht_start`/`ht_end`) lässt sich das Spiel an der Pause in
+zwei unabhängige Läufe teilen. Jede Halbzeit auf einer eigenen B60 → grob halbe
+Wall-Time:
+
+```bash
+# beide Halbzeiten gleichzeitig, je eine GPU
+python tracker_core.py --video spiel.mp4 --half 1 --gpu-id 0 --progress --no-preview &
+python tracker_core.py --video spiel.mp4 --half 2 --gpu-id 1 --progress --no-preview &
+wait
+
+# Highlights je Halbzeit
+python events.py spiel_h1_analysis.jsonl
+python events.py spiel_h2_analysis.jsonl
+```
+
+(Ein *einzelner* Lauf nutzt immer nur eine GPU — Tracking ist sequenziell.
+Multi-GPU bringt Tempo über parallele Läufe: zwei Halbzeiten oder zwei Spiele.)
 
 ### Wichtige Optionen
 
@@ -158,12 +191,14 @@ python tracker_core.py --video spiel.mp4 --progress --no-preview
 | `--precision` | `fp16` (Standard) · `int8` (schneller, kleiner Genauigkeitsverlust) · `fp32` |
 | `--imgsz` | Inferenz-Auflösung (Standard 1280; höher = kleine Spieler besser, langsamer) |
 | `--players-per-team` | 7 / 9 / 11 — Spielformat (Jugend) |
+| `--half` | `1` / `2` — nur 1. oder 2. Halbzeit (teilt an `ht_start`/`ht_end`) |
 | `--fps-step` | jeden N-ten Frame verarbeiten (feste Kamera: 2 ≈ doppelte FPS) |
 | `--tracker` | `bytetrack.yaml` (Standard) · `botsort.yaml` (stabiler bei Verdeckung) |
 | `--pick-marks` | Timeline-Picker öffnen, Marken setzen/speichern, dann analysieren |
 | `--marks PFAD` | vorhandene `*_marks.json` laden |
 | `--progress` | Fortschrittsbalken mit %, FPS und ETA |
 | `--decode` | `opencv` (Standard) · `vaapi` (Intel-HW-Decode, nur falls Decode limitiert) |
+| `--out` / `--no-out` | Analyse-JSONL-Pfad (Standard `<video>_analysis.jsonl`) bzw. keine Ausgabe |
 
 ---
 
@@ -171,5 +206,5 @@ python tracker_core.py --video spiel.mp4 --progress --no-preview
 
 - **Phase 1 — GPU-Kern (erledigt):** Detection + Tracking auf der B60 via OpenVINO, Benchmark, Timeline-Picker, einstellbares Spielformat.
 - **Phase 2 — Team-Klassifikation:** Heim/Gast/Torwart/Schiri per Embedding-Clustering statt HSV.
-- **Phase 3 — Event-Erkennung:** Pass/Schuss/Tor/Highlights sauber auf Basis von Tracking + Feldgeometrie.
+- **Phase 3 — Event-Erkennung (erste Stufe erledigt):** `events.py` filtert Highlight-Kandidaten aus Ball + Spielerverteilung. Ausbaustufen: besseres Ballmodell, Feldkalibrierung, Pass/Schuss/Tor präziser.
 - **Phase 4 — Web-Oberfläche:** Upload, Einstellungen (Spielformat etc.), Fortschritt, Ergebnis-/Highlight-Ansicht.

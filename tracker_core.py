@@ -368,7 +368,7 @@ def run(video: str, model_pt: str, cfg: Config,
         marks_path: Optional[str], decode_backend: str,
         benchmark: bool, preview: bool, max_frames: Optional[int],
         progress: bool = False, progress_every: float = 1.0,
-        out_path: Optional[str] = None):
+        out_path: Optional[str] = None, half: Optional[int] = None):
 
     model = load_tracker_model(model_pt, cfg)
 
@@ -383,6 +383,19 @@ def run(video: str, model_pt: str, cfg: Config,
     end_f = int(marks.get("end") or (total - 1))
     ht_s, ht_e = marks.get("ht_start"), marks.get("ht_end")
 
+    # Pro Halbzeit: Spiel an der Pause in zwei unabhängige Läufe teilen
+    # (je einer kann per --gpu-id auf einer eigenen B60 parallel laufen)
+    if half == 1:
+        if not marks.get("ht_start"):
+            raise SystemExit("[Fehler] --half 1 braucht 'ht_start' (Pausenstart) in den Marks.")
+        end_f = int(marks["ht_start"]) - 1
+        ht_s = ht_e = None
+    elif half == 2:
+        if not marks.get("ht_end"):
+            raise SystemExit("[Fehler] --half 2 braucht 'ht_end' (Pauseende) in den Marks.")
+        start_f = int(marks["ht_end"])
+        ht_s = ht_e = None
+
     # Analyse-Ausgabe (JSONL): Meta-Kopf + pro Frame Spieler-/Ball-Positionen
     out_f = None
     if out_path:
@@ -391,7 +404,7 @@ def run(video: str, model_pt: str, cfg: Config,
             "type": "meta", "video": video, "fps": src_fps,
             "width": width, "height": height,
             "players_per_team": cfg.players_per_team, "teams": cfg.teams,
-            "start_frame": start_f, "fps_step": cfg.fps_step,
+            "start_frame": start_f, "fps_step": cfg.fps_step, "half": half,
         }) + "\n")
 
     print(f"\n[Engine] {total} Frames @ {src_fps:.1f} fps | Analyse {start_f}..{end_f} "
@@ -568,6 +581,9 @@ def build_parser():
     p.add_argument("--fps-step", type=int, default=1, help="jeden N-ten Frame")
     p.add_argument("--players-per-team", type=int, default=11, help="7 / 9 / 11 (Jugend)")
     p.add_argument("--teams", type=int, default=2)
+    p.add_argument("--half", type=int, default=None, choices=[1, 2],
+                   help="nur 1. oder 2. Halbzeit analysieren (teilt an den Marks ht_start/ht_end); "
+                        "beide Halbzeiten parallel je GPU = halbe Wall-Time")
     p.add_argument("--decode", default="opencv", choices=["opencv", "vaapi"])
     p.add_argument("--marks", default=None, help="Pfad zu *_marks.json")
     p.add_argument("--pick-marks", action="store_true",
@@ -620,15 +636,16 @@ def main():
     if args.pick_marks:
         pick_marks_interactive(args.video, marks_path)
 
+    suffix = f"_h{args.half}" if args.half else ""
     out_path = None if args.no_out else (
-        args.out or str(Path(args.video).with_name(Path(args.video).stem + "_analysis.jsonl")))
+        args.out or str(Path(args.video).with_name(Path(args.video).stem + suffix + "_analysis.jsonl")))
 
     run(video=args.video, model_pt=args.model, cfg=cfg,
         marks_path=marks_path, decode_backend=args.decode,
         benchmark=args.benchmark, preview=not args.no_preview,
         max_frames=args.max_frames,
         progress=args.progress, progress_every=args.progress_every,
-        out_path=out_path)
+        out_path=out_path, half=args.half)
 
 
 if __name__ == "__main__":
