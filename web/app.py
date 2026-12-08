@@ -148,6 +148,13 @@ def can_view(obj):
     return is_admin() or cur() == obj.get("owner") or cur() in (obj.get("shared") or [])
 
 
+def can_manage(m):
+    """Darf Freigaben setzen und Analysen starten: Besitzer/Admin – oder ein
+    Trainer, dem das Spiel freigegeben wurde (für seine eigenen Spieler)."""
+    return (is_admin() or cur() == m.get("owner")
+            or (role_of(cur()) in ("admin", "trainer") and cur() in (m.get("shared") or [])))
+
+
 def require(cond):
     if not cond:
         abort(403)
@@ -649,11 +656,16 @@ def match_page(mid):
     others = ({u: sorted(v, key=lambda h: h["t"]) for u, v in uh.items() if u != cur() and v}
               if can_edit else {})
     owner = m.get("owner")
-    share_players = all_players() if role_of(owner) == "admin" else players_of(owner)
-    share_groups = load_groups().get(owner, {})
-    share_trainers = [t for t in trainers() if t != owner]
+    if is_admin() or cur() == owner:          # Besitzer/Admin: alle Empfänger
+        share_players = all_players() if role_of(owner) == "admin" else players_of(owner)
+        share_groups = load_groups().get(owner, {})
+        share_trainers = [t for t in trainers() if t != owner]
+    else:                                     # freigegebener Trainer: nur eigene Spieler/Gruppen
+        share_players = players_of(cur())
+        share_groups = load_groups().get(cur(), {})
+        share_trainers = []
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
-                           can_edit=can_edit, can_analyze=can_analyze(),
+                           can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
                            forms=FORMS, teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
                            hl_types=HIGHLIGHT_TYPES, start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
@@ -800,7 +812,7 @@ def match_analyze(mid):
     m = matches.get(mid)
     if not m:
         abort(404)
-    require(can_analyze())
+    require(can_manage(m))
     if not m.get("video"):
         abort(400, "Erst ein Video hochladen.")
     quality = request.form.get("quality", "normal")
@@ -838,13 +850,22 @@ def match_share(mid):
     m = matches.get(mid)
     if not m:
         abort(404)
-    require(is_admin() or cur() == m.get("owner"))
+    require(can_manage(m))
     owner = m.get("owner")
-    members = set(request.form.getlist("shared"))     # einzelne Spieler
-    grp = load_groups().get(owner, {})
+    if is_admin() or cur() == owner:          # Besitzer/Admin steuern alle Freigaben
+        grp = load_groups().get(owner, {})
+        controllable = set(trainers()) | set(all_players())
+    else:                                     # Trainer steuert nur seine eigenen Spieler
+        grp = load_groups().get(cur(), {})
+        controllable = set(players_of(cur()))
+    for g in grp.values():
+        controllable.update(g)
+    picked = set(request.form.getlist("shared"))
     for gname in request.form.getlist("groups"):      # Gruppen auflösen
-        members.update(grp.get(gname, []))
-    shared = sorted(members)
+        picked.update(grp.get(gname, []))
+    picked &= controllable                            # nur erlaubte Empfänger
+    existing = set(m.get("shared") or [])
+    shared = sorted((existing - controllable) | picked)   # fremde Freigaben bleiben erhalten
     m["shared"] = shared
     save_match_meta(m)
     for j in match_analyses(mid):       # Freigabe auf Analysen übernehmen
