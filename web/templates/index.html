@@ -4,45 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Spiele — Fußballanalyse</title>
-<style>
-  :root { color-scheme: dark; }
-  body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:2rem; }
-  .wrap { max-width:940px; margin:0 auto; }
-  h1 { font-size:1.4rem; margin-bottom:.2rem; }
-  .user { font-size:.85rem; color:#999; margin-top:0; }
-  a { color:#4ea1ff; text-decoration:none; }
-  form.new { background:#1b1b1b; border:1px solid #2a2a2a; border-radius:12px; padding:1.4rem; margin:1rem 0; }
-  form.new > strong { font-size:1.05rem; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:1rem; }
-  label.f { display:block; color:#aeb6bf; font-size:.85rem; margin-bottom:.25rem; }
-  input, select { width:100%; padding:.62rem; font-size:1rem; background:#222; color:#eee; border:1px solid #333; border-radius:7px; box-sizing:border-box; }
-  input:focus, select:focus { outline:none; border-color:#1e7a46; }
-  button { margin-top:1rem; padding:.6rem 1.1rem; background:#1e7a46; color:#fff; border:0; border-radius:8px; cursor:pointer; font-size:1rem; }
-  button:hover { background:#239152; }
-  table { width:100%; border-collapse:collapse; margin-top:1.3rem; font-size:.92rem; }
-  td, th { text-align:left; padding:.5rem .4rem; border-bottom:1px solid #2a2a2a; }
-  .del { background:#3a1a1a; color:#f99; border:1px solid #633; border-radius:5px; padding:.25rem .5rem; margin:0; cursor:pointer; font-size:.85rem; }
-  .del:hover { background:#4a1f1f; }
-  .hint { color:#999; }
-</style>
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<div class="topbar">
+  <div class="brand">⚽ Fußball<b>analyse</b></div>
+  <div class="right">
+    {{ session.user }}{% if is_admin %} · <a href="/admin">Admin</a>{% endif %} · <a href="/logout">abmelden</a>
+  </div>
+</div>
+
 <div class="wrap">
-  <h1>⚽ Spiele</h1>
-  <p class="user">angemeldet als {{ session.user }}{% if is_admin %} · <a href="/admin">Admin</a>{% endif %} · <a href="/logout">abmelden</a></p>
+  <h1>Spiele</h1>
 
   {% if can_analyze %}
   <form class="new" action="/match/new" method="post">
     <strong>Neues Spiel anlegen</strong>
-    <div class="grid" style="margin-top:.6rem">
+    <div class="grid">
       <div><label class="f">Heim</label><input name="home" placeholder="SKV" required></div>
       <div><label class="f">Gast</label><input name="away" placeholder="TSV" required></div>
       <div><label class="f">Ergebnis</label><input name="score" placeholder="3:1"></div>
       <div><label class="f">Datum</label><input type="date" name="date"></div>
       <div><label class="f">Uhrzeit</label><input type="time" name="time"></div>
       <div><label class="f">Mannschaft / Altersklasse</label>
-        <select name="team" id="team">
-          <option value="">—</option>
+        <select name="team" id="team"><option value="">—</option>
           {% for t in teams %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
         </select></div>
       <div><label class="f">Spielform</label>
@@ -62,7 +47,7 @@
     <tr><th>Spiel</th><th>Ergebnis</th><th>Datum</th><th>Analysen</th><th></th><th></th></tr>
     {% for r in rows %}
     <tr>
-      <td>{{ r.m.home }} vs {{ r.m.away }}</td>
+      <td>{{ r.m.home }} vs {{ r.m.away }}{% if r.m.team %} <span class="hint">· {{ r.m.team }}</span>{% endif %}</td>
       <td>{{ r.m.score or '—' }}</td>
       <td>{{ r.m.date or '—' }} {{ r.m.time or '' }}</td>
       <td>{{ r.n }}</td>
@@ -78,13 +63,12 @@
   <p class="hint">Noch keine Spiele{% if not can_analyze %} für dich freigegeben{% endif %}.</p>
   {% endif %}
 </div>
+
 <script>
   const FORM_BY_TEAM={"Bambini":7,"G-Jugend":7,"F-Jugend":7,"E-Jugend":7,"D-Jugend":9,
     "C-Jugend":11,"B-Jugend":11,"A-Jugend":11,"2. Mannschaft":11,"1. Mannschaft":11};
   const teamSel=document.getElementById("team"), pptSel=document.getElementById("ppt");
-  if(teamSel&&pptSel) teamSel.addEventListener("change",()=>{
-    const f=FORM_BY_TEAM[teamSel.value]; if(f) pptSel.value=String(f);
-  });
+  if(teamSel&&pptSel) teamSel.addEventListener("change",()=>{ const f=FORM_BY_TEAM[teamSel.value]; if(f) pptSel.value=String(f); });
 </script>
 </body>
 </html>

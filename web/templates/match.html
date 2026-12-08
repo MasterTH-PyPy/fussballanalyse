@@ -4,40 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ m.home }} vs {{ m.away }} — Fußballanalyse</title>
-<style>
-  :root { color-scheme: dark; }
-  body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:1.5rem; }
-  .wrap { max-width:900px; margin:0 auto; }
-  a.back { color:#4ea1ff; text-decoration:none; font-size:.9rem; }
-  a { color:#4ea1ff; text-decoration:none; }
-  h1 { font-size:1.3rem; margin:.3rem 0 .1rem; }
-  h2 { font-size:1rem; color:#bbb; margin-top:1.6rem; }
-  .meta { color:#999; font-size:.9rem; }
-  .box { background:#1b1b1b; border:1px solid #2a2a2a; border-radius:10px; padding:1rem; margin:.8rem 0; }
-  video { width:100%; background:#000; border-radius:8px; }
-  input, select { padding:.5rem; background:#222; color:#eee; border:1px solid #333; border-radius:6px; }
-  input[type=number] { width:4rem; }
-  button { padding:.55rem 1rem; background:#1e7a46; color:#fff; border:0; border-radius:8px; cursor:pointer; }
-  button:hover { background:#239152; }
-  .seek button, .mk button { background:#243; color:#cfe; border:1px solid #2e5; padding:.3rem .6rem; margin:.15rem; }
-  .seek { margin:.4rem 0; } .seek button { background:#222; color:#ccc; border:1px solid #333; }
-  .marks { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; margin:.5rem 0; }
-  .mk { background:#161616; border:1px solid #2a2a2a; border-radius:7px; padding:.5rem; }
-  .mk b { color:#bbb; font-size:.82rem; } .val { color:#4ea1ff; }
-  ul { list-style:none; padding:0; } li { padding:.5rem .6rem; border:1px solid #2a2a2a; border-radius:7px; margin-bottom:.4rem; display:flex; justify-content:space-between; align-items:center; }
-  .del { background:#3a1a1a; color:#f99; border:1px solid #633; border-radius:5px; padding:.2rem .5rem; margin:0; }
-  .row { display:flex; gap:.8rem; align-items:center; flex-wrap:wrap; }
-  .hint { color:#999; font-size:.85rem; }
-  label.ck { color:#ccc; }
-  details.box summary { cursor:pointer; color:#bbb; font-weight:bold; }
-  .editgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:.7rem; margin:.7rem 0; }
-  .editgrid label { color:#aeb6bf; font-size:.82rem; display:block; margin-bottom:.2rem; }
-</style>
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<div class="wrap">
-  <a class="back" href="/">← Spiele</a>
-  <h1>{{ m.home }} vs {{ m.away }}</h1>
+<div class="topbar">
+  <div class="brand">⚽ Fußball<b>analyse</b></div>
+  <div class="right"><a href="/">← Spiele</a></div>
+</div>
+
+<div class="wrap" style="max-width:960px">
+  <h1>{{ m.home }} <span class="hint">vs</span> {{ m.away }}</h1>
   <p class="meta">
     {{ m.score or 'ohne Ergebnis' }} · {{ m.date or '' }} {{ m.time or '' }} ·
     {% if m.team %}{{ m.team }} · {% endif %}{{ m.players_per_team }}v{{ m.players_per_team }}{% if m.side_home %} · Heim startet {{ m.side_home }}{% endif %}
@@ -77,12 +53,10 @@
   {% if not m.video %}
     {% if can_edit %}
     <form id="upform" class="box" action="/match/{{ m.id }}/upload" method="post" enctype="multipart/form-data">
-      <strong>Video hochladen</strong><br>
-      <input id="upfile" type="file" name="video" accept="video/*" required style="margin:.6rem 0; width:100%">
+      <strong>Video hochladen</strong>
+      <input id="upfile" type="file" name="video" accept="video/*" required style="margin:.7rem 0">
       <button id="upbtn" type="submit">Hochladen</button>
-      <div id="upbarwrap" style="display:none; height:16px; background:#222; border-radius:8px; overflow:hidden; margin:.6rem 0;">
-        <div id="upbar" style="height:100%; background:#1e7a46; width:0; transition:width .2s;"></div>
-      </div>
+      <div class="bar" id="upbarwrap" style="display:none"><div id="upbar"></div></div>
       <div class="hint" id="uphint" style="margin-top:.5rem">Großes Video? Upload dauert einen Moment — nicht neu laden.</div>
     </form>
     {% else %}<p class="hint">Noch kein Video hochgeladen.</p>{% endif %}
@@ -101,7 +75,7 @@
         <button type="button" data-d="60">+1min</button>
       </div>
       <form action="/match/{{ m.id }}/marks" method="post">
-        <div class="marks mk">
+        <div class="marks">
           <div class="mk"><b>① Spielstart <span class="val" id="l_start">—</span></b><br><button type="button" data-k="start">Hier</button></div>
           <div class="mk"><b>② Pausenstart <span class="val" id="l_ht_start">—</span></b><br><button type="button" data-k="ht_start">Hier</button></div>
           <div class="mk"><b>③ Pauseende <span class="val" id="l_ht_end">—</span></b><br><button type="button" data-k="ht_end">Hier</button></div>
@@ -116,20 +90,20 @@
     <h2>Neue Analyse</h2>
     <form class="box row" action="/match/{{ m.id }}/analyze" method="post">
       <span>Modell
-        <select name="model">
+        <select name="model" style="width:auto;display:inline-block">
           <option value="yolo26s.pt" selected>yolo26s</option>
           <option value="yolo26m.pt">yolo26m (genauer)</option>
           <option value="yolo26l.pt">yolo26l</option>
         </select></span>
       <span>jeder N-te Frame <input type="number" name="fps_step" value="2" min="1"></span>
-      <label class="ck"><input type="checkbox" name="split" checked> Halbzeiten splitten (nutzt bis zu {{ num_gpus }} GPU{{ 's' if num_gpus>1 }})</label>
+      <label class="ck"><input type="checkbox" name="split" checked> Halbzeiten splitten (bis {{ num_gpus }} GPU{{ 's' if num_gpus>1 }})</label>
       <button type="submit">Analyse starten</button>
     </form>
     {% endif %}
 
     <h2>Analysen</h2>
     {% if analyses %}
-    <ul>
+    <ul class="items">
       {% for j in analyses %}
       <li>
         <a href="/job/{{ j.id }}">{{ j.model or 'Analyse' }} — {{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}</a>
@@ -149,7 +123,7 @@
       <label class="ck"><input type="checkbox" name="shared" value="{{ u }}" {{ 'checked' if u in m.shared }}> {{ u }}</label>
       {% endif %}{% endfor %}
     </div>
-    <button type="submit" style="margin-top:.6rem">Freigabe speichern</button>
+    <button type="submit" style="margin-top:.7rem">Freigabe speichern</button>
   </form>
   {% endif %}
 </div>
@@ -158,7 +132,6 @@
   const marks = {{ marks_sec | tojson }};
   const player = document.getElementById("player");
   function mmss(s){ const m=Math.floor(s/60),x=Math.floor(s%60); return String(m).padStart(2,"0")+":"+String(x).padStart(2,"0"); }
-  // Vorbelegung gespeicherter Marken
   for (const k of ["start","ht_start","ht_end","end"]) {
     if (marks[k] != null) {
       const inp=document.getElementById(k), lab=document.getElementById("l_"+k);
@@ -175,13 +148,11 @@
     });
   }
 
-  // Mannschaft -> Spielform vorschlagen (Bearbeiten-Formular)
   const FORM_BY_TEAM={"Bambini":7,"G-Jugend":7,"F-Jugend":7,"E-Jugend":7,"D-Jugend":9,
     "C-Jugend":11,"B-Jugend":11,"A-Jugend":11,"2. Mannschaft":11,"1. Mannschaft":11};
   const te=document.getElementById("team_e"), pe=document.getElementById("ppt_e");
   if(te&&pe) te.addEventListener("change",()=>{ const f=FORM_BY_TEAM[te.value]; if(f) pe.value=String(f); });
 
-  // Upload mit Fortschrittsbalken (XHR)
   const upform=document.getElementById("upform");
   if (upform) {
     upform.addEventListener("submit",(e)=>{

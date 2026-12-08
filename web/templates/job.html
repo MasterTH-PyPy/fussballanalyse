@@ -4,49 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Analyse — {{ (match.home ~ ' vs ' ~ match.away) if match else job.filename }}</title>
-<style>
-  :root { color-scheme: dark; }
-  body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:1.5rem; }
-  .wrap { max-width:1250px; margin:0 auto; }
-  a.back { color:#4ea1ff; text-decoration:none; font-size:.9rem; }
-  h1 { font-size:1.2rem; }
-  .bar { height:16px; background:#222; border-radius:8px; overflow:hidden; margin:.5rem 0; }
-  .bar > div { height:100%; background:#1e7a46; width:0; transition:width .4s; }
-  #stage { color:#bbb; font-size:.9rem; }
-  #threads { color:#9ad; font-size:.85rem; margin-top:.3rem; font-variant-numeric:tabular-nums; }
-  .pr { margin-top:.6rem; display:flex; gap:.5rem; }
-  .pr button { background:#333; color:#eee; border:1px solid #555; border-radius:6px; padding:.4rem .9rem; cursor:pointer; }
-  #livewrap { margin-top:1rem; } #livewrap h3 { font-size:.9rem; color:#bbb; margin:.3rem 0; }
-  #live { list-style:none; padding:0; margin:0; max-height:260px; overflow:auto; }
-  #live li { padding:.35rem .5rem; border:1px solid #2a2a2a; border-radius:6px; margin-bottom:.3rem; display:flex; justify-content:space-between; font-size:.88rem; }
-  .info { color:#999; font-size:.85rem; margin:.4rem 0; }
-  #marks { margin:.3rem 0; color:#999; font-size:.85rem; }
-  .markchip { background:#223; color:#bcd; border:1px solid #2e4a63; border-radius:12px; padding:.2rem .6rem; margin:0 .2rem; cursor:pointer; font-variant-numeric:tabular-nums; }
-  .markchip:hover { background:#2a3a52; }
-  .layout { display:flex; gap:1.2rem; flex-wrap:wrap; margin-top:.6rem; }
-  .vidbox { position:relative; width:100%; max-width:900px; }
-  video { width:100%; display:block; background:#000; border-radius:8px; }
-  canvas { position:absolute; top:0; left:0; pointer-events:none; }
-  .ctrl { margin:.4rem 0; color:#bbb; font-size:.9rem; }
-  .ctrl button { background:#333; color:#eee; border:1px solid #555; border-radius:6px; padding:.3rem .7rem; cursor:pointer; margin-left:.6rem; }
-  .hl { flex:1; min-width:260px; }
-  .hl ul { list-style:none; padding:0; margin:.3rem 0 0; max-height:460px; overflow:auto; }
-  .hl li { padding:.5rem .6rem; border:1px solid #2a2a2a; border-radius:7px; margin-bottom:.4rem; cursor:pointer; display:flex; justify-content:space-between; gap:.5rem; }
-  .hl li:hover { background:#1e1e1e; border-color:#1e7a46; }
-  .t { color:#4ea1ff; font-variant-numeric:tabular-nums; }
-  .err { color:#ff6b6b; background:#2a1414; padding:.8rem; border-radius:8px; }
-  #viewer:fullscreen { display:flex; gap:1rem; height:100vh; background:#111; padding:1rem; box-sizing:border-box; align-items:flex-start; }
-  #viewer:fullscreen .vidbox { width:auto; max-width:none; }
-  #viewer:fullscreen video { max-height:calc(100vh - 2rem); width:auto; max-width:100%; }
-  #viewer:fullscreen .hl { max-width:340px; }
-  #viewer:fullscreen .hl ul { max-height:calc(100vh - 4rem); }
-</style>
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+<div class="topbar">
+  <div class="brand">⚽ Fußball<b>analyse</b></div>
+  <div class="right">
+    {% if match %}<a href="/match/{{ match.id }}">← {{ match.home }} vs {{ match.away }}</a>
+    {% else %}<a href="/">← Spiele</a>{% endif %}
+  </div>
+</div>
+
 <div class="wrap">
-  {% if match %}<a class="back" href="/match/{{ match.id }}">← {{ match.home }} vs {{ match.away }}</a>
-  {% else %}<a class="back" href="/">← Spiele</a>{% endif %}
-  <h1>Analyse{% if job.model %} · {{ job.model }}{% endif %}</h1>
+  <h1>Analyse{% if job.model %} <span class="hint">· {{ job.model }}</span>{% endif %}</h1>
 
   <div id="progress">
     <div class="bar"><div id="fill"></div></div>
@@ -93,6 +63,7 @@ const fill = document.getElementById("fill"), stage = document.getElementById("s
 function mmss(s){ const m=Math.floor(s/60),x=Math.floor(s%60); return String(m).padStart(2,"0")+":"+String(x).padStart(2,"0"); }
 function idColor(id){ return `hsl(${(id*47)%360} 80% 60%)`; }
 function hz(h){ return h ? ("HZ"+h+" · ") : ""; }
+const player=()=>document.getElementById("player");
 
 function renderMarks(m){
   const el=document.getElementById("marks"); if(!m){ el.innerHTML=""; return; }
@@ -106,7 +77,6 @@ function renderMarks(m){
 let tracks=null, meta=null;
 async function loadTracks(){ try{ const d=await (await fetch("/api/tracks/"+JID)).json(); meta=d; tracks=(d.frames||[]).sort((a,b)=>a.t-b.t);}catch(e){ tracks=[]; } }
 function nearest(t){ if(!tracks||!tracks.length) return null; let lo=0,hi=tracks.length-1; while(lo<hi){const m=(lo+hi)>>1; if(tracks[m].t<t)lo=m+1; else hi=m;} return tracks[lo]; }
-const player=()=>document.getElementById("player");
 function drawLoop(){
   const p=player(), cv=document.getElementById("overlay");
   if(!p||!cv){ requestAnimationFrame(drawLoop); return; }
@@ -149,7 +119,7 @@ async function poll(){
   document.getElementById("threads").innerHTML=(j.threads||[]).map(t=>`${t.label}: ${t.pct}% · ${t.fps} fps`+(t.eta?` · ETA ${t.eta}`:"")).join("<br>");
   document.getElementById("pause").style.display  = (j.status==="running")?"inline-block":"none";
   document.getElementById("resume").style.display = (j.status==="paused") ?"inline-block":"none";
-  const pv=j.preview||[]; const lw=document.getElementById("livewrap");
+  const pv=j.preview||[], lw=document.getElementById("livewrap");
   if(pv.length){ lw.style.display="block";
     document.getElementById("live").innerHTML=pv.map(h=>`<li><span>${hz(h.half)}${h.type}</span><span class='t'>${mmss(h.peak)}</span></li>`).join(""); }
   if(j.status==="done"){ showResult(j); return; }
