@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meine Spieler & Gruppen — Fußballanalyse</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">⚽ Fußball<b>analyse</b></div>
+  <div class="right"><a href="/">← Spiele</a></div>
+</div>
+
+<div class="wrap" style="max-width:720px">
+  <h1>Meine Spieler &amp; Gruppen</h1>
+
+  <h2>Spieler</h2>
+  {% if players %}
+  <div class="row">
+    {% for p in players %}<span class="markchip" style="cursor:default">{{ p }}</span>{% endfor %}
+  </div>
+  {% else %}
+  <p class="hint">Dir sind noch keine Spieler zugewiesen. Ein Admin weist Spieler in der
+     Benutzerverwaltung einem Trainer zu.</p>
+  {% endif %}
+
+  <h2>Neue Gruppe</h2>
+  <form class="box row" action="/group/new" method="post">
+    <input name="name" placeholder="z. B. Jahrgang 2015" required style="max-width:280px">
+    <button type="submit">Gruppe anlegen</button>
+  </form>
+
+  <h2>Gruppen</h2>
+  {% if groups %}
+    {% for g, mem in groups.items() %}
+    <div class="box">
+      <div class="row" style="justify-content:space-between">
+        <strong>{{ g }}</strong>
+        <form method="post" action="/group/delete" onsubmit="return confirm('Gruppe „{{ g }}“ löschen?')" style="margin:0">
+          <input type="hidden" name="name" value="{{ g }}"><button class="del">löschen</button>
+        </form>
+      </div>
+      <form method="post" action="/group/save">
+        <input type="hidden" name="name" value="{{ g }}">
+        {% if players %}
+        <div class="row" style="margin:.5rem 0">
+          {% for p in players %}
+          <label class="ck"><input type="checkbox" name="members" value="{{ p }}" {{ 'checked' if p in mem }}> {{ p }}</label>
+          {% endfor %}
+        </div>
+        <button type="submit">Mitglieder speichern</button>
+        {% else %}<p class="hint">Keine Spieler zum Zuordnen.</p>{% endif %}
+      </form>
+    </div>
+    {% endfor %}
+  {% else %}
+  <p class="hint">Noch keine Gruppen.</p>
+  {% endif %}
+</div>
+</body>
+</html>

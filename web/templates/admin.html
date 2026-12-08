@@ -17,7 +17,7 @@
   <p class="hint">angemeldet als {{ me }}</p>
 
   <table>
-    <tr><th>Benutzer</th><th>Rolle</th><th></th></tr>
+    <tr><th>Benutzer</th><th>Rolle</th><th>Trainer</th><th></th></tr>
     {% for u, rec in users.items() %}
     <tr>
       <td>{{ u }}{% if u == me %} <span class="hint">(du)</span>{% endif %}</td>
@@ -28,6 +28,17 @@
             {% for r in roles %}<option value="{{ r }}" {{ 'selected' if rec.role==r }}>{{ r }}</option>{% endfor %}
           </select>
         </form>
+      </td>
+      <td>
+        {% if rec.role == 'spieler' %}
+        <form method="post" action="/admin/trainer" style="margin:0">
+          <input type="hidden" name="username" value="{{ u }}">
+          <select name="trainer" style="width:auto;padding:.35rem" onchange="this.form.submit()">
+            <option value="">—</option>
+            {% for t in trainers %}<option value="{{ t }}" {{ 'selected' if rec.trainer==t }}>{{ t }}</option>{% endfor %}
+          </select>
+        </form>
+        {% else %}<span class="hint">—</span>{% endif %}
       </td>
       <td style="text-align:right">
         {% if users|length > 1 %}
@@ -50,7 +61,9 @@
     <label class="f" style="margin-top:.6rem">Passwort (mind. 6 Zeichen)</label>
     <input type="password" name="password" required autocomplete="new-password">
     <label class="f" style="margin-top:.6rem">Rolle</label>
-    <select name="role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r=='analyst' }}>{{ r }}</option>{% endfor %}</select>
+    <select name="role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r=='trainer' }}>{{ r }}</option>{% endfor %}</select>
+    <label class="f" style="margin-top:.6rem">Trainer (nur für Rolle „spieler")</label>
+    <select name="trainer"><option value="">—</option>{% for t in trainers %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select>
     <button type="submit" style="margin-top:.9rem">Anlegen</button>
   </form>
 

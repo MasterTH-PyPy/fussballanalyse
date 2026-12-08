@@ -147,15 +147,30 @@
     {% else %}<p class="hint">Noch keine Analysen.</p>{% endif %}
   {% endif %}
 
-  {% if can_edit and all_users %}
-  <h2>Freigabe</h2>
+  {% if can_edit %}
+  <h2>Freigabe für Spieler</h2>
   <form class="box" action="/match/{{ m.id }}/share" method="post">
-    <div class="row">
-      {% for u in all_users %}{% if u != m.owner %}
+    {% if share_players %}
+    <strong>Spieler</strong>
+    <div class="row" style="margin:.4rem 0">
+      {% for u in share_players %}
       <label class="ck"><input type="checkbox" name="shared" value="{{ u }}" {{ 'checked' if u in m.shared }}> {{ u }}</label>
-      {% endif %}{% endfor %}
+      {% endfor %}
     </div>
-    <button type="submit" style="margin-top:.7rem">Freigabe speichern</button>
+    {% endif %}
+    {% if share_groups %}
+    <strong>Gruppen</strong> <span class="hint">(fügt alle Mitglieder hinzu)</span>
+    <div class="row" style="margin:.4rem 0">
+      {% for g, mem in share_groups.items() %}
+      <label class="ck"><input type="checkbox" name="groups" value="{{ g }}"> {{ g }} ({{ mem|length }})</label>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if not share_players and not share_groups %}
+    <p class="hint">Noch keine Spieler zugewiesen.</p>
+    {% endif %}
+    <button type="submit" style="margin-top:.5rem">Freigabe speichern</button>
+    <a href="/team" class="hint" style="margin-left:1rem">Spieler &amp; Gruppen verwalten →</a>
   </form>
   {% endif %}
 </div>

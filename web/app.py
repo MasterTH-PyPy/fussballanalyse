@@ -66,6 +66,36 @@ def save_users(u):
     USERS_FILE.write_text(json.dumps(u, indent=2), encoding="utf-8")
 
 
+GROUPS_FILE = DATA / "groups.json"
+
+
+def load_groups():
+    try:
+        return json.loads(GROUPS_FILE.read_text(encoding="utf-8"))   # {trainer: {gruppe: [spieler]}}
+    except Exception:
+        return {}
+
+
+def save_groups(g):
+    GROUPS_FILE.write_text(json.dumps(g, indent=2), encoding="utf-8")
+
+
+def players_of(trainer):
+    u = load_users()
+    return sorted(n for n, rec in u.items()
+                  if rec.get("role") == "spieler" and rec.get("trainer") == trainer)
+
+
+def all_players():
+    u = load_users()
+    return sorted(n for n, rec in u.items() if rec.get("role") == "spieler")
+
+
+def trainers():
+    u = load_users()
+    return sorted(n for n, rec in u.items() if rec.get("role") in ("admin", "trainer"))
+
+
 def cur():
     return session.get("user")
 
@@ -405,16 +435,30 @@ def logout():
 # ── Admin ────────────────────────────────────────────────────────────────────
 @app.route("/admin")
 def admin():
-    return render_template("admin.html", users=load_users(), me=cur(), roles=ROLES)
+    return render_template("admin.html", users=load_users(), me=cur(), roles=ROLES, trainers=trainers())
 
 
 @app.route("/admin/add", methods=["POST"])
 def admin_add():
     u, p = request.form.get("username", "").strip(), request.form.get("password", "")
-    role = request.form.get("role", "analyst")
+    role = request.form.get("role", "trainer")
     users = load_users()
     if u and len(p) >= 6 and u not in users and role in ROLES:
-        users[u] = {"hash": generate_password_hash(p), "role": role}
+        rec = {"hash": generate_password_hash(p), "role": role}
+        tr = request.form.get("trainer", "")
+        if role == "spieler" and tr:
+            rec["trainer"] = tr
+        users[u] = rec
+        save_users(users)
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/trainer", methods=["POST"])
+def admin_trainer():
+    u, tr = request.form.get("username", ""), request.form.get("trainer", "")
+    users = load_users()
+    if u in users:
+        users[u]["trainer"] = tr
         save_users(users)
     return redirect(url_for("admin"))
 
@@ -450,6 +494,49 @@ def admin_password():
         users[me]["hash"] = generate_password_hash(p)
         save_users(users)
     return redirect(url_for("admin"))
+
+
+# ── Trainer: eigene Spieler & Gruppen ────────────────────────────────────────
+@app.route("/team")
+def team():
+    require(can_analyze())
+    return render_template("team.html", me=cur(), players=players_of(cur()),
+                           groups=load_groups().get(cur(), {}))
+
+
+@app.route("/group/new", methods=["POST"])
+def group_new():
+    require(can_analyze())
+    name = request.form.get("name", "").strip()
+    if name:
+        g = load_groups()
+        g.setdefault(cur(), {}).setdefault(name, [])
+        save_groups(g)
+    return redirect(url_for("team"))
+
+
+@app.route("/group/save", methods=["POST"])
+def group_save():
+    require(can_analyze())
+    name = request.form.get("name", "")
+    mine = set(players_of(cur()))
+    g = load_groups()
+    g.setdefault(cur(), {})
+    if name in g[cur()]:
+        g[cur()][name] = sorted(m for m in request.form.getlist("members") if m in mine)
+        save_groups(g)
+    return redirect(url_for("team"))
+
+
+@app.route("/group/delete", methods=["POST"])
+def group_delete():
+    require(can_analyze())
+    name = request.form.get("name", "")
+    g = load_groups()
+    if name in g.get(cur(), {}):
+        g[cur()].pop(name)
+        save_groups(g)
+    return redirect(url_for("team"))
 
 
 # ── Spiele ───────────────────────────────────────────────────────────────────
@@ -503,11 +590,15 @@ def match_page(mid):
     my_hl = sorted(uh.get(cur(), []), key=lambda h: h["t"])
     others = ({u: sorted(v, key=lambda h: h["t"]) for u, v in uh.items() if u != cur() and v}
               if can_edit else {})
+    owner = m.get("owner")
+    share_players = all_players() if role_of(owner) == "admin" else players_of(owner)
+    share_groups = load_groups().get(owner, {})
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
                            can_edit=can_edit, can_analyze=can_analyze(),
-                           all_users=sorted(load_users().keys()), forms=FORMS, teams=TEAMS,
-                           num_gpus=NUM_GPUS, marks_sec=marks_sec, hl_types=HIGHLIGHT_TYPES,
-                           start_sec=start_sec, end_sec=end_sec, my_hl=my_hl, others=others)
+                           forms=FORMS, teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
+                           hl_types=HIGHLIGHT_TYPES, start_sec=start_sec, end_sec=end_sec,
+                           my_hl=my_hl, others=others,
+                           share_players=share_players, share_groups=share_groups)
 
 
 @app.route("/match/<mid>/video")
@@ -663,7 +754,12 @@ def match_share(mid):
     if not m:
         abort(404)
     require(is_admin() or cur() == m.get("owner"))
-    shared = request.form.getlist("shared")
+    owner = m.get("owner")
+    members = set(request.form.getlist("shared"))     # einzelne Spieler
+    grp = load_groups().get(owner, {})
+    for gname in request.form.getlist("groups"):      # Gruppen auflösen
+        members.update(grp.get(gname, []))
+    shared = sorted(members)
     m["shared"] = shared
     save_match_meta(m)
     for j in match_analyses(mid):       # Freigabe auf Analysen übernehmen

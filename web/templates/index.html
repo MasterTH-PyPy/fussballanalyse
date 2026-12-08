@@ -10,7 +10,7 @@
 <div class="topbar">
   <div class="brand">⚽ Fußball<b>analyse</b></div>
   <div class="right">
-    {{ session.user }}{% if is_admin %} · <a href="/admin">Admin</a>{% endif %} · <a href="/logout">abmelden</a>
+    {{ session.user }}{% if can_analyze %} · <a href="/team">Spieler</a>{% endif %}{% if is_admin %} · <a href="/admin">Admin</a>{% endif %} · <a href="/logout">abmelden</a>
   </div>
 </div>
 
