@@ -154,10 +154,19 @@ def controllable_players(user):
     return s
 
 
+def trainers_of(player, users=None):
+    """Trainer eines Spielers als Liste (unterstützt Alt-Feld 'trainer' = einzelner String)."""
+    rec = (users or load_users()).get(player) or {}
+    tr = rec.get("trainers")
+    if isinstance(tr, list):
+        return tr
+    return [rec["trainer"]] if rec.get("trainer") else []
+
+
 def players_of(trainer):
     u = load_users()
     return sorted(n for n, rec in u.items()
-                  if rec.get("role") == "spieler" and rec.get("trainer") == trainer)
+                  if rec.get("role") == "spieler" and trainer in trainers_of(n, u))
 
 
 def all_players():
@@ -583,9 +592,9 @@ def admin_add():
     users = load_users()
     if u and len(p) >= 6 and u not in users and role in ROLES:
         rec = {"hash": generate_password_hash(p), "role": role}
-        tr = request.form.get("trainer", "")
-        if role == "spieler" and tr:
-            rec["trainer"] = tr
+        trs = [t for t in request.form.getlist("trainers") if t in set(trainers())]
+        if role == "spieler" and trs:
+            rec["trainers"] = sorted(trs)
         users[u] = rec
         save_users(users)
     return redirect(url_for("admin"))
@@ -593,10 +602,16 @@ def admin_add():
 
 @app.route("/admin/trainer", methods=["POST"])
 def admin_trainer():
-    u, tr = request.form.get("username", ""), request.form.get("trainer", "")
+    """Trainer-Zuordnung eines Spielers setzen (mehrere möglich)."""
+    u = request.form.get("username", "")
     users = load_users()
-    if u in users:
-        users[u]["trainer"] = tr
+    if u in users and users[u].get("role") == "spieler":
+        trs = sorted(t for t in request.form.getlist("trainers") if t in set(trainers()))
+        if trs:
+            users[u]["trainers"] = trs
+        else:
+            users[u].pop("trainers", None)
+        users[u].pop("trainer", None)       # Alt-Feld entfernen
         save_users(users)
     return redirect(url_for("admin"))
 
@@ -634,28 +649,50 @@ def admin_password():
     return redirect(url_for("admin"))
 
 
-# ── Trainer: eigene Spieler & Gruppen ────────────────────────────────────────
+# ── Trainer: eigene Spieler & Gruppen (Admin: für beliebige Trainer) ──────────
+def _managed_owner():
+    """Trainer, dessen Gruppen gerade verwaltet werden. Admin darf wählen."""
+    if is_admin():
+        o = request.values.get("owner", "")
+        if o in trainers():
+            return o
+        tr = trainers()
+        return tr[0] if tr else cur()
+    return cur()
+
+
+def _assignable_players():
+    """Spieler, die zugeordnet werden dürfen: Admin alle, Trainer die eigenen."""
+    return all_players() if is_admin() else players_of(cur())
+
+
+def _team_redirect(owner):
+    return redirect(url_for("team", owner=owner) if is_admin() else url_for("team"))
+
+
 @app.route("/team")
 def team():
     require(can_analyze())
-    me = cur()
-    own = load_groups().get(me, {})
-    shared_to_me = {k: v for k, v in usable_groups(me).items() if k not in own}
-    return render_template("team.html", me=me, players=players_of(me),
-                           groups=own, group_shares=load_group_shares().get(me, {}),
-                           cotrainers=[t for t in trainers() if t != me],
+    owner = _managed_owner()
+    own = load_groups().get(owner, {})
+    shared_to_me = {k: v for k, v in usable_groups(owner).items() if k not in own}
+    return render_template("team.html", me=cur(), owner=owner, admin=is_admin(),
+                           all_trainers=trainers(), players=_assignable_players(),
+                           groups=own, group_shares=load_group_shares().get(owner, {}),
+                           cotrainers=[t for t in trainers() if t != owner],
                            shared_to_me=shared_to_me)
 
 
 @app.route("/group/new", methods=["POST"])
 def group_new():
     require(can_analyze())
+    owner = _managed_owner()
     name = request.form.get("name", "").strip()
     if name:
         g = load_groups()
-        g.setdefault(cur(), {}).setdefault(name, [])
+        g.setdefault(owner, {}).setdefault(name, [])
         save_groups(g)
-    return redirect(url_for("team"))
+    return _team_redirect(owner)
 
 
 @app.route("/group/save", methods=["POST"])
@@ -674,46 +711,48 @@ def group_save():
 @app.route("/group/delete", methods=["POST"])
 def group_delete():
     require(can_analyze())
+    owner = _managed_owner()
     name = request.form.get("name", "")
     g = load_groups()
-    if name in g.get(cur(), {}):
-        g[cur()].pop(name)
+    if name in g.get(owner, {}):
+        g[owner].pop(name)
         save_groups(g)
         s = load_group_shares()                    # Freigaben dieser Gruppe mit entfernen
-        if name in s.get(cur(), {}):
-            s[cur()].pop(name)
+        if name in s.get(owner, {}):
+            s[owner].pop(name)
             save_group_shares(s)
-    return redirect(url_for("team"))
+    return _team_redirect(owner)
 
 
 @app.route("/group/rename", methods=["POST"])
 def group_rename():
     require(can_analyze())
+    owner = _managed_owner()
     old, new = request.form.get("old", ""), request.form.get("new", "").strip()
     g = load_groups()
-    mine = g.get(cur(), {})
+    mine = g.get(owner, {})
     if old in mine and new and new != old and new not in mine:
         mine[new] = mine.pop(old)
-        # Reihenfolge bewahren wäre nett, aber dict reicht hier
         save_groups(g)
         s = load_group_shares()                    # Freigaben mit umbenennen
-        if old in s.get(cur(), {}):
-            s[cur()][new] = s[cur()].pop(old)
+        if old in s.get(owner, {}):
+            s[owner][new] = s[owner].pop(old)
             save_group_shares(s)
-    return redirect(url_for("team"))
+    return _team_redirect(owner)
 
 
 @app.route("/group/member", methods=["POST"])
 def group_member():
     """Einzelnen Spieler per Klick zur Gruppe hinzufügen/entfernen (AJAX)."""
     require(can_analyze())
+    owner = _managed_owner()
     name = request.form.get("group", "")
     player = request.form.get("player", "")
     act = request.form.get("act", "")
     g = load_groups()
-    mine = g.setdefault(cur(), {})
+    mine = g.setdefault(owner, {})
     ok = False
-    if name in mine and player in set(players_of(cur())):
+    if name in mine and player in set(_assignable_players()):
         members = mine[name]
         if act == "add" and player not in members:
             members.append(player)
@@ -726,26 +765,27 @@ def group_member():
             save_groups(g)
     if request.form.get("ajax"):
         return jsonify(members=mine.get(name, []))
-    return redirect(url_for("team"))
+    return _team_redirect(owner)
 
 
 @app.route("/group/share", methods=["POST"])
 def group_share():
-    """Trainer teilt eine eigene Gruppe mit Co-Trainern (Lese-/Nutzungsrecht)."""
+    """Gruppe mit Co-Trainern teilen (Lese-/Nutzungsrecht)."""
     require(can_analyze())
+    owner = _managed_owner()
     name = request.form.get("name", "")
-    if name not in load_groups().get(cur(), {}):
-        return redirect(url_for("team"))
-    valid = set(trainers()) - {cur()}
+    if name not in load_groups().get(owner, {}):
+        return _team_redirect(owner)
+    valid = set(trainers()) - {owner}
     picked = sorted(t for t in request.form.getlist("cotrainers") if t in valid)
     s = load_group_shares()
-    s.setdefault(cur(), {})
+    s.setdefault(owner, {})
     if picked:
-        s[cur()][name] = picked
+        s[owner][name] = picked
     else:
-        s[cur()].pop(name, None)
+        s[owner].pop(name, None)
     save_group_shares(s)
-    return redirect(url_for("team"))
+    return _team_redirect(owner)
 
 
 # ── Spiele ───────────────────────────────────────────────────────────────────

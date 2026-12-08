@@ -13,20 +13,31 @@
 </div>
 
 <div class="wrap" style="max-width:720px">
-  <h1>Meine Spieler &amp; Gruppen</h1>
+  <h1>{% if admin %}Spieler &amp; Gruppen verwalten{% else %}Meine Spieler &amp; Gruppen{% endif %}</h1>
 
-  <h2>Spieler</h2>
+  {% if admin %}
+  <form class="box row" method="get" action="/team" style="align-items:center">
+    <label class="f" style="margin:0">Gruppen von Trainer</label>
+    <select name="owner" onchange="this.form.submit()" style="width:auto">
+      {% for t in all_trainers %}<option value="{{ t }}" {{ 'selected' if t==owner }}>{{ t }}</option>{% endfor %}
+    </select>
+    <span class="hint">als Admin kannst du beliebige Spieler zuordnen</span>
+  </form>
+  {% endif %}
+
+  <h2>{% if admin %}Spieler{% else %}Meine Spieler{% endif %}</h2>
   {% if players %}
   <div class="row">
     {% for p in players %}<span class="markchip" style="cursor:default">{{ p }}</span>{% endfor %}
   </div>
   {% else %}
-  <p class="hint">Dir sind noch keine Spieler zugewiesen. Ein Admin weist Spieler in der
-     Benutzerverwaltung einem Trainer zu.</p>
+  <p class="hint">{% if admin %}Es gibt noch keine Spieler.{% else %}Dir sind noch keine Spieler zugewiesen. Ein Admin weist Spieler in der
+     Benutzerverwaltung einem Trainer zu.{% endif %}</p>
   {% endif %}
 
-  <h2>Neue Gruppe</h2>
+  <h2>Neue Gruppe{% if admin %} für {{ owner }}{% endif %}</h2>
   <form class="box row" action="/group/new" method="post">
+    {% if admin %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
     <input name="name" placeholder="z. B. Jahrgang 2015" required style="max-width:280px">
     <button type="submit">Gruppe anlegen</button>
   </form>
@@ -37,11 +48,13 @@
     <div class="box grp" data-group="{{ g }}">
       <div class="row" style="justify-content:space-between;align-items:center;gap:.6rem">
         <form method="post" action="/group/rename" class="row" style="margin:0;gap:.4rem;flex:1">
+          {% if admin %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
           <input type="hidden" name="old" value="{{ g }}">
           <input name="new" value="{{ g }}" style="max-width:260px" aria-label="Gruppenname">
           <button type="submit">umbenennen</button>
         </form>
         <form method="post" action="/group/delete" onsubmit="return confirm('Gruppe „{{ g }}“ löschen?')" style="margin:0">
+          {% if admin %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
           <input type="hidden" name="name" value="{{ g }}"><button class="del">löschen</button>
         </form>
       </div>
@@ -55,6 +68,7 @@
 
       {% if cotrainers %}
       <form method="post" action="/group/share" style="margin-top:.6rem">
+        {% if admin %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
         <input type="hidden" name="name" value="{{ g }}">
         <label class="f">Mit Co-Trainern teilen</label>
         <div class="row" style="margin:.4rem 0">
@@ -103,9 +117,11 @@
       ? avail.map(p=>`<button class="chip out" data-p="${p}" data-act="add">+ ${p}</button>`).join("")
       : `<span class="hint">alle zugeordnet</span>`;
   }
+  const OWNER = {{ owner|tojson }};
   async function member(box, player, act){
     const g=box.dataset.group;
-    const fd=new FormData(); fd.append("group",g); fd.append("player",player); fd.append("act",act); fd.append("ajax","1");
+    const fd=new FormData(); fd.append("group",g); fd.append("player",player); fd.append("act",act);
+    fd.append("owner",OWNER); fd.append("ajax","1");
     const r=await fetch("/group/member",{method:"POST",body:fd});
     if(r.ok){ GROUPS[g]=(await r.json()).members; renderGroup(box); }
   }
