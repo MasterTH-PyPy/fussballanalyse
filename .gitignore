@@ -1,0 +1,23 @@
+# Python / venv
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+env/
+
+# Modelle & OpenVINO-Exporte (werden automatisch erzeugt / heruntergeladen)
+*.pt
+*.onnx
+*_openvino_model/
+*_int8_openvino_model/
+
+# Videos / Medien
+*.mp4
+*.mkv
+*.avi
+*.mov
+
+# Projekt-Outputs (pro Video / lokal)
+*_marks.json
+events-timestamp.*
+player_profiles.pkl

@@ -1,0 +1,9 @@
+# Jugendspiel-Video-Analyse — Abhängigkeiten
+# Installation: pip install -r requirements.txt
+#
+# Hinweis: opencv-python ist bewusst auf 4.11 gepinnt — 5.x ist mit
+# ultralytics kaum getestet. GUI-Variante (nicht -headless) wegen Preview/Picker.
+
+ultralytics[export-openvino]
+opencv-python==4.11.0.86
+numpy

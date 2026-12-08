@@ -1,0 +1,173 @@
+# Fußballanalyse — Jugendspiel-Video-Analyse
+
+Automatische Analyse von Jugend-Fußballspielen: Spieler- und Ball-Erkennung,
+Tracking über das ganze Spiel, perspektivisch Team-Zuordnung und das
+automatische Herausfiltern von Szenen/Highlights (Pässe, Schüsse, Tore).
+
+Läuft auf **Intel Arc (B60 / XPU)** über **OpenVINO** — keine CUDA-Hardware nötig.
+
+## Stack
+
+- **Detection:** Ultralytics **YOLO26**, exportiert nach **OpenVINO** (läuft auf der Arc-GPU)
+- **Tracking:** ByteTrack / BoT-SORT (Identität frameübergreifend — kein Re-ID pro Frame)
+- **Video/GUI:** OpenCV
+- Geplant: Team-Klassifikation (Embedding-Clustering), Event-Erkennung, Web-Oberfläche
+
+---
+
+## Installation auf frischem Debian 13 (Trixie), CLI-only
+
+Reihenfolge von einem nackten `debian-13` ohne Desktop bis zum laufenden Benchmark.
+Alle Befehle als `root` oder mit `sudo`.
+
+### 1. System-Grundpakete
+
+```bash
+apt update && apt upgrade -y
+apt install -y git ffmpeg python3 python3-venv python3-pip \
+               libgl1 libglib2.0-0
+```
+
+`ffmpeg` wird für Video-Decode (und optional VAAPI-Hardware-Decode) gebraucht,
+`libgl1`/`libglib2.0-0` sind die OpenCV-Laufzeitabhängigkeiten.
+
+### 2. Intel-Arc-GPU-Treiber (für OpenVINO auf der GPU)
+
+OpenVINO selbst kommt später per pip. Was das System braucht, ist der
+**User-Mode-Treiber**: OpenCL + oneAPI Level Zero. Außerdem die GPU-Firmware.
+
+```bash
+# GuC/HuC-Firmware der Arc (non-free-firmware ist in Debian 13 standardmäßig aktiv)
+apt install -y firmware-misc-nonfree
+
+# Compute-Runtime: OpenCL-ICD + Level-Zero-Treiber + Tools
+apt install -y intel-opencl-icd libze-intel-gpu1 libze1 intel-ocloc \
+               clinfo intel-gpu-tools
+```
+
+Prüfen, ob die GPU erkannt wird:
+
+```bash
+ls -l /dev/dri/renderD*          # Render-Node muss existieren
+clinfo | grep -i "Device Name"   # sollte die Arc nennen
+```
+
+> **Battlemage-Hinweis (B-Serie, also auch B60):** Die B-Serie braucht einen
+> ausreichend neuen Kernel. Der Debian-13-Stock-Kernel (6.12) hatte bei
+> B-Series-Karten teils einen `xe`-Probe-Fehler (`probe with driver xe failed
+> with error -110`). Falls `clinfo` 0 Plattformen zeigt oder `dmesg | grep xe`
+> diesen Fehler bringt:
+> - neueren Kernel aus `trixie-backports` installieren, **oder**
+> - die aktuelle Compute-Runtime aus Intels Graphics-APT-Repo bzw. von
+>   <https://github.com/intel/compute-runtime/releases> ziehen
+>   (Anleitung: <https://dgpu-docs.intel.com/driver/client/overview.html>).
+
+### 3. Desktop + xrdp (für Picker- und Preview-Fenster)
+
+Der Timeline-Picker (`--pick-marks`) und die Preview öffnen echte OpenCV-Fenster.
+Auf einem CLI-only-Server brauchst du dafür einen schlanken Desktop und xrdp,
+um dich per Remote-Desktop draufzuschalten.
+
+```bash
+apt install -y xfce4 xfce4-goodies xrdp dbus-x11
+# xrdp soll eine XFCE-Sitzung starten (im Home des Login-Users ausführen)
+echo "xfce4-session" > ~/.xsession
+systemctl enable --now xrdp
+
+# Falls ufw aktiv ist, RDP-Port öffnen:
+command -v ufw >/dev/null && ufw allow 3389/tcp
+```
+
+Danach mit einem RDP-Client (Windows: „Remotedesktopverbindung", sonst Remmina)
+auf `IP-DES-SERVERS:3389` verbinden, einloggen, im XFCE-Terminal das venv
+aktivieren und die Tools mit Fenster starten.
+
+> Für reine Benchmark-/Analyse-Läufe **ohne** Fenster (`--no-preview --benchmark`
+> oder `--progress`) brauchst du weder Desktop noch xrdp — das geht direkt über SSH.
+> Wer lieber ohne xrdp arbeitet: `ssh -X` tut es für die Fenster auch.
+>
+> Meckert OpenCV beim Fenster über das Qt-`xcb`-Plugin, fehlen X-Libs nach:
+> `apt install -y libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0`
+
+### 4. Projekt + venv + Python-Pakete
+
+```bash
+git clone https://github.com/MasterTH-PyPy/fu-ballanalyse.git
+cd fu-ballanalyse
+
+python3 -m venv venv
+source venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+`requirements.txt` zieht `ultralytics[export-openvino]` (inkl. OpenVINO),
+`opencv-python==4.11.0.86` (bewusst gepinnt — 5.x ist mit ultralytics kaum
+getestet) und `numpy`.
+
+### 5. Verifizieren
+
+```bash
+python -c "import cv2, ultralytics, numpy; print('cv2', cv2.__version__)"
+python tracker_core.py --help
+```
+
+---
+
+## Nutzung
+
+Alle Befehle mit aktiviertem venv (`source venv/bin/activate`).
+
+**1. Modell einmalig nach OpenVINO exportieren** (lädt die Gewichte automatisch):
+
+```bash
+python tracker_core.py --model yolo26s.pt --export-only --imgsz 1280 --precision fp16
+```
+
+**2. Marken setzen (Spielstart/Pause/Ende) und direkt analysieren** — braucht Fenster (xrdp):
+
+```bash
+python tracker_core.py --video spiel.mp4 --pick-marks --players-per-team 9
+```
+
+Picker-Tasten: `[1]` Start · `[2]` Pausenstart · `[3]` Pauseende · `[4]` Ende ·
+`[T]` Tagging-Frame · `A/D` ±1 s · `Y/X` ±10 s · `C/V` ±1 min · `ENTER` speichern & weiter.
+Die Marken landen als `spiel_marks.json` neben dem Video und werden beim nächsten
+Lauf automatisch geladen.
+
+**3. Benchmark (nur FPS messen, ohne Fenster):**
+
+```bash
+python tracker_core.py --video spiel.mp4 --model yolo26s.pt --benchmark --no-preview --max-frames 500
+```
+
+**4. Kompletter Durchlauf mit Fortschrittsbalken (headless, z. B. über SSH):**
+
+```bash
+python tracker_core.py --video spiel.mp4 --progress --no-preview
+```
+
+### Wichtige Optionen
+
+| Flag | Bedeutung |
+|------|-----------|
+| `--model` | `yolo26n/s/m/l.pt` (oder `yolo11*.pt`) — n = schnellste, l = genaueste |
+| `--device` | `xpu` (Arc-GPU, Standard) · `cpu` · `npu` |
+| `--precision` | `fp16` (Standard) · `int8` (schneller, kleiner Genauigkeitsverlust) · `fp32` |
+| `--imgsz` | Inferenz-Auflösung (Standard 1280; höher = kleine Spieler besser, langsamer) |
+| `--players-per-team` | 7 / 9 / 11 — Spielformat (Jugend) |
+| `--fps-step` | jeden N-ten Frame verarbeiten (feste Kamera: 2 ≈ doppelte FPS) |
+| `--tracker` | `bytetrack.yaml` (Standard) · `botsort.yaml` (stabiler bei Verdeckung) |
+| `--pick-marks` | Timeline-Picker öffnen, Marken setzen/speichern, dann analysieren |
+| `--marks PFAD` | vorhandene `*_marks.json` laden |
+| `--progress` | Fortschrittsbalken mit %, FPS und ETA |
+| `--decode` | `opencv` (Standard) · `vaapi` (Intel-HW-Decode, nur falls Decode limitiert) |
+
+---
+
+## Roadmap
+
+- **Phase 1 — GPU-Kern (erledigt):** Detection + Tracking auf der B60 via OpenVINO, Benchmark, Timeline-Picker, einstellbares Spielformat.
+- **Phase 2 — Team-Klassifikation:** Heim/Gast/Torwart/Schiri per Embedding-Clustering statt HSV.
+- **Phase 3 — Event-Erkennung:** Pass/Schuss/Tor/Highlights sauber auf Basis von Tracking + Feldgeometrie.
+- **Phase 4 — Web-Oberfläche:** Upload, Einstellungen (Spielformat etc.), Fortschritt, Ergebnis-/Highlight-Ansicht.

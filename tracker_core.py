@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""
+tracker_core.py — GPU-Kern (Phase 1)
+=====================================
+Detection + Tracking für Jugendspiel-Analyse auf Intel Arc (B60) via OpenVINO.
+
+Das ist der Neubau-Kern. Ziel dieser Phase: maximale FPS auf der B60 messen und
+die Tracking-Qualität sehen. Bewusst NICHT enthalten (kommt in den nächsten
+Schritten, damit wir erst die Pipeline-Geschwindigkeit validieren):
+  - Team-Klassifikation (per Embedding-Clustering, supervision-Ansatz)
+  - Spieler-Tagging-UI (wird in die Web-Oberfläche portiert)
+  - Event-Erkennung (Pass/Schuss/Tor — wird sauber neu gebaut)
+
+Warum so: Tracking ist sequenziell und zustandsbehaftet. Die frühere Bremse war
+nicht die GPU, sondern Re-ID pro Spieler pro Frame (einzeln, ungebatcht) + die
+PyTorch-XPU-Runtime. Hier läuft stattdessen:
+  YOLO26 -> OpenVINO (intel:gpu)  +  ByteTrack/BoT-SORT (Identität frameübergreifend)
+Damit gibt es kein Re-ID-pro-Frame mehr.
+
+Installation (auf der B60-Maschine, oneAPI/Arc-Treiber vorausgesetzt):
+    pip install "ultralytics[export-openvino]" opencv-python numpy
+
+Typischer Ablauf:
+    # 1) Modell einmalig nach OpenVINO exportieren (lädt Gewichte automatisch)
+    python tracker_core.py --model yolo26s.pt --export-only --imgsz 1280 --precision fp16
+
+    # 2) Benchmark: Detection + Tracking, ohne Preview
+    python tracker_core.py --video spiel.mp4 --model yolo26s.pt --benchmark --no-preview
+
+    # 3) Mit Preview zur Sichtkontrolle (braucht Display)
+    python tracker_core.py --video spiel.mp4 --model yolo26s.pt --players-per-team 9
+
+    # Jeden 2. Frame (feste Kamera -> oft ausreichend, ~doppelte FPS):
+    python tracker_core.py --video spiel.mp4 --fps-step 2
+
+    # Marken (Spielstart/Pause/Ende) aus bestehender *_marks.json nutzen:
+    python tracker_core.py --video spiel.mp4 --marks spiel_marks.json
+"""
+
+import argparse
+import json
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import cv2
+import numpy as np
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# KONFIGURATION
+# ─────────────────────────────────────────────────────────────────────────────
+@dataclass
+class Config:
+    # Spielformat — DAS ist jetzt einstellbar (7er/9er/11er Jugend)
+    players_per_team: int = 11
+    teams: int = 2
+    extra_persons: int = 4           # Schiris + Trainer am Rand als Puffer
+
+    # COCO-Klassen
+    person_class: int = 0
+    ball_class: int = 32
+
+    # Inferenz
+    conf: float = 0.30
+    iou: float = 0.45
+    imgsz: int = 1280
+    device: str = "xpu"              # xpu (Arc-GPU) | cpu | npu
+    precision: str = "fp16"          # fp16 | int8 | fp32
+    tracker: str = "bytetrack.yaml"  # oder botsort.yaml (BoT-SORT, stabiler bei Verdeckung)
+
+    # Ablauf
+    fps_step: int = 1                # jeden N-ten Frame verarbeiten
+    warmup: int = 10                 # Aufwärmframes, zählen nicht in den Benchmark
+
+    @property
+    def max_persons(self) -> int:
+        """Erwartete Obergrenze an Personen im Bild — für Sanity-Checks/Logging."""
+        return self.teams * self.players_per_team + self.extra_persons
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# OPTIONALER VAAPI-DECODER (Intel Hardware-Decode über ffmpeg-Pipe)
+# ─────────────────────────────────────────────────────────────────────────────
+class VaapiCapture:
+    """
+    Hardware-Decode auf der iGPU/Arc via VAAPI. Nur nutzen, wenn der Decode
+    im Benchmark als Flaschenhals auftaucht — sonst ist cv2.VideoCapture
+    einfacher. Liest rohes bgr24 aus einer ffmpeg-Pipe.
+    """
+    def __init__(self, path: str, w: int = 1920, h: int = 1080):
+        import subprocess as sp
+        self._sp = sp
+        self.path, self.w, self.h = path, w, h
+        probe = cv2.VideoCapture(path)
+        self.fps = probe.get(cv2.CAP_PROP_FPS) or 30.0
+        self.total = int(probe.get(cv2.CAP_PROP_FRAME_COUNT))
+        probe.release()
+        self.pos = 0
+        self.proc = None
+        self._spawn(0)
+
+    def _spawn(self, start_frame: int):
+        if self.proc:
+            self.proc.kill()
+        ss = start_frame / self.fps
+        cmd = [
+            "ffmpeg", "-loglevel", "error",
+            "-ss", f"{ss:.3f}",
+            "-hwaccel", "vaapi", "-hwaccel_device", "/dev/dri/renderD128",
+            "-hwaccel_output_format", "vaapi",
+            "-i", self.path,
+            "-vf", f"scale_vaapi=w={self.w}:h={self.h}:format=nv12,hwdownload,format=nv12",
+            "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
+        ]
+        self.proc = self._sp.Popen(cmd, stdin=self._sp.DEVNULL,
+                                   stdout=self._sp.PIPE, bufsize=self.w * self.h * 3 * 8)
+        self.pos = start_frame
+
+    def get(self, prop):
+        return {cv2.CAP_PROP_FPS: float(self.fps),
+                cv2.CAP_PROP_FRAME_COUNT: float(self.total),
+                cv2.CAP_PROP_FRAME_WIDTH: float(self.w),
+                cv2.CAP_PROP_FRAME_HEIGHT: float(self.h),
+                cv2.CAP_PROP_POS_FRAMES: float(self.pos)}.get(prop, 0.0)
+
+    def set(self, prop, val):
+        if prop == cv2.CAP_PROP_POS_FRAMES:
+            self._spawn(int(val))
+            return True
+        return False
+
+    def grab(self):
+        raw = self.proc.stdout.read(self.w * self.h * 3)
+        if len(raw) != self.w * self.h * 3:
+            return False
+        self.pos += 1
+        self._last = raw
+        return True
+
+    def retrieve(self):
+        return True, np.frombuffer(self._last, dtype=np.uint8).reshape((self.h, self.w, 3))
+
+    def read(self):
+        if not self.grab():
+            return False, None
+        return self.retrieve()
+
+    def release(self):
+        if self.proc:
+            self.proc.kill()
+            self.proc = None
+
+
+def open_capture(path: str, backend: str):
+    if backend == "vaapi":
+        return VaapiCapture(path)
+    cap = cv2.VideoCapture(path)
+    if not cap.isOpened():
+        raise FileNotFoundError(f"Video nicht lesbar: {path}")
+    return cap
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MODELL-LOADER (YOLO26 -> OpenVINO)
+# ─────────────────────────────────────────────────────────────────────────────
+def openvino_dir_for(model_pt: str, imgsz: int, precision: str) -> Path:
+    stem = Path(model_pt).stem
+    suffix = "_int8_openvino_model" if precision == "int8" else "_openvino_model"
+    return Path(f"{stem}{suffix}")
+
+
+def ensure_openvino_export(model_pt: str, cfg: Config) -> Path:
+    """Exportiert das .pt-Modell einmalig nach OpenVINO, falls noch nicht vorhanden."""
+    from ultralytics import YOLO
+    ov_dir = openvino_dir_for(model_pt, cfg.imgsz, cfg.precision)
+    if ov_dir.exists():
+        print(f"[Modell] OpenVINO-Export vorhanden: {ov_dir}")
+        return ov_dir
+
+    print(f"[Modell] Exportiere {model_pt} -> OpenVINO ({cfg.precision}, imgsz={cfg.imgsz}) ...")
+    m = YOLO(model_pt)  # lädt Gewichte bei Bedarf automatisch herunter
+    kwargs = dict(format="openvino", imgsz=cfg.imgsz, dynamic=False)
+    if cfg.precision == "fp16":
+        kwargs["half"] = True
+    elif cfg.precision == "int8":
+        # INT8 braucht Kalibrierungsdaten; coco128 wird von ultralytics automatisch geholt
+        kwargs["int8"] = True
+        kwargs["data"] = "coco128.yaml"
+    out = m.export(**kwargs)
+    out = Path(out)
+    print(f"[Modell] Export fertig: {out}")
+    return out
+
+
+def load_tracker_model(model_pt: str, cfg: Config):
+    from ultralytics import YOLO
+    ov_dir = ensure_openvino_export(model_pt, cfg)
+    print(f"[Modell] Lade OpenVINO-Modell auf '{cfg.device}' ...")
+    return YOLO(str(ov_dir))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# MARKEN (Spielstart / Halbzeit / Ende) — Mechanik aus deinem alten Skript
+# ─────────────────────────────────────────────────────────────────────────────
+def load_marks(marks_path: Optional[str], total: int) -> dict:
+    marks = {"start": 0, "ht_start": None, "ht_end": None, "end": total - 1}
+    if marks_path and Path(marks_path).exists():
+        try:
+            marks.update(json.loads(Path(marks_path).read_text()))
+            print(f"[Marks] Geladen aus {marks_path}: {marks}")
+        except Exception as e:
+            print(f"[Marks] Konnte {marks_path} nicht lesen ({e}) — nutze ganzes Video.")
+    return marks
+
+
+def pick_marks_interactive(video: str, marks_path: str) -> dict:
+    """
+    Interaktiver Timeline-Picker (portiert aus dem alten Skript).
+    Tasten:
+      [1] Spielstart  [2] Pausenstart  [3] Pauseende  [4] Spielende  [T] Tagging-Frame
+      [A]/[D] -/+ 1 Sek    [Y]/[X] -/+ 10 Sek    [C]/[V] -/+ 1 Min
+      Schieberegler frei ziehen    [ENTER] Speichern & Weiter
+    Schreibt dasselbe marks.json-Format, das die Analyse liest.
+    """
+    cap = cv2.VideoCapture(video)
+    if not cap.isOpened():
+        raise FileNotFoundError(f"Video nicht lesbar: {video}")
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+
+    win = "Marken: [1]Start [2]Pausenstart [3]Pauseende [4]Ende [T]Tagging [ENTER]Fertig"
+    cv2.namedWindow(win, cv2.WINDOW_NORMAL)
+    cv2.resizeWindow(win, 1280, 760)
+
+    marks = {"start": 0, "ht_start": None, "ht_end": None, "end": total - 1, "tag": None}
+    if Path(marks_path).exists():
+        try:
+            marks.update(json.loads(Path(marks_path).read_text()))
+        except Exception:
+            pass
+
+    state = {"pos": int(marks.get("tag") or marks.get("start") or 0), "dirty": True}
+
+    def on_track(val):
+        state["pos"] = int(val)
+        state["dirty"] = True
+
+    cv2.createTrackbar("Frame", win, 0, max(1, total - 1), on_track)
+    cv2.setTrackbarPos("Frame", win, state["pos"])
+
+    def fmt(f_idx):
+        if f_idx is None:
+            return "--:--"
+        s = int(f_idx / fps)
+        return f"{s // 60:02d}:{s % 60:02d} (#{f_idx})"
+
+    def jump(delta_frames):
+        state["pos"] = max(0, min(total - 1, state["pos"] + delta_frames))
+        cv2.setTrackbarPos("Frame", win, state["pos"])
+        state["dirty"] = True
+
+    frame = None
+    while True:
+        if state["dirty"]:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, state["pos"])
+            ok, frame = cap.read()
+            if not ok:
+                frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+            state["dirty"] = False
+
+        disp = frame.copy()
+        h, w = disp.shape[:2]
+        cv2.rectangle(disp, (0, 0), (w, 84), (15, 15, 15), -1)
+        t1 = (f"Aktuell: {fmt(state['pos'])}   |   [1] Start: {fmt(marks['start'])}"
+              f"   |   [2] Pausenstart: {fmt(marks['ht_start'])}")
+        t2 = (f"[3] Pauseende: {fmt(marks['ht_end'])}   |   [4] Ende: {fmt(marks['end'])}"
+              f"   |   [T] Tagging-Frame: {fmt(marks['tag'])}")
+        t3 = "[A/D] -/+ 1 Sek   [Y/X] -/+ 10 Sek   [C/V] -/+ 1 Min   [ENTER] Speichern & Weiter"
+        cv2.putText(disp, t1, (15, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 255, 220), 2)
+        cv2.putText(disp, t2, (15, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (100, 255, 120), 2)
+        cv2.putText(disp, t3, (15, 76), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (200, 200, 200), 1)
+        cv2.imshow(win, disp)
+
+        k = cv2.waitKey(30) & 0xFF
+        if k in (13, 10):                       # ENTER
+            break
+        elif k == ord('1'): marks["start"] = state["pos"]
+        elif k == ord('2'): marks["ht_start"] = state["pos"]
+        elif k == ord('3'): marks["ht_end"] = state["pos"]
+        elif k == ord('4'): marks["end"] = state["pos"]
+        elif k in (ord('t'), ord('T')): marks["tag"] = state["pos"]
+        elif k in (ord('a'), ord('A')): jump(-int(fps))
+        elif k in (ord('d'), ord('D')): jump(int(fps))
+        elif k in (ord('y'), ord('Y')): jump(-int(fps * 10))
+        elif k in (ord('x'), ord('X')): jump(int(fps * 10))
+        elif k in (ord('c'), ord('C')): jump(-int(fps * 60))
+        elif k in (ord('v'), ord('V')): jump(int(fps * 60))
+
+    cap.release()
+    cv2.destroyWindow(win)
+    if marks["tag"] is None:
+        marks["tag"] = marks["start"]
+    Path(marks_path).write_text(json.dumps(marks, indent=2))
+    print(f"[Marks] Gesetzt: Start={fmt(marks['start'])} | Pause={fmt(marks['ht_start'])}->"
+          f"{fmt(marks['ht_end'])} | Ende={fmt(marks['end'])} | Tag={fmt(marks['tag'])}")
+    print(f"[Marks] Gespeichert -> {marks_path}")
+    return marks
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# PREVIEW (Sichtkontrolle; Farbe pro Track-ID, Team-Farben kommen später)
+# ─────────────────────────────────────────────────────────────────────────────
+def _id_color(track_id: int) -> Tuple[int, int, int]:
+    # deterministische, gut unterscheidbare Farbe pro ID
+    rng = (track_id * 0x9E3779B1) & 0xFFFFFF
+    return (64 + rng & 0xBF, 64 + (rng >> 8) & 0xBF, 64 + (rng >> 16) & 0xBF)
+
+
+def draw_preview(frame, persons, ball, frame_no, fps_live, cfg) -> np.ndarray:
+    disp = frame
+    for (x1, y1, x2, y2, tid, conf) in persons:
+        c = _id_color(tid)
+        cv2.rectangle(disp, (x1, y1), (x2, y2), c, 2)
+        cv2.putText(disp, f"#{tid}", (x1, y1 - 6),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, c, 2, cv2.LINE_AA)
+    if ball:
+        x1, y1, x2, y2 = ball[:4]
+        cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+        cv2.circle(disp, (cx, cy), 10, (0, 255, 255), 2)
+        cv2.putText(disp, "BALL", (x1, y1 - 4),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1, cv2.LINE_AA)
+    h, w = disp.shape[:2]
+    cv2.rectangle(disp, (0, 0), (w, 32), (0, 0, 0), -1)
+    over = len(persons) > cfg.max_persons
+    hud = (f"Frame {frame_no} | {fps_live:5.1f} FPS | Personen {len(persons)}"
+           f"{'  (ueber Erwartung!)' if over else ''} | Ball {'ja' if ball else 'nein'}")
+    cv2.putText(disp, hud, (10, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                (0, 255, 220) if not over else (0, 165, 255), 2, cv2.LINE_AA)
+    return disp
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# HAUPT-ENGINE: Detection + Tracking + Benchmark
+# ─────────────────────────────────────────────────────────────────────────────
+def run(video: str, model_pt: str, cfg: Config,
+        marks_path: Optional[str], decode_backend: str,
+        benchmark: bool, preview: bool, max_frames: Optional[int],
+        progress: bool = False, progress_every: float = 1.0):
+
+    model = load_tracker_model(model_pt, cfg)
+
+    cap = open_capture(video, decode_backend)
+    src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    marks = load_marks(marks_path, total)
+
+    start_f = int(marks.get("start") or 0)
+    end_f = int(marks.get("end") or (total - 1))
+    ht_s, ht_e = marks.get("ht_start"), marks.get("ht_end")
+
+    print(f"\n[Engine] {total} Frames @ {src_fps:.1f} fps | Analyse {start_f}..{end_f} "
+          f"| jeder {cfg.fps_step}. Frame | Format {cfg.teams}x{cfg.players_per_team}")
+    if preview:
+        try:
+            cv2.namedWindow("Tracking", cv2.WINDOW_NORMAL)
+            cv2.resizeWindow("Tracking", 1280, 720)
+        except Exception:
+            print("[Engine] Kein Display — Preview deaktiviert.")
+            preview = False
+
+    cap.set(cv2.CAP_PROP_POS_FRAMES, start_f)
+    frame_no = start_f
+
+    # Benchmark-Zähler
+    n_proc = 0
+    t_decode = 0.0
+    t_infer = 0.0
+    t_wall0 = None
+    roll = []  # (zeitstempel) für Live-FPS
+
+    # Geplante Frame-Anzahl für Fortschritt/ETA (Halbzeitpause rausgerechnet)
+    span = max(0, end_f - start_f)
+    if ht_s and ht_e:
+        span -= max(0, min(int(ht_e), end_f) - max(int(ht_s), start_f))
+    planned = max(1, span // cfg.fps_step)
+    last_prog = time.perf_counter()
+
+    def _hms(sec: float) -> str:
+        sec = int(max(0, sec))
+        h, m, s = sec // 3600, (sec % 3600) // 60, sec % 60
+        return f"{h:d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
+
+    track_kwargs = dict(
+        persist=True, device=cfg.device, imgsz=cfg.imgsz,
+        conf=cfg.conf, iou=cfg.iou, classes=[cfg.person_class, cfg.ball_class],
+        tracker=cfg.tracker, verbose=False,
+    )
+
+    while frame_no <= end_f:
+        if max_frames and n_proc >= max_frames + cfg.warmup:
+            break
+        # Halbzeitpause überspringen
+        if ht_s and ht_e and ht_s <= frame_no < ht_e:
+            print(f"[Engine] Ueberspringe Halbzeit {frame_no} -> {ht_e}")
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(ht_e))
+            frame_no = int(ht_e)
+            continue
+
+        td0 = time.perf_counter()
+        ok, frame = cap.read()
+        if not ok:
+            break
+        # Frames gemäß fps_step überspringen (nur dekodieren, nicht inferieren)
+        for _ in range(cfg.fps_step - 1):
+            if not cap.grab():
+                break
+            frame_no += 1
+        t_decode += time.perf_counter() - td0
+
+        ti0 = time.perf_counter()
+        res = model.track(frame, **track_kwargs)[0]
+        t_infer += time.perf_counter() - ti0
+
+        # Nach dem Warmup zählt die Wall-Clock
+        if n_proc == cfg.warmup:
+            t_wall0 = time.perf_counter()
+
+        # Ergebnisse aufsplitten: Personen (mit Track-ID) vs. Ball
+        persons, ball = [], None
+        if res.boxes is not None and len(res.boxes) > 0:
+            xyxy = res.boxes.xyxy.cpu().numpy().astype(int)
+            clss = res.boxes.cls.cpu().numpy().astype(int)
+            confs = res.boxes.conf.cpu().numpy()
+            ids = (res.boxes.id.cpu().numpy().astype(int)
+                   if res.boxes.id is not None else np.full(len(clss), -1))
+            for (x1, y1, x2, y2), cl, cf, tid in zip(xyxy, clss, confs, ids):
+                if cl == cfg.person_class:
+                    persons.append((x1, y1, x2, y2, int(tid), float(cf)))
+                elif cl == cfg.ball_class and (ball is None or cf > ball[4]):
+                    ball = (x1, y1, x2, y2, float(cf))
+
+        # Live-FPS (gleitend über die letzte Sekunde)
+        now = time.perf_counter()
+        roll.append(now)
+        roll = [t for t in roll if now - t <= 1.0]
+        fps_live = len(roll) / max(now - roll[0], 1e-6) if len(roll) > 1 else 0.0
+
+        if progress and (now - last_prog) >= progress_every:
+            pct = 100.0 * n_proc / planned
+            bw = 32
+            done = int(bw * min(1.0, n_proc / planned))
+            bar = "█" * done + "░" * (bw - done)
+            eta = (planned - n_proc) / max(fps_live, 0.1)
+            print(f"\r[{bar}] {pct:5.1f}% | {n_proc}/{planned} | "
+                  f"{fps_live:5.1f} fps | ETA {_hms(eta)}   ", end="", flush=True)
+            last_prog = now
+
+        if preview:
+            disp = draw_preview(frame, persons, ball, frame_no, fps_live, cfg)
+            cv2.imshow("Tracking", disp)
+            if (cv2.waitKey(1) & 0xFF) in (ord('q'), 27):
+                print("[Engine] Abbruch durch Nutzer.")
+                break
+
+        if not benchmark and not progress and n_proc % 200 == 0:
+            print(f"[Engine] Frame {frame_no}/{end_f} | {fps_live:5.1f} fps "
+                  f"| Personen {len(persons)} | Ball {'ja' if ball else 'nein'}")
+
+        n_proc += 1
+        frame_no += cfg.fps_step
+
+    cap.release()
+    if preview:
+        cv2.destroyAllWindows()
+    if progress:
+        print()  # Zeilenumbruch nach dem Fortschrittsbalken
+
+    # ── Benchmark-Auswertung ────────────────────────────────────────────────
+    measured = max(0, n_proc - cfg.warmup)
+    wall = (time.perf_counter() - t_wall0) if t_wall0 else 0.0
+    print("\n" + "=" * 64)
+    print("  BENCHMARK")
+    print("=" * 64)
+    print(f"  Modell           : {model_pt}  ({cfg.precision}, imgsz={cfg.imgsz})")
+    print(f"  Device           : {cfg.device}   Tracker: {cfg.tracker}")
+    print(f"  Verarbeitet      : {measured} Frames (nach {cfg.warmup} Warmup)")
+    if measured and wall > 0:
+        print(f"  Ende-zu-Ende     : {measured / wall:6.1f} fps  ({wall:.1f}s)")
+    if t_infer > 0:
+        print(f"  Nur Inferenz     : {n_proc / t_infer:6.1f} fps  "
+              f"({1000 * t_infer / max(n_proc,1):.1f} ms/Frame)")
+    if t_decode > 0:
+        print(f"  Nur Decode       : {n_proc / t_decode:6.1f} fps  "
+              f"({1000 * t_decode / max(n_proc,1):.1f} ms/Frame)")
+    print("=" * 64)
+    print("  Hinweis: Dominiert 'Decode' -> auf --decode vaapi / decord wechseln.")
+    print("           Dominiert 'Inferenz' -> kleineres Modell oder INT8 / imgsz runter.\n")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CLI
+# ─────────────────────────────────────────────────────────────────────────────
+def build_parser():
+    p = argparse.ArgumentParser(description="GPU-Kern: Detection + Tracking (Intel Arc / OpenVINO)")
+    p.add_argument("--video", help="Pfad zum Spielvideo")
+    p.add_argument("--model", default="yolo26s.pt",
+                   help="YOLO-Modell (yolo26n/s/m/l.pt oder yolo11*.pt)")
+    p.add_argument("--device", default="xpu",
+                   help="xpu (Arc-GPU) | cpu | npu")
+    p.add_argument("--precision", default="fp16", choices=["fp16", "int8", "fp32"])
+    p.add_argument("--imgsz", type=int, default=1280)
+    p.add_argument("--conf", type=float, default=0.30)
+    p.add_argument("--tracker", default="bytetrack.yaml",
+                   help="bytetrack.yaml | botsort.yaml")
+    p.add_argument("--fps-step", type=int, default=1, help="jeden N-ten Frame")
+    p.add_argument("--players-per-team", type=int, default=11, help="7 / 9 / 11 (Jugend)")
+    p.add_argument("--teams", type=int, default=2)
+    p.add_argument("--decode", default="opencv", choices=["opencv", "vaapi"])
+    p.add_argument("--marks", default=None, help="Pfad zu *_marks.json")
+    p.add_argument("--pick-marks", action="store_true",
+                   help="Timeline-Picker oeffnen, Marken setzen/speichern, dann analysieren")
+    p.add_argument("--benchmark", action="store_true", help="still laufen, nur FPS messen")
+    p.add_argument("--progress", action="store_true",
+                   help="Fortschrittsbalken mit Prozent, FPS und ETA anzeigen")
+    p.add_argument("--progress-every", type=float, default=1.0,
+                   help="Aktualisierungsintervall des Fortschritts in Sekunden (Standard 1.0)")
+    p.add_argument("--no-preview", action="store_true")
+    p.add_argument("--max-frames", type=int, default=None,
+                   help="Nur so viele Frames messen (schneller Benchmark)")
+    p.add_argument("--export-only", action="store_true",
+                   help="Nur OpenVINO-Export erzeugen, dann beenden")
+    return p
+
+
+def main():
+    args = build_parser().parse_args()
+    cfg = Config(
+        players_per_team=args.players_per_team, teams=args.teams,
+        conf=args.conf, imgsz=args.imgsz, device=args.device,
+        precision=args.precision, tracker=args.tracker, fps_step=max(1, args.fps_step),
+    )
+
+    if args.export_only:
+        ensure_openvino_export(args.model, cfg)
+        print("[OK] Export fertig. Jetzt mit --video benchmarken.")
+        return
+
+    if not args.video or not Path(args.video).exists():
+        print(f"[FEHLER] Video nicht gefunden: {args.video}")
+        sys.exit(1)
+
+    # Marken-Pfad: explizit via --marks, sonst <videoname>_marks.json neben dem Video
+    marks_path = args.marks or str(Path(args.video).with_name(Path(args.video).stem + "_marks.json"))
+
+    if args.pick_marks:
+        pick_marks_interactive(args.video, marks_path)
+
+    run(video=args.video, model_pt=args.model, cfg=cfg,
+        marks_path=marks_path, decode_backend=args.decode,
+        benchmark=args.benchmark, preview=not args.no_preview,
+        max_frames=args.max_frames,
+        progress=args.progress, progress_every=args.progress_every)
+
+
+if __name__ == "__main__":
+    main()
