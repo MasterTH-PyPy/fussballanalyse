@@ -43,11 +43,14 @@
 
   {% if not m.video %}
     {% if can_edit %}
-    <form class="box" action="/match/{{ m.id }}/upload" method="post" enctype="multipart/form-data">
+    <form id="upform" class="box" action="/match/{{ m.id }}/upload" method="post" enctype="multipart/form-data">
       <strong>Video hochladen</strong><br>
-      <input type="file" name="video" accept="video/*" required style="margin:.6rem 0; width:100%">
-      <button type="submit">Hochladen</button>
-      <div class="hint" style="margin-top:.5rem">Großes Video? Upload dauert einen Moment — nicht neu laden.</div>
+      <input id="upfile" type="file" name="video" accept="video/*" required style="margin:.6rem 0; width:100%">
+      <button id="upbtn" type="submit">Hochladen</button>
+      <div id="upbarwrap" style="display:none; height:16px; background:#222; border-radius:8px; overflow:hidden; margin:.6rem 0;">
+        <div id="upbar" style="height:100%; background:#1e7a46; width:0; transition:width .2s;"></div>
+      </div>
+      <div class="hint" id="uphint" style="margin-top:.5rem">Großes Video? Upload dauert einen Moment — nicht neu laden.</div>
     </form>
     {% else %}<p class="hint">Noch kein Video hochgeladen.</p>{% endif %}
   {% else %}
@@ -136,6 +139,27 @@
       const k=b.dataset.k,t=player.currentTime;
       document.getElementById(k).value=t.toFixed(2);
       document.getElementById("l_"+k).textContent=mmss(t);
+    });
+  }
+
+  // Upload mit Fortschrittsbalken (XHR)
+  const upform=document.getElementById("upform");
+  if (upform) {
+    upform.addEventListener("submit",(e)=>{
+      e.preventDefault();
+      const f=document.getElementById("upfile").files[0]; if(!f) return;
+      const fd=new FormData(); fd.append("video",f);
+      const xhr=new XMLHttpRequest(); xhr.open("POST", upform.action);
+      const bar=document.getElementById("upbar"), hint=document.getElementById("uphint");
+      document.getElementById("upbtn").disabled=true;
+      document.getElementById("upbarwrap").style.display="block";
+      const MB=x=>(x/1048576).toFixed(0);
+      xhr.upload.onprogress=(ev)=>{ if(ev.lengthComputable){ const pct=ev.loaded/ev.total*100;
+        bar.style.width=pct+"%"; hint.textContent="Lädt hoch… "+pct.toFixed(0)+"%  ("+MB(ev.loaded)+"/"+MB(ev.total)+" MB)"; } };
+      xhr.onload=()=>{ if(xhr.status>=200&&xhr.status<400){ hint.textContent="Fertig, verarbeite…"; window.location="/match/{{ m.id }}"; }
+                       else { hint.textContent="Upload fehlgeschlagen ("+xhr.status+")."; document.getElementById("upbtn").disabled=false; } };
+      xhr.onerror=()=>{ hint.textContent="Upload-Fehler — Verbindung unterbrochen."; document.getElementById("upbtn").disabled=false; };
+      xhr.send(fd);
     });
   }
 </script>
