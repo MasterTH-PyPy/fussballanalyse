@@ -48,6 +48,21 @@
         </div>
       </div>
       <div class="hl">
+        {% if match %}
+        <strong>Eigenen Marker setzen <span class="hint">(an aktueller Stelle)</span></strong>
+        <div class="quickhl" style="margin-top:.3rem">
+          <button type="button" class="qh goal" data-type="linkes Tor">⚽ Tor&nbsp;links</button>
+          <button type="button" class="qh goal" data-type="rechtes Tor">⚽ Tor&nbsp;rechts</button>
+          <button type="button" class="qh" data-type="Chance">Chance</button>
+          <button type="button" class="qh" data-type="Ecke">Ecke</button>
+          <button type="button" class="qh" data-type="Parade">Parade</button>
+          <button type="button" class="qh" data-type="Foul">Foul</button>
+        </div>
+        <div class="row" style="margin:.5rem 0">
+          <select id="hltype" style="width:auto">{% for t in hl_types %}<option>{{ t }}</option>{% endfor %}</select>
+          <button type="button" id="hladd">weiteres setzen</button>
+        </div>
+        {% endif %}
         <strong id="umarklbl" style="display:none">Manuelle Marker</strong>
         <ul id="umarks"></ul>
         <strong>Highlight-Kandidaten</strong>
@@ -96,6 +111,42 @@ function drawLoop(){
   requestAnimationFrame(drawLoop);
 }
 
+const MID = "{{ match.id if match else '' }}";
+
+function renderUmarks(list){
+  const um=document.getElementById("umarks"); if(!um) return;
+  document.getElementById("umarklbl").style.display = list.length ? "block" : "none";
+  um.innerHTML="";
+  list.forEach(h=>{
+    const li=document.createElement("li"); li.className="manual"; li.dataset.t=h.t;
+    const who=h.mine?"":(" · "+h.user), team=h.team?(" — "+h.team):"";
+    const del=h.mine?`<button class="del" data-del="1" style="margin-left:.6rem">×</button>`:"";
+    li.innerHTML="<span>● "+h.type+team+who+"</span><span><span class='t'>"+mmss(h.t)+"</span>"+del+"</span>";
+    li.onclick=(e)=>{ if(e.target.closest("[data-del]")) return; const p=player(); p.currentTime=Math.max(0,h.t); p.play(); };
+    const d=li.querySelector("[data-del]"); if(d) d.addEventListener("click",(e)=>{ e.stopPropagation(); delMark(h); });
+    um.appendChild(li);
+  });
+}
+async function refreshMarks(){
+  try{ const j=await (await fetch("/api/job/"+JID)).json(); renderUmarks(j.user_hl||[]); }catch(e){}
+}
+async function addMark(type, btn){
+  const p=player(); if(!MID||!p) return;
+  const fd=new FormData(); fd.append("type",type); fd.append("t",p.currentTime.toFixed(2)); fd.append("ajax","1");
+  if(btn){ btn.classList.add("ok"); setTimeout(()=>btn.classList.remove("ok"),450); }
+  const r=await fetch("/match/"+MID+"/hl/add",{method:"POST",body:fd});
+  if(r.ok) refreshMarks();
+}
+async function delMark(h){
+  if(!MID) return;
+  const fd=new FormData(); fd.append("type",h.type); fd.append("t",h.t); fd.append("ajax","1");
+  const r=await fetch("/match/"+MID+"/hl/del",{method:"POST",body:fd});
+  if(r.ok) refreshMarks();
+}
+document.querySelectorAll(".quickhl .qh").forEach(b=>b.addEventListener("click",()=>addMark(b.dataset.type,b)));
+(function(){ const a=document.getElementById("hladd");
+  if(a) a.addEventListener("click",()=>addMark(document.getElementById("hltype").value,a)); })();
+
 function showResult(j){
   document.getElementById("progress").style.display="none";
   document.getElementById("result").style.display="block";
@@ -103,15 +154,7 @@ function showResult(j){
   if(j.preset||j.model) document.getElementById("modelinfo").textContent=
     "Qualität: "+(j.preset||"—")+(j.model?" (Modell "+j.model+")":"");
   renderMarks(j.marks);
-  const um=document.getElementById("umarks"), uml=j.user_hl||[];
-  document.getElementById("umarklbl").style.display = uml.length ? "block" : "none";
-  uml.forEach(h=>{
-    const li=document.createElement("li"); li.className="manual";
-    const who=h.mine?"":(" · "+h.user), team=h.team?(" — "+h.team):"";
-    li.innerHTML="<span>● "+h.type+team+who+"</span><span class='t'>"+mmss(h.t)+"</span>";
-    li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,h.t); p.play(); };
-    um.appendChild(li);
-  });
+  renderUmarks(j.user_hl||[]);
   const list=document.getElementById("list");
   (j.highlights||[]).slice().sort((a,b)=>a.peak-b.peak).forEach(h=>{
     const li=document.createElement("li");

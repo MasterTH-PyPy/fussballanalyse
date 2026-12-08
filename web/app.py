@@ -985,7 +985,8 @@ def job_page(jid):
     if not job:
         abort(404)
     require(can_view(job))
-    return render_template("job.html", job=job, match=matches.get(job.get("match_id")))
+    return render_template("job.html", job=job, match=matches.get(job.get("match_id")),
+                           hl_types=HIGHLIGHT_TYPES)
 
 
 @app.route("/api/job/<jid>")
