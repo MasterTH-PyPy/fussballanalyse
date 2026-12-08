@@ -1,22 +1,32 @@
-# Fußballanalyse — Webinterface + GPU-Analyse (Intel Arc / OpenVINO), Debian-Basis
+# Fußballanalyse — Webinterface + GPU-Analyse (Intel Arc / OpenVINO)
 #
-# Debian-stable (trixie) führt die Arc-Compute-Runtime nicht in 'main' — darum wird
-# sie aus 'trixie-backports' installiert (OpenCL + Level Zero). Der Host (VM) liefert
-# nur /dev/dri (Kernel-Treiber), die User-Space-Runtime bringt der Container selbst mit.
-FROM python:3.12-slim-trixie
+# Container-Basis: Ubuntu 24.04 + Intels offizielles Graphics-APT-Repo — der
+# dokumentierte, abhängigkeits-saubere Weg für die Arc-Runtime. Das ist unabhängig
+# vom Host: die Debian-VM liefert nur /dev/dri (Kernel-Treiber), die User-Space-
+# Runtime (OpenCL + Level Zero) bringt der Container selbst mit.
+FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# trixie-backports aktivieren (aktuelle Intel-Compute-Runtime)
-RUN echo "deb http://deb.debian.org/debian trixie-backports main contrib non-free non-free-firmware" \
-        > /etc/apt/sources.list.d/backports.list
-
-# Grundpakete + Arc-Runtime (Level Zero + OpenCL) aus Backports
+# Grundpakete: Python, ffmpeg, OpenCV-Libs, Tools für die Repo-Einrichtung
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ffmpeg libgl1 libglib2.0-0 ca-certificates ocl-icd-libopencl1 \
-    && apt-get install -y --no-install-recommends -t trixie-backports \
+        python3 python3-venv python3-pip \
+        ffmpeg libgl1 libglib2.0-0 \
+        ca-certificates gnupg wget \
+    && rm -rf /var/lib/apt/lists/*
+
+# Intel-Graphics-Repo (Arc) + Compute-Runtime: OpenCL-ICD, Level-Zero-Treiber + -Loader
+RUN wget -qO - https://repositories.intel.com/gpu/intel-graphics.key \
+        | gpg --dearmor -o /usr/share/keyrings/intel-graphics.gpg \
+    && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/intel-graphics.gpg] https://repositories.intel.com/gpu/ubuntu noble unified" \
+        > /etc/apt/sources.list.d/intel-gpu-noble.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
         intel-opencl-icd libze-intel-gpu1 libze1 intel-ocloc clinfo \
     && rm -rf /var/lib/apt/lists/*
+
+# Python-Abhängigkeiten in ein venv (Ubuntu 24.04 ist PEP-668 "externally managed")
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 COPY web/requirements.txt /app/web/requirements.txt
