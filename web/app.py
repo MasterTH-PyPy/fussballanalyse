@@ -21,7 +21,8 @@ from pathlib import Path
 
 import cv2
 from flask import (Flask, abort, jsonify, redirect, render_template,
-                   request, send_file, url_for)
+                   request, send_file, session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -30,6 +31,33 @@ DATA.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024 * 1024  # 8 GB
+# Für persistente Sessions FLASK_SECRET in .env setzen; sonst wird bei jedem
+# Neustart ein neuer Schlüssel erzeugt (alle müssen sich dann neu anmelden).
+app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(32)
+
+USERS_FILE = DATA / "users.json"
+
+
+def load_users():
+    try:
+        return json.loads(USERS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_users(u):
+    USERS_FILE.write_text(json.dumps(u, indent=2), encoding="utf-8")
+
+
+@app.before_request
+def require_login():
+    ep = request.endpoint or ""
+    if ep in ("login", "first_run") or ep.startswith("static"):
+        return
+    if not load_users():
+        return redirect(url_for("first_run"))
+    if "user" not in session:
+        return redirect(url_for("login"))
 
 jobs = {}
 jobq = queue.Queue()
@@ -231,6 +259,41 @@ def rebuild_jobs_from_disk():
 rebuild_jobs_from_disk()
 
 
+@app.route("/first-run", methods=["GET", "POST"])
+def first_run():
+    if load_users():
+        return redirect(url_for("login"))
+    if request.method == "POST":
+        u = request.form.get("username", "").strip()
+        p = request.form.get("password", "")
+        if u and len(p) >= 6:
+            save_users({u: generate_password_hash(p)})
+            session["user"] = u
+            return redirect(url_for("index"))
+        return render_template("login.html", first=True,
+                               err="Benutzername und Passwort (mind. 6 Zeichen) nötig.")
+    return render_template("login.html", first=True)
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        u = request.form.get("username", "").strip()
+        p = request.form.get("password", "")
+        users = load_users()
+        if u in users and check_password_hash(users[u], p):
+            session["user"] = u
+            return redirect(url_for("index"))
+        return render_template("login.html", err="Login fehlgeschlagen.")
+    return render_template("login.html")
+
+
+@app.route("/logout")
+def logout():
+    session.pop("user", None)
+    return redirect(url_for("login"))
+
+
 @app.route("/")
 def index():
     recent = sorted(jobs.values(), key=lambda j: j["created"], reverse=True)[:10]
@@ -339,6 +402,50 @@ def delete(jid):
     if job:
         delete_job_files(job)
     return redirect(url_for("index"))
+
+
+@app.route("/reanalyze/<jid>", methods=["POST"])
+def reanalyze(jid):
+    """Neuer Job auf demselben Video (anderes Modell); altes Ergebnis bleibt erhalten."""
+    old = jobs.get(jid)
+    if not old:
+        abort(404)
+    newid = uuid.uuid4().hex[:12]
+    name = old["filename"]
+    newvid = DATA / f"{newid}_{name}"
+    try:
+        os.link(old["video"], newvid)            # Hardlink -> kein doppelter Speicher
+    except OSError:
+        shutil.copy2(old["video"], newvid)
+    oldstem = str(Path(old["video"]).with_suffix(""))
+    newstem = str(newvid.with_suffix(""))
+    marks = {}
+    om = Path(oldstem + "_marks.json")
+    if om.exists():
+        txt = om.read_text(encoding="utf-8")
+        Path(newstem + "_marks.json").write_text(txt, encoding="utf-8")
+        try:
+            marks = json.loads(txt)
+        except Exception:
+            marks = {}
+    fps, total, w, h = video_meta(newvid)
+    jobs[newid] = {
+        "id": newid, "video": str(newvid), "filename": name,
+        "fps": fps, "total": total, "width": w, "height": h,
+        "duration": round(total / fps, 2) if fps else 0,
+        "players_per_team": int(request.form.get("players_per_team", old.get("players_per_team") or 9)),
+        "model": request.form.get("model", "yolo26m.pt"),
+        "fps_step": int(request.form.get("fps_step", old.get("fps_step") or 2)),
+        "gpu_id": int(request.form.get("gpu1", old.get("gpu_id", 0))),
+        "gpu_id2": int(request.form.get("gpu2", old.get("gpu_id2", 1))),
+        "top": old.get("top") or 12,
+        "split": bool(request.form.get("split")),
+        "has_ht": marks.get("ht_start") is not None and marks.get("ht_end") is not None,
+        "status": "queued", "stage": "In Warteschlange (Re-Analyse)", "progress": 0.0,
+        "highlights": [], "ball_pct": None, "error": None, "created": time.time(),
+    }
+    jobq.put(jobs[newid])
+    return redirect(url_for("job_page", jid=newid))
 
 
 @app.route("/job/<jid>")

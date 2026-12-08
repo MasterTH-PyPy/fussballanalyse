@@ -3,6 +3,8 @@ services:
     build: .
     ports:
       - "8000:8000"
+    env_file:
+      - .env                       # FLASK_SECRET, SETUP_TTL_MIN etc. in den Container reichen
     devices:
       - /dev/dri:/dev/dri          # Intel-Arc-GPU in den Container durchreichen
     group_add:

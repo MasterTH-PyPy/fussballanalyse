@@ -30,6 +30,16 @@
   .t { color:#4ea1ff; font-variant-numeric:tabular-nums; }
   .err { color:#ff6b6b; background:#2a1414; padding:.8rem; border-radius:8px; }
   .info { color:#999; font-size:.85rem; margin:.4rem 0; }
+  .ctrl button { background:#333; color:#eee; border:1px solid #555; border-radius:6px; padding:.3rem .7rem; cursor:pointer; margin-left:.6rem; }
+  #viewer:fullscreen { display:flex; gap:1rem; height:100vh; background:#111; padding:1rem; box-sizing:border-box; align-items:flex-start; }
+  #viewer:fullscreen .vidbox { width:auto; max-width:none; }
+  #viewer:fullscreen video { max-height:calc(100vh - 2rem); width:auto; max-width:100%; }
+  #viewer:fullscreen .hl { max-width:340px; }
+  #viewer:fullscreen .hl ul { max-height:calc(100vh - 4rem); }
+  .reana { margin-top:1.2rem; background:#1b1b1b; border:1px solid #2a2a2a; border-radius:8px; padding:.8rem; font-size:.9rem; }
+  .reana-row { margin-top:.5rem; display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; color:#ccc; }
+  .reana select, .reana input[type=number] { background:#222; color:#eee; border:1px solid #333; border-radius:5px; padding:.3rem; }
+  .reana button { background:#1e7a46; color:#fff; border:0; border-radius:6px; padding:.4rem .8rem; cursor:pointer; }
 </style>
 </head>
 <body>
@@ -49,19 +59,37 @@
 
   <div id="result" style="display:none">
     <div class="info" id="ballinfo"></div>
-    <div class="layout">
+    <div class="layout" id="viewer">
       <div>
         <div class="vidbox">
           <video id="player" controls src="/video/{{ job.id }}"></video>
           <canvas id="overlay"></canvas>
         </div>
-        <label class="ctrl"><input type="checkbox" id="ovtoggle" checked> Tracking-Overlay anzeigen</label>
+        <div class="ctrl">
+          <label><input type="checkbox" id="ovtoggle" checked> Tracking-Overlay</label>
+          <button type="button" id="fs">⛶ Vollbild</button>
+        </div>
       </div>
       <div class="hl">
         <strong>Highlight-Kandidaten</strong>
         <ul id="list"></ul>
       </div>
     </div>
+
+    <form class="reana" method="post" action="/reanalyze/{{ job.id }}">
+      <strong>Neu analysieren</strong> — altes Ergebnis bleibt erhalten
+      <div class="reana-row">
+        Modell
+        <select name="model">
+          <option value="yolo26s.pt">yolo26s</option>
+          <option value="yolo26m.pt" selected>yolo26m (genauer)</option>
+          <option value="yolo26l.pt">yolo26l (am genauesten)</option>
+        </select>
+        Spieler/Team <input type="number" name="players_per_team" value="9" min="1" style="width:3.5rem">
+        <label><input type="checkbox" name="split"> Halbzeiten splitten</label>
+        <button type="submit">Neu analysieren</button>
+      </div>
+    </form>
   </div>
 
   <div id="error" class="err" style="display:none"></div>
@@ -157,6 +185,10 @@ async function poll(){
 }
 document.getElementById("pause").onclick  = ()=>fetch("/pause/"+JID,  {method:"POST"});
 document.getElementById("resume").onclick = ()=>fetch("/resume/"+JID, {method:"POST"});
+document.getElementById("fs").onclick = ()=>{
+  const v=document.getElementById("viewer");
+  if(document.fullscreenElement) document.exitFullscreen(); else v.requestFullscreen();
+};
 poll();
 </script>
 </body>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ 'Konto anlegen' if first else 'Anmelden' }} — Fußballanalyse</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; background:#111; color:#eee; margin:0;
+         min-height:100vh; display:flex; align-items:center; justify-content:center; }
+  .card { background:#1b1b1b; border:1px solid #2a2a2a; border-radius:12px;
+          padding:1.6rem; width:320px; }
+  h1 { font-size:1.3rem; margin:0 0 .3rem; }
+  .hint { color:#9ad; font-size:.88rem; margin:.2rem 0 1rem; }
+  label { display:block; color:#bbb; font-size:.85rem; margin:.8rem 0 .3rem; }
+  input { width:100%; padding:.6rem; background:#222; color:#eee; border:1px solid #333;
+          border-radius:6px; box-sizing:border-box; }
+  button { margin-top:1.2rem; width:100%; padding:.7rem; background:#1e7a46; color:#fff;
+           border:0; border-radius:8px; font-size:1rem; cursor:pointer; }
+  button:hover { background:#239152; }
+  .err { color:#ff6b6b; background:#2a1414; padding:.6rem; border-radius:7px; font-size:.9rem; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>⚽ Fußballanalyse</h1>
+  {% if first %}<p class="hint">Erster Start — lege das Admin-Konto an.</p>{% endif %}
+  {% if err %}<div class="err">{{ err }}</div>{% endif %}
+  <form method="post" action="{{ url_for('first_run' if first else 'login') }}">
+    <label>Benutzername</label>
+    <input name="username" autofocus required autocomplete="username">
+    <label>Passwort</label>
+    <input type="password" name="password" required
+           autocomplete="{{ 'new-password' if first else 'current-password' }}">
+    <button type="submit">{{ 'Konto anlegen' if first else 'Anmelden' }}</button>
+  </form>
+</div>
+</body>
+</html>
