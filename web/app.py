@@ -145,7 +145,7 @@ def run_job(job):
             "fps_step": job["fps_step"], "split": job.get("split", False),
         }), encoding="utf-8")
         if job.get("split") and job.get("has_ht"):
-            job["status"], job["stage"] = "running", "Analyse beide Halbzeiten (parallel, 2 GPUs)"
+            job["status"], job["stage"] = "running", "Analysiere: beide Halbzeiten (parallel, 2 GPUs)"
             res = _parallel([(1, job["gpu_id"], "h1"), (2, job["gpu_id2"], "h2")], job)
             if any(rc != 0 for rc in res.values()):
                 raise RuntimeError("Analyse einer Halbzeit fehlgeschlagen — siehe Server-Log.")
@@ -162,7 +162,7 @@ def run_job(job):
                 it["rank"] = i
             job["highlights"], job["ball_pct"] = hls, None
         else:
-            job["status"], job["stage"] = "running", "Analyse (Tracking auf GPU)"
+            job["status"], job["stage"] = "running", "Analysiere: Tracking (GPU)"
             res = _parallel([(None, job["gpu_id"], "h1")], job)
             if res["h1"] != 0:
                 raise RuntimeError("Analyse (tracker_core) fehlgeschlagen — siehe Server-Log.")
@@ -410,7 +410,7 @@ def resume(jid):
     job = jobs.get(jid)
     if job and job.get("status") == "paused":
         _signal_job(job, signal.SIGCONT)
-        job["status"], job["stage"] = "running", "Analyse läuft (fortgesetzt)"
+        job["status"], job["stage"] = "running", "Analysiere: läuft weiter"
     return ("", 204)
 
 
