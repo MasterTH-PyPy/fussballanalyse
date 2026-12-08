@@ -29,6 +29,10 @@ RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
+# CPU-torch ZUERST (ultralytics zieht sonst das grosse CUDA-torch; Inferenz laeuft
+# ueber OpenVINO auf der Arc, nicht ueber torch) — spart mehrere GB im Image
+RUN pip install --no-cache-dir torch torchvision \
+        --index-url https://download.pytorch.org/whl/cpu
 COPY web/requirements.txt /app/web/requirements.txt
 RUN pip install --no-cache-dir -r /app/web/requirements.txt
 
