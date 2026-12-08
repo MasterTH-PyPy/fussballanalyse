@@ -90,6 +90,16 @@
           <input type="hidden" name="ht_end" id="ht_end"><input type="hidden" name="end" id="end">
           <button type="submit">Marker speichern</button>
         </form>
+        {% else %}
+        {% if marks_sec %}
+        <h3>Spielzeiten</h3>
+        <div class="marks ro">
+          <div class="mk" data-seek="start"><b>① Spielstart</b><br><span class="val" id="l_start">—</span></div>
+          <div class="mk" data-seek="ht_start"><b>② Pausenstart</b><br><span class="val" id="l_ht_start">—</span></div>
+          <div class="mk" data-seek="ht_end"><b>③ Pauseende</b><br><span class="val" id="l_ht_end">—</span></div>
+          <div class="mk" data-seek="end"><b>④ Spielende</b><br><span class="val" id="l_end">—</span></div>
+        </div>
+        {% endif %}
         {% endif %}
 
         <button type="button" id="fs" class="fsbtn">⛶ Vollbild</button>
@@ -213,6 +223,11 @@
       const k=b.dataset.k,t=player.currentTime;
       document.getElementById(k).value=t.toFixed(2);
       document.getElementById("l_"+k).textContent=mmss(t);
+    });
+    // Nur-Lese-Spielzeiten: Klick springt an die Marke
+    document.querySelectorAll(".marks.ro .mk[data-seek]").forEach(el=>{
+      const k=el.dataset.seek;
+      if(marks[k]!=null){ el.style.cursor="pointer"; el.onclick=()=>{ player.currentTime=marks[k]; player.play(); }; }
     });
   }
 

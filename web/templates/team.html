@@ -52,10 +52,39 @@
         <button type="submit">Mitglieder speichern</button>
         {% else %}<p class="hint">Keine Spieler zum Zuordnen.</p>{% endif %}
       </form>
+
+      {% if cotrainers %}
+      <form method="post" action="/group/share" style="margin-top:.6rem">
+        <input type="hidden" name="name" value="{{ g }}">
+        <label class="f">Mit Co-Trainern teilen</label>
+        <div class="row" style="margin:.4rem 0">
+          {% for t in cotrainers %}
+          <label class="ck"><input type="checkbox" name="cotrainers" value="{{ t }}" {{ 'checked' if t in group_shares.get(g, []) }}> {{ t }}</label>
+          {% endfor %}
+        </div>
+        <button type="submit">Freigabe speichern</button>
+      </form>
+      {% endif %}
     </div>
     {% endfor %}
   {% else %}
   <p class="hint">Noch keine Gruppen.</p>
+  {% endif %}
+
+  <h2>Mit mir geteilte Gruppen</h2>
+  {% if shared_to_me %}
+    {% for g, mem in shared_to_me.items() %}
+    <div class="box">
+      <strong>{{ g }}</strong>
+      <div class="row" style="margin:.4rem 0">
+        {% if mem %}{% for p in mem %}<span class="markchip" style="cursor:default">{{ p }}</span>{% endfor %}
+        {% else %}<span class="hint">keine Mitglieder</span>{% endif %}
+      </div>
+      <p class="hint">Diese Gruppe kannst du beim Freigeben eines Spiels verwenden.</p>
+    </div>
+    {% endfor %}
+  {% else %}
+  <p class="hint">Dir hat noch kein Trainer eine Gruppe geteilt.</p>
   {% endif %}
 </div>
 </body>

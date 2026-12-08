@@ -114,6 +114,43 @@ def save_groups(g):
     GROUPS_FILE.write_text(json.dumps(g, indent=2), encoding="utf-8")
 
 
+GROUP_SHARES_FILE = DATA / "group_shares.json"
+
+
+def load_group_shares():
+    try:
+        return json.loads(GROUP_SHARES_FILE.read_text(encoding="utf-8"))  # {besitzer: {gruppe: [co-trainer]}}
+    except Exception:
+        return {}
+
+
+def save_group_shares(s):
+    GROUP_SHARES_FILE.write_text(json.dumps(s, indent=2), encoding="utf-8")
+
+
+def usable_groups(user):
+    """Gruppen, die 'user' verwenden darf: eigene + von anderen Trainern geteilte.
+    Key = Anzeigename (geteilte als 'Besitzer: Gruppe'), Value = Mitgliederliste."""
+    g = load_groups()
+    out = {name: list(mem) for name, mem in g.get(user, {}).items()}
+    for owner, gmap in load_group_shares().items():
+        if owner == user:
+            continue
+        owner_groups = g.get(owner, {})
+        for gname, cotr in gmap.items():
+            if user in cotr and gname in owner_groups:
+                out[f"{owner}: {gname}"] = list(owner_groups[gname])
+    return out
+
+
+def controllable_players(user):
+    """Spieler, die 'user' freigeben darf: eigene + Mitglieder nutzbarer Gruppen."""
+    s = set(players_of(user))
+    for mem in usable_groups(user).values():
+        s.update(mem)
+    return s
+
+
 def players_of(trainer):
     u = load_users()
     return sorted(n for n, rec in u.items()
@@ -567,8 +604,13 @@ def admin_password():
 @app.route("/team")
 def team():
     require(can_analyze())
-    return render_template("team.html", me=cur(), players=players_of(cur()),
-                           groups=load_groups().get(cur(), {}))
+    me = cur()
+    own = load_groups().get(me, {})
+    shared_to_me = {k: v for k, v in usable_groups(me).items() if k not in own}
+    return render_template("team.html", me=me, players=players_of(me),
+                           groups=own, group_shares=load_group_shares().get(me, {}),
+                           cotrainers=[t for t in trainers() if t != me],
+                           shared_to_me=shared_to_me)
 
 
 @app.route("/group/new", methods=["POST"])
@@ -603,6 +645,29 @@ def group_delete():
     if name in g.get(cur(), {}):
         g[cur()].pop(name)
         save_groups(g)
+        s = load_group_shares()                    # Freigaben dieser Gruppe mit entfernen
+        if name in s.get(cur(), {}):
+            s[cur()].pop(name)
+            save_group_shares(s)
+    return redirect(url_for("team"))
+
+
+@app.route("/group/share", methods=["POST"])
+def group_share():
+    """Trainer teilt eine eigene Gruppe mit Co-Trainern (Lese-/Nutzungsrecht)."""
+    require(can_analyze())
+    name = request.form.get("name", "")
+    if name not in load_groups().get(cur(), {}):
+        return redirect(url_for("team"))
+    valid = set(trainers()) - {cur()}
+    picked = sorted(t for t in request.form.getlist("cotrainers") if t in valid)
+    s = load_group_shares()
+    s.setdefault(cur(), {})
+    if picked:
+        s[cur()][name] = picked
+    else:
+        s[cur()].pop(name, None)
+    save_group_shares(s)
     return redirect(url_for("team"))
 
 
@@ -660,11 +725,11 @@ def match_page(mid):
     owner = m.get("owner")
     if is_admin() or cur() == owner:          # Besitzer/Admin: alle Empfänger
         share_players = all_players() if role_of(owner) == "admin" else players_of(owner)
-        share_groups = load_groups().get(owner, {})
+        share_groups = usable_groups(owner)
         share_trainers = [t for t in trainers() if t != owner]
-    else:                                     # freigegebener Trainer: nur eigene Spieler/Gruppen
+    else:                                     # freigegebener Trainer: eigene + geteilte Gruppen
         share_players = players_of(cur())
-        share_groups = load_groups().get(cur(), {})
+        share_groups = usable_groups(cur())
         share_trainers = []
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
                            can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
@@ -883,11 +948,11 @@ def match_share(mid):
     require(can_manage(m))
     owner = m.get("owner")
     if is_admin() or cur() == owner:          # Besitzer/Admin steuern alle Freigaben
-        grp = load_groups().get(owner, {})
+        grp = usable_groups(owner)
         controllable = set(trainers()) | set(all_players())
-    else:                                     # Trainer steuert nur seine eigenen Spieler
-        grp = load_groups().get(cur(), {})
-        controllable = set(players_of(cur()))
+    else:                                     # Trainer: eigene Spieler + Mitglieder nutzbarer Gruppen
+        grp = usable_groups(cur())
+        controllable = controllable_players(cur())
     for g in grp.values():
         controllable.update(g)
     picked = set(request.form.getlist("shared"))
