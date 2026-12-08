@@ -6,8 +6,9 @@ services:
     devices:
       - /dev/dri:/dev/dri          # Intel-Arc-GPU in den Container durchreichen
     group_add:
-      - video
-      - render                     # ggf. durch numerische GID ersetzen: `getent group render`
+      # Numerische GID der render-Gruppe des HOSTS (Container kennt den Namen nicht).
+      # Ermitteln:  getent group render | cut -d: -f3   -> in .env als RENDER_GID eintragen
+      - "${RENDER_GID:?Bitte RENDER_GID in .env setzen: getent group render | cut -d: -f3}"
     volumes:
       - ./data:/data               # Uploads, Modelle/Exporte und Ergebnisse (persistent)
     restart: unless-stopped
