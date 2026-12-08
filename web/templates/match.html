@@ -62,6 +62,8 @@
     {% else %}<p class="hint">Noch kein Video hochgeladen.</p>{% endif %}
   {% else %}
 
+    <div class="layout">
+     <div style="flex:2 1 460px; min-width:320px">
     <div class="box">
       <video id="player" controls src="/match/{{ m.id }}/video"></video>
       <div class="seek">
@@ -117,34 +119,42 @@
       {% endfor %}
       {% endif %}
     </div>
+     </div>
 
-    {% if can_edit %}
-    <h2>Neue Analyse</h2>
-    <form class="box row" action="/match/{{ m.id }}/analyze" method="post">
-      <span>Modell
-        <select name="model" style="width:auto;display:inline-block">
-          <option value="yolo26s.pt" selected>yolo26s</option>
-          <option value="yolo26m.pt">yolo26m (genauer)</option>
-          <option value="yolo26l.pt">yolo26l</option>
-        </select></span>
-      <span>jeder N-te Frame <input type="number" name="fps_step" value="2" min="1"></span>
-      <label class="ck"><input type="checkbox" name="split" checked> Halbzeiten splitten (bis {{ num_gpus }} GPU{{ 's' if num_gpus>1 }})</label>
-      <button type="submit">Analyse starten</button>
-    </form>
-    {% endif %}
-
-    <h2>Analysen</h2>
-    {% if analyses %}
-    <ul class="items">
-      {% for j in analyses %}
-      <li>
-        <a href="/job/{{ j.id }}">{{ j.model or 'Analyse' }} — {{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}</a>
-        {% if can_edit %}<form method="post" action="/job/{{ j.id }}/delete" style="margin:0"
-             onsubmit="return confirm('Analyse löschen?')"><button class="del">löschen</button></form>{% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-    {% else %}<p class="hint">Noch keine Analysen.</p>{% endif %}
+     <div style="flex:1 1 280px; min-width:260px">
+       {% if can_edit %}
+       <div class="box">
+         <strong>Neue Analyse</strong>
+         <form action="/match/{{ m.id }}/analyze" method="post" style="margin-top:.5rem">
+           <label class="f">Modell</label>
+           <select name="model">
+             <option value="yolo26s.pt" selected>yolo26s</option>
+             <option value="yolo26m.pt">yolo26m (genauer)</option>
+             <option value="yolo26l.pt">yolo26l</option>
+           </select>
+           <label class="f" style="margin-top:.5rem">jeder N-te Frame</label>
+           <input type="number" name="fps_step" value="2" min="1">
+           <label class="ck" style="display:block;margin-top:.6rem"><input type="checkbox" name="split" checked> Halbzeiten splitten (bis {{ num_gpus }} GPU{{ 's' if num_gpus>1 }})</label>
+           <button type="submit" style="margin-top:.6rem">Analyse starten</button>
+         </form>
+       </div>
+       {% endif %}
+       <div class="box">
+         <strong>Analysen</strong>
+         {% if analyses %}
+         <ul class="items" style="margin-top:.5rem">
+           {% for j in analyses %}
+           <li>
+             <a href="/job/{{ j.id }}">{{ j.model or 'Analyse' }} — {{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}</a>
+             {% if can_edit %}<form method="post" action="/job/{{ j.id }}/delete" style="margin:0"
+                  onsubmit="return confirm('Analyse löschen?')"><button class="del">löschen</button></form>{% endif %}
+           </li>
+           {% endfor %}
+         </ul>
+         {% else %}<p class="hint">Noch keine Analysen.</p>{% endif %}
+       </div>
+     </div>
+    </div>
   {% endif %}
 
   {% if can_edit %}
