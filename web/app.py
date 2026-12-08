@@ -43,6 +43,13 @@ HIGHLIGHT_TYPES = ("Tor", "Chance", "Ecke", "Freistoß", "Elfmeter", "Foul",
 FORMS = (7, 9, 11)
 TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
          "C-Jugend", "B-Jugend", "A-Jugend", "2. Mannschaft", "1. Mannschaft")
+# Qualitätsstufen statt roher Modellwahl: (Modell, Inferenzauflösung, jeder N-te Frame)
+PRESETS = {
+    "schnell":    {"model": "yolo26n.pt", "imgsz": 960,  "fps_step": 3},
+    "normal":     {"model": "yolo26s.pt", "imgsz": 1280, "fps_step": 2},
+    "gruendlich": {"model": "yolo26l.pt", "imgsz": 1280, "fps_step": 1},
+}
+PRESET_LABELS = {"schnell": "schnell", "normal": "normal", "gruendlich": "gründlich"}
 NUM_GPUS = max(1, int(os.environ.get("NUM_GPUS", "2")))   # alle GPUs nutzen
 
 jobs = {}        # analysis-id -> job dict (hat match_id)
@@ -149,7 +156,8 @@ def _run_tracker(job, half, gpu, slot):
     cmd = ["python", str(ROOT / "tracker_core.py"),
            "--video", str(job["video"]),
            "--players-per-team", str(job["players_per_team"]),
-           "--model", job["model"], "--fps-step", str(job["fps_step"]),
+           "--model", job["model"], "--imgsz", str(job.get("imgsz", 1280)),
+           "--fps-step", str(job["fps_step"]),
            "--gpu-id", str(gpu), "--no-preview", "--progress"]
     if half:
         cmd += ["--half", str(half)]
@@ -203,7 +211,8 @@ def save_job_meta(job):
     stem = str(Path(job["video"]).with_suffix(""))
     Path(stem + "_job.json").write_text(json.dumps({
         "model": job.get("model", ""), "players_per_team": job.get("players_per_team", 0),
-        "fps_step": job.get("fps_step", 1), "split": job.get("split", False),
+        "fps_step": job.get("fps_step", 1), "imgsz": job.get("imgsz", 1280),
+        "preset": job.get("preset", ""), "split": job.get("split", False),
         "match_id": job.get("match_id", ""),
     }), encoding="utf-8")
 
@@ -371,6 +380,7 @@ def rebuild_from_disk():
             "fps": fps, "total": total, "width": w, "height": h,
             "players_per_team": jm.get("players_per_team", 0),
             "model": jm.get("model", ""), "fps_step": jm.get("fps_step", 1),
+            "imgsz": jm.get("imgsz", 1280), "preset": jm.get("preset", ""),
             "gpu_id": 0, "gpu_id2": min(1, NUM_GPUS - 1), "top": 12,
             "status": "done", "stage": "Fertig (geladen)", "progress": 100.0,
             "highlights": [], "ball_pct": None, "error": None,
@@ -719,6 +729,8 @@ def match_analyze(mid):
     require(can_analyze())
     if not m.get("video"):
         abort(400, "Erst ein Video hochladen.")
+    quality = request.form.get("quality", "normal")
+    pr = PRESETS.get(quality, PRESETS["normal"])
     jid = uuid.uuid4().hex[:12]
     name = m["filename"]
     newvid = DATA / f"{jid}_{name}"
@@ -736,8 +748,7 @@ def match_analyze(mid):
         "id": jid, "match_id": mid, "video": str(newvid), "filename": name,
         "fps": m["fps"], "total": m["total"], "width": m["width"], "height": m["height"],
         "players_per_team": m["players_per_team"],
-        "model": request.form.get("model", "yolo26s.pt"),
-        "fps_step": int(request.form.get("fps_step", 2)),
+        "model": pr["model"], "imgsz": pr["imgsz"], "fps_step": pr["fps_step"], "preset": quality,
         "gpu_id": 0, "gpu_id2": min(1, NUM_GPUS - 1), "top": int(request.form.get("top", 12)),
         "split": split, "has_ht": has_ht, "marks": marks,
         "owner": m.get("owner", ""), "shared": m.get("shared", []),
@@ -805,6 +816,7 @@ def api_job(jid):
     return jsonify({k: job[k] for k in keys} |
                    {"ball_pct": job.get("ball_pct"), "threads": threads,
                     "model": job.get("model"), "marks": marks_sec,
+                    "preset": PRESET_LABELS.get(job.get("preset"), job.get("preset") or ""),
                     "preview": job.get("preview", [])})
 
 

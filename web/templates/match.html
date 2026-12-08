@@ -126,14 +126,12 @@
        <div class="box">
          <strong>Neue Analyse</strong>
          <form action="/match/{{ m.id }}/analyze" method="post" style="margin-top:.5rem">
-           <label class="f">Modell</label>
-           <select name="model">
-             <option value="yolo26s.pt" selected>yolo26s</option>
-             <option value="yolo26m.pt">yolo26m (genauer)</option>
-             <option value="yolo26l.pt">yolo26l</option>
+           <label class="f">Qualität</label>
+           <select name="quality">
+             <option value="schnell">schnell (grob, schnell)</option>
+             <option value="normal" selected>normal (empfohlen)</option>
+             <option value="gruendlich">gründlich (genau, langsam)</option>
            </select>
-           <label class="f" style="margin-top:.5rem">jeder N-te Frame</label>
-           <input type="number" name="fps_step" value="2" min="1">
            <label class="ck" style="display:block;margin-top:.6rem"><input type="checkbox" name="split" checked> Halbzeiten splitten (bis {{ num_gpus }} GPU{{ 's' if num_gpus>1 }})</label>
            <button type="submit" style="margin-top:.6rem">Analyse starten</button>
          </form>

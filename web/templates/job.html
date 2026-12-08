@@ -98,7 +98,8 @@ function showResult(j){
   document.getElementById("progress").style.display="none";
   document.getElementById("result").style.display="block";
   if(j.ball_pct!=null) document.getElementById("ballinfo").textContent="Ball in "+j.ball_pct+"% der Frames erkannt.";
-  if(j.model) document.getElementById("modelinfo").textContent="Modell: "+j.model;
+  if(j.preset||j.model) document.getElementById("modelinfo").textContent=
+    "Qualität: "+(j.preset||"—")+(j.model?" (Modell "+j.model+")":"");
   renderMarks(j.marks);
   const list=document.getElementById("list");
   (j.highlights||[]).slice().sort((a,b)=>a.peak-b.peak).forEach(h=>{
