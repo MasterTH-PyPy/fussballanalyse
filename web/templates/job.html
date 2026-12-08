@@ -45,6 +45,7 @@
         <div class="ctrl">
           <label><input type="checkbox" id="ovtoggle"> Tracking-Overlay</label>
           <button type="button" id="fs">⛶ Vollbild</button>
+          {% if can_recompute %}<button type="button" id="recompute" title="Highlights & Pässe/Schüsse aus den vorhandenen Tracking-Daten neu berechnen — ohne GPU">↻ CPU-Teil neu</button>{% endif %}
         </div>
         <div class="speed"><span class="hint">Tempo:</span>
           <button type="button" data-s="1" class="on">1×</button>
@@ -215,6 +216,13 @@ document.getElementById("pause").onclick  = ()=>fetch("/pause/"+JID,{method:"POS
 document.getElementById("resume").onclick = ()=>fetch("/resume/"+JID,{method:"POST"});
 document.getElementById("fs").onclick = ()=>{ const v=document.getElementById("viewer");
   if(document.fullscreenElement) document.exitFullscreen(); else v.requestFullscreen(); };
+(function(){ const rc=document.getElementById("recompute"); if(!rc) return;
+  rc.onclick=async()=>{ rc.disabled=true; const o=rc.textContent; rc.textContent="rechne…";
+    try{ const r=await fetch("/job/"+JID+"/recompute",{method:"POST"});
+      if(r.ok){ location.reload(); return; }
+      const d=await r.json().catch(()=>({})); alert("Fehlgeschlagen: "+(d.error||r.status));
+    }catch(e){ alert("Fehlgeschlagen: "+e); }
+    rc.disabled=false; rc.textContent=o; }; })();
 poll();
 </script>
 </body>

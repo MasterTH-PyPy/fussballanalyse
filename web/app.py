@@ -1211,8 +1211,9 @@ def job_page(jid):
     if not job:
         abort(404)
     require(can_view(job))
+    can_rc = is_admin() or cur() == job.get("owner") or cur() == job.get("started_by")
     return render_template("job.html", job=job, match=matches.get(job.get("match_id")),
-                           hl_types=HIGHLIGHT_TYPES)
+                           hl_types=HIGHLIGHT_TYPES, can_recompute=can_rc)
 
 
 @app.route("/api/job/<jid>")
@@ -1312,6 +1313,55 @@ def job_delete(jid):
     jobs.pop(jid, None)
     delete_prefix(jid)
     return redirect(url_for("match_page", mid=mid) if mid in matches else url_for("index"))
+
+
+def _recompute_cpu(job):
+    """Nur den CPU-Teil neu rechnen: Highlights (events) + Pässe/Schüsse (actions).
+    Nutzt die vorhandene Tracking-JSONL, keine GPU."""
+    stem = str(Path(job["video"]).with_suffix(""))
+    if job.get("split") and job.get("has_ht"):
+        hls, acts, counts = [], [], {}
+        for h in (1, 2):
+            d = _run_events(stem + f"_h{h}", job.get("top", 12))
+            job[f"ball_pct_h{h}"] = d.get("ball_pct")
+            for it in d.get("highlights", []):
+                it["half"] = h
+                hls.append(it)
+            a = _run_actions(stem + f"_h{h}")
+            for it in a.get("actions", []):
+                it["half"] = h
+                acts.append(it)
+            for k, v in a.get("counts", {}).items():
+                counts[k] = counts.get(k, 0) + v
+        hls.sort(key=lambda x: -x.get("score", 0))
+        for i, it in enumerate(hls, 1):
+            it["rank"] = i
+        acts.sort(key=lambda x: x.get("t", 0))
+        job["highlights"], job["ball_pct"] = hls, None
+        job["actions"], job["action_counts"] = acts, counts
+    else:
+        d = _run_events(stem, job.get("top", 12))
+        job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
+        a = _run_actions(stem)
+        job["actions"], job["action_counts"] = a.get("actions", []), a.get("counts", {})
+
+
+@app.route("/job/<jid>/recompute", methods=["POST"])
+def job_recompute(jid):
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    require(is_admin() or cur() == job.get("owner") or cur() == job.get("started_by"))
+    stem = str(Path(job["video"]).with_suffix(""))
+    have = (Path(stem + "_analysis.jsonl").exists()
+            or Path(stem + "_h1_analysis.jsonl").exists())
+    if not have:
+        return jsonify(error="Keine Tracking-Daten mehr vorhanden — bitte neu analysieren."), 400
+    try:
+        _recompute_cpu(job)
+    except Exception as e:
+        return jsonify(error=str(e)), 500
+    return jsonify(ok=True)
 
 
 if __name__ == "__main__":
