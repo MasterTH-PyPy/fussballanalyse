@@ -167,6 +167,13 @@
          </form>
        </div>
        {% endif %}
+       {% if m.video %}
+       <div class="box">
+         <strong>Auswertung</strong>
+         <p style="margin:.5rem 0 0"><a href="/match/{{ m.id }}/report" class="markchip">📊 Technischer Bericht</a></p>
+         <p class="hint" style="margin-top:.4rem">Zählt alle gesetzten Marker, zeigt Schüsse/Chancen aus der letzten Analyse und die Intensitätskurve — läuft ohne GPU, sofort.</p>
+       </div>
+       {% endif %}
        <div class="box">
          <strong>Analysen</strong>
          {% if analyses %}
@@ -199,11 +206,13 @@
     {% endif %}
     {% if share_players %}
     <strong>Spieler</strong>
-    <div class="row" style="margin:.4rem 0">
+    {% if share_players|length > 12 %}<input id="sharefilter" placeholder="Spieler suchen…" autocomplete="off" style="margin:.3rem 0">{% endif %}
+    <div class="row" style="margin:.4rem 0" id="sharelist">
       {% for u in share_players %}
-      <label class="ck"><input type="checkbox" name="shared" value="{{ u }}" {{ 'checked' if u in m.shared }}> {{ u }}</label>
+      <label class="ck" data-name="{{ u|lower }}"><input type="checkbox" name="shared" value="{{ u }}" {{ 'checked' if u in m.shared }}> {{ u }}</label>
       {% endfor %}
     </div>
+    <p class="hint" id="sharenone" style="display:none">keine Treffer</p>
     {% endif %}
     {% if share_groups %}
     <strong>Gruppen</strong> <span class="hint">(fügt alle Mitglieder hinzu)</span>
@@ -293,6 +302,18 @@
     if(e.target.closest("form")||e.target.closest("[data-del]")) return;
     if(player){ player.currentTime=+li.dataset.t; player.play(); }
   });
+
+  // Freigabe-Spielerliste durchsuchbar (angehakte bleiben immer sichtbar)
+  const sf=document.getElementById("sharefilter");
+  if(sf){
+    const labels=[...document.querySelectorAll("#sharelist label")], none=document.getElementById("sharenone");
+    sf.addEventListener("input",()=>{
+      const q=sf.value.trim().toLowerCase(); let shown=0;
+      labels.forEach(l=>{ const ok=!q||l.dataset.name.includes(q)||l.querySelector("input").checked;
+        l.style.display=ok?"":"none"; if(ok) shown++; });
+      none.style.display=shown?"none":"";
+    });
+  }
 
   // Highlights anderer: nach Benutzer filtern (zusätzlich zu "alle")
   const of=document.getElementById("otherfilter");

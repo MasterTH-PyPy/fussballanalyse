@@ -25,10 +25,11 @@
   </form>
   {% endif %}
 
-  <h2>{% if admin %}Spieler{% else %}Meine Spieler{% endif %}</h2>
+  <h2>{% if admin %}Spieler{% else %}Meine Spieler{% endif %} {% if players %}<span class="hint">({{ players|length }})</span>{% endif %}</h2>
   {% if players %}
-  <div class="row">
-    {% for p in players %}<span class="markchip" style="cursor:default">{{ p }}</span>{% endfor %}
+  {% if players|length > 20 %}<input id="playerfilter" placeholder="Spieler suchen…" autocomplete="off" style="margin:.2rem 0 .4rem">{% endif %}
+  <div class="row" id="playerlist">
+    {% for p in players %}<span class="markchip" data-name="{{ p|lower }}" style="cursor:default">{{ p }}</span>{% endfor %}
   </div>
   {% else %}
   <p class="hint">{% if admin %}Es gibt noch keine Spieler.{% else %}Dir sind noch keine Spieler zugewiesen. Ein Admin weist Spieler in der
@@ -63,7 +64,9 @@
       <div class="f" style="margin-top:.6rem">In der Gruppe <span class="hint">(Klick entfernt)</span></div>
       <div class="chips members"></div>
       <div class="f" style="margin-top:.5rem">Verfügbar <span class="hint">(Klick fügt hinzu)</span></div>
+      <input class="gsearch" placeholder="Spieler suchen…" autocomplete="off" style="margin:.2rem 0">
       <div class="chips avail"></div>
+      <p class="hint availmore" style="display:none"></p>
       {% else %}<p class="hint" style="margin-top:.5rem">Dir sind keine Spieler zugewiesen.</p>{% endif %}
 
       {% if cotrainers %}
@@ -105,6 +108,11 @@
 <script>
   const ALLPLAYERS = {{ players|tojson }};
   const GROUPS = {{ groups|tojson }};
+  (function(){ const pf=document.getElementById("playerfilter"); if(!pf) return;
+    const chips=[...document.querySelectorAll("#playerlist .markchip")];
+    pf.addEventListener("input",()=>{ const q=pf.value.trim().toLowerCase();
+      chips.forEach(c=>c.style.display=(!q||c.dataset.name.includes(q))?"":"none"); }); })();
+  const AVAIL_CAP = 150;   // nicht 500 Chips auf einmal rendern
   function renderGroup(box){
     const g=box.dataset.group, mem=GROUPS[g]||[];
     const mEl=box.querySelector(".members"), aEl=box.querySelector(".avail");
@@ -112,10 +120,19 @@
     mEl.innerHTML = mem.length
       ? mem.map(p=>`<span class="chip in" data-p="${p}">${p}<button class="x" data-act="remove" title="entfernen">×</button></span>`).join("")
       : `<span class="hint">noch niemand</span>`;
-    const avail=ALLPLAYERS.filter(p=>!mem.includes(p));
-    aEl.innerHTML = avail.length
-      ? avail.map(p=>`<button class="chip out" data-p="${p}" data-act="add">+ ${p}</button>`).join("")
-      : `<span class="hint">alle zugeordnet</span>`;
+    const q=((box.querySelector(".gsearch")||{}).value||"").trim().toLowerCase();
+    const memset=new Set(mem);
+    const avail=ALLPLAYERS.filter(p=>!memset.has(p) && (!q || p.toLowerCase().includes(q)));
+    const shown=avail.slice(0, AVAIL_CAP);
+    aEl.innerHTML = shown.length
+      ? shown.map(p=>`<button class="chip out" data-p="${p}" data-act="add">+ ${p}</button>`).join("")
+      : `<span class="hint">${q ? 'keine Treffer' : 'alle zugeordnet'}</span>`;
+    const more=box.querySelector(".availmore");
+    if(more){
+      const rest=avail.length-shown.length;
+      more.style.display = rest>0 ? "" : "none";
+      more.textContent = rest>0 ? `… und ${rest} weitere — zum Eingrenzen tippen` : "";
+    }
   }
   const OWNER = {{ owner|tojson }};
   async function member(box, player, act){
@@ -133,6 +150,8 @@
       const host=b.closest("[data-p]"); if(!host) return;
       member(box, host.dataset.p, b.dataset.act);
     });
+    const gs=box.querySelector(".gsearch");
+    if(gs) gs.addEventListener("input",()=>renderGroup(box));
   });
 </script>
 </body>
