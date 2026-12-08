@@ -139,6 +139,11 @@ def run_job(job):
     stem = str(Path(job["video"]).with_suffix(""))
     job["_prog"], job["_fps"], job["_label"], job["_procs"] = {}, {}, {}, {}
     try:
+        # Lauf-Metadaten sichern (ueberlebt Neustart, fuer Modell-Anzeige)
+        Path(stem + "_job.json").write_text(json.dumps({
+            "model": job["model"], "players_per_team": job["players_per_team"],
+            "fps_step": job["fps_step"], "split": job.get("split", False),
+        }), encoding="utf-8")
         if job.get("split") and job.get("has_ht"):
             job["status"], job["stage"] = "running", "Analyse beide Halbzeiten (parallel, 2 GPUs)"
             res = _parallel([(1, job["gpu_id"], "h1"), (2, job["gpu_id2"], "h2")], job)
@@ -225,15 +230,27 @@ def rebuild_jobs_from_disk():
             fps, total, w, h = video_meta(p)
         except Exception:
             fps, total, w, h = 25.0, 0, 1920, 1080
+
+        def _read(fn):
+            f = Path(fn)
+            try:
+                return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+            except Exception:
+                return {}
+        jm = _read(stem + "_job.json")     # Lauf-Metadaten (Modell etc.)
+        mk = _read(stem + "_marks.json")   # Marken
+
         job = {
             "id": jid, "video": str(p), "filename": filename,
             "fps": fps, "total": total, "width": w, "height": h,
             "duration": round(total / fps, 2) if fps else 0,
-            "players_per_team": 0, "model": "", "fps_step": 1,
+            "players_per_team": jm.get("players_per_team", 0),
+            "model": jm.get("model", ""), "fps_step": jm.get("fps_step", 1),
             "gpu_id": 0, "gpu_id2": 1, "top": 12,
             "status": "done", "stage": "Fertig (geladen)", "progress": 100.0,
             "highlights": [], "ball_pct": None, "error": None,
-            "created": p.stat().st_mtime, "split": split, "has_ht": split,
+            "created": p.stat().st_mtime, "split": jm.get("split", split),
+            "has_ht": split, "marks": mk,
         }
         try:
             if split:
@@ -363,6 +380,7 @@ def start(jid):
     job["has_ht"] = marks["ht_start"] is not None and marks["ht_end"] is not None
     job["gpu_id"] = int(request.form.get("gpu1", job["gpu_id"]))
     job["gpu_id2"] = int(request.form.get("gpu2", 1))
+    job["marks"] = marks
 
     job["status"], job["stage"] = "queued", "In Warteschlange"
     jobq.put(job)
@@ -441,6 +459,7 @@ def reanalyze(jid):
         "top": old.get("top") or 12,
         "split": bool(request.form.get("split")),
         "has_ht": marks.get("ht_start") is not None and marks.get("ht_end") is not None,
+        "marks": marks,
         "status": "queued", "stage": "In Warteschlange (Re-Analyse)", "progress": 0.0,
         "highlights": [], "ball_pct": None, "error": None, "created": time.time(),
     }
@@ -466,7 +485,13 @@ def api_job(jid):
                 "pct": round(job.get("_prog", {}).get(s, 0.0), 1),
                 "fps": round(job.get("_fps", {}).get(s, 0.0), 1)}
                for s in job.get("_prog", {})]
-    return jsonify({k: job[k] for k in keys} | {"ball_pct": job.get("ball_pct"), "threads": threads})
+    fps = job.get("fps") or 25.0
+    mk = job.get("marks") or {}
+    marks_sec = {k: round(v / fps, 2) for k, v in mk.items()
+                 if k in ("start", "ht_start", "ht_end", "end") and isinstance(v, (int, float))}
+    return jsonify({k: job[k] for k in keys} |
+                   {"ball_pct": job.get("ball_pct"), "threads": threads,
+                    "model": job.get("model"), "marks": marks_sec})
 
 
 @app.route("/api/tracks/<jid>")

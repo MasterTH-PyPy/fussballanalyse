@@ -40,6 +40,10 @@
   .reana-row { margin-top:.5rem; display:flex; gap:.6rem; align-items:center; flex-wrap:wrap; color:#ccc; }
   .reana select, .reana input[type=number] { background:#222; color:#eee; border:1px solid #333; border-radius:5px; padding:.3rem; }
   .reana button { background:#1e7a46; color:#fff; border:0; border-radius:6px; padding:.4rem .8rem; cursor:pointer; }
+  #marks { margin:.3rem 0 .2rem; color:#999; font-size:.85rem; }
+  .markchip { background:#223; color:#bcd; border:1px solid #2e4a63; border-radius:12px;
+              padding:.2rem .6rem; margin:0 .2rem; cursor:pointer; font-variant-numeric:tabular-nums; }
+  .markchip:hover { background:#2a3a52; }
 </style>
 </head>
 <body>
@@ -58,7 +62,9 @@
   </div>
 
   <div id="result" style="display:none">
+    <div class="info" id="modelinfo"></div>
     <div class="info" id="ballinfo"></div>
+    <div id="marks"></div>
     <div class="layout" id="viewer">
       <div>
         <div class="vidbox">
@@ -103,6 +109,19 @@ const stage = document.getElementById("stage");
 function mmss(sec){ const m=Math.floor(sec/60), s=Math.floor(sec%60);
   return String(m).padStart(2,"0")+":"+String(s).padStart(2,"0"); }
 function idColor(id){ const h=(id*47)%360; return `hsl(${h} 80% 60%)`; }
+function renderMarks(m){
+  const el=document.getElementById("marks");
+  if(!el){ return; }
+  if(!m){ el.innerHTML=""; return; }
+  const labels={start:"Spielstart",ht_start:"Pausenstart",ht_end:"Pauseende",end:"Spielende"};
+  const parts=[];
+  for(const k of ["start","ht_start","ht_end","end"])
+    if(m[k]!=null) parts.push(`<button class="markchip" data-t="${m[k]}">${labels[k]}: ${mmss(m[k])}</button>`);
+  el.innerHTML = parts.length ? ("Marken: "+parts.join(" ")) : "";
+  el.querySelectorAll(".markchip").forEach(b=>b.onclick=()=>{
+    const p=document.getElementById("player"); p.currentTime=+b.dataset.t; p.play();
+  });
+}
 
 let tracks=null, meta=null;
 
@@ -155,6 +174,9 @@ function showResult(j){
   document.getElementById("result").style.display="block";
   if (j.ball_pct!=null)
     document.getElementById("ballinfo").textContent = "Ball in "+j.ball_pct+"% der Frames erkannt.";
+  if (j.model)
+    document.getElementById("modelinfo").textContent = "Analysiert mit Modell: "+j.model;
+  renderMarks(j.marks);
   const player=document.getElementById("player"), list=document.getElementById("list");
   const hls=(j.highlights||[]).slice().sort((a,b)=>a.peak-b.peak);   // chronologisch
   hls.forEach(h=>{
