@@ -68,6 +68,19 @@
       <div class="bar" id="upbarwrap" style="display:none"><div id="upbar"></div></div>
       <div class="hint" id="uphint" style="margin-top:.5rem">Großes Video? Upload dauert einen Moment — nicht neu laden.</div>
     </form>
+    {% if server_videos %}
+    <form class="box" action="/match/{{ m.id }}/import" method="post" style="margin-top:.8rem">
+      <strong>Aus /data übernehmen</strong>
+      <span class="hint">(Admin — per SSH abgelegte Videos)</span>
+      <div class="row" style="gap:.6rem;align-items:center;margin-top:.6rem;flex-wrap:wrap">
+        <select name="file" required style="max-width:100%">
+          {% for v in server_videos %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
+        </select>
+        <button type="submit">Übernehmen</button>
+      </div>
+      <div class="hint" style="margin-top:.4rem">Wird als Hardlink übernommen — kein doppelter Speicher, die Quelldatei bleibt liegen.</div>
+    </form>
+    {% endif %}
     {% else %}<p class="hint">Noch kein Video hochgeladen.</p>{% endif %}
   {% else %}
 

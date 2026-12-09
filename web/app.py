@@ -1077,6 +1077,7 @@ def match_page(mid):
             "val": o + GSEP + gn, "label": gn if o == share_as else f"{o}: {gn}",
             "count": len(gmembers.get(o, {}).get(gn, [])), "checked": (o, gn) in shared_set})
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
+                           server_videos=(_importable_videos() if is_admin() else []),
                            can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
                            forms=FORMS, teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
                            hl_types=HIGHLIGHT_TYPES, start_sec=start_sec, end_sec=end_sec,
@@ -1907,6 +1908,58 @@ def match_edit(mid):
         team=request.form.get("team", "").strip(),
         side_home=request.form.get("side_home", "").strip(),
     )
+    save_match_meta(m)
+    return redirect(url_for("match_page", mid=mid))
+
+
+_VIDEO_EXT = {".mp4", ".mkv", ".avi", ".mov", ".m4v"}
+
+
+def _importable_videos():
+    """Lose Videodateien in /data, die noch keinem Spiel/keiner Analyse gehören
+    (z. B. per SSH/scp hochgeladen). Nur Dateinamen."""
+    used = set()
+    for mm in matches.values():
+        if mm.get("video"):
+            used.add(str(Path(mm["video"]).resolve()))
+    for jj in jobs.values():
+        if jj.get("video"):
+            used.add(str(Path(jj["video"]).resolve()))
+    out = []
+    for p in sorted(DATA.iterdir()):
+        if (p.is_file() and p.suffix.lower() in _VIDEO_EXT
+                and str(p.resolve()) not in used):
+            out.append(p.name)
+    return out
+
+
+@app.route("/match/<mid>/import", methods=["POST"])
+def match_import(mid):
+    """Admin: ein bereits in /data liegendes Video für dieses Spiel übernehmen."""
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(is_admin())
+    name = (request.form.get("file") or "").strip()
+    if not name or "/" in name or "\\" in name or name.startswith("."):
+        abort(400, "Ungültiger Dateiname.")
+    src = DATA / name
+    if (not src.is_file() or src.suffix.lower() not in _VIDEO_EXT
+            or DATA.resolve() not in src.resolve().parents):
+        abort(400, "Datei nicht in /data gefunden.")
+    if src.name.startswith(m["id"] + "_"):
+        abort(400, "Bitte die Quelldatei vorher umbenennen (Namenskonflikt).")
+    delete_prefix(m["id"] + "")      # evtl. altes Match-Video weg (nur mid_*, nicht jid_*)
+    safe = secure_filename(name) or "video.mp4"
+    dest = DATA / f"{m['id']}_{safe}"
+    try:
+        if dest.exists():
+            dest.unlink()
+        os.link(str(src), str(dest))     # Hardlink: kein doppelter Speicher
+    except OSError:
+        shutil.copy2(str(src), str(dest))
+    fps, total, w, h = video_meta(dest)
+    m.update(video=str(dest), filename=safe, fps=fps, total=total, width=w, height=h)
     save_match_meta(m)
     return redirect(url_for("match_page", mid=mid))
 
