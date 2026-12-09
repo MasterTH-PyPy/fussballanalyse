@@ -25,7 +25,7 @@
 
   <div class="layout" style="align-items:flex-start">
     <div style="flex:2 1 560px;min-width:320px">
-      <div class="vidbox"><video id="player" controls src="/match/{{ m.id }}/video"></video></div>
+      <div class="vidbox"><video id="player" controls preload="auto" src="/match/{{ m.id }}/video"></video></div>
       <div class="row" style="gap:1rem;align-items:center;margin:.6rem 0">
         <button type="button" id="grabframe">📸 Frame laden</button>
         <span class="hint" id="hint">Video an eine gute Stelle spulen, dann Frame laden.</span>
@@ -102,15 +102,24 @@ function drawModel(){
     if(a===0)ctx.moveTo(X,Y); else ctx.lineTo(X,Y); }
   ctx.stroke();
 }
-function grab(){
-  if(!player.videoWidth){ hint.textContent="Bitte zuerst das Video laden/abspielen."; return false; }
+let wantGrab=false;
+const ready=()=>player.readyState>=2 && player.videoWidth>0;
+function doGrab(){
   cv.width=player.videoWidth; cv.height=player.videoHeight; cv.style.display="block";
-  ctx.drawImage(player,0,0,cv.width,cv.height);
-  frameData=ctx.getImageData(0,0,cv.width,cv.height);
+  try{ ctx.drawImage(player,0,0,cv.width,cv.height); frameData=ctx.getImageData(0,0,cv.width,cv.height); }
+  catch(e){ hint.textContent="Frame konnte nicht geladen werden."; return false; }
   previewH=null; redraw(); chips();
   return true;
 }
-document.getElementById("grabframe").onclick=()=>{ if(grab()) hint.textContent="Frame geladen — Referenzpunkt wählen."; };
+function grab(){
+  if(ready()){ if(doGrab()){ hint.textContent="Frame geladen — Referenzpunkt wählen."; return true; } return false; }
+  wantGrab=true; hint.textContent="Video lädt … spiel es kurz ab oder spule an die Stelle — ich lade den Frame dann automatisch.";
+  return false;
+}
+["loadeddata","seeked","canplay","timeupdate"].forEach(ev=>player.addEventListener(ev,()=>{
+  if(wantGrab && ready()){ wantGrab=false; doGrab(); hint.textContent="Frame geladen — Referenzpunkt wählen."; }
+}));
+document.getElementById("grabframe").onclick=()=>grab();
 cv.addEventListener("click",(e)=>{
   if(!frameData) return;
   if(!active){ hint.textContent="Erst rechts einen Referenzpunkt wählen."; return; }
