@@ -46,6 +46,14 @@
         <div class="vidbox">
           <video id="player" controls src="/video/{{ job.id }}"></video>
           <canvas id="overlay"></canvas>
+          <div id="skView" style="display:none;position:absolute;inset:0;background:#000;z-index:4">
+            <img id="skViewImg" alt="Skizze" style="width:100%;height:100%;object-fit:contain;background:#000">
+            <div style="position:absolute;top:8px;right:8px;display:flex;gap:6px">
+              <button type="button" id="skVfs" title="Vollbild">⛶</button>
+              {% if can_manage %}<button type="button" id="skVedit" title="bearbeiten">✎</button>{% endif %}
+              <button type="button" id="skVplay" title="Video abspielen">▶</button>
+            </div>
+          </div>
         </div>
         <div class="ctrl">
           <label><input type="checkbox" id="ovtoggle"> Tracking-Overlay</label>
@@ -324,6 +332,21 @@ poll();
   function mmssSK(s){ s=Math.max(0,Math.floor(s)); return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0"); }
   function openDraw(params){ window.location="/match/"+MID+"/draw?"+params+"&job="+JID; }
 
+  // Skizze im Video-Fenster anzeigen (⛶ Vollbild, ▶ Video, ✎ bearbeiten)
+  const skView=document.getElementById("skView"), skImg=document.getElementById("skViewImg");
+  let viewId=null;
+  function showSketch(s){ if(!skView) return; viewId=s.id; if(player) player.pause();
+    skImg.src=s.url+"?_="+Date.now(); skView.style.display="block";
+    skView.scrollIntoView({behavior:"smooth",block:"center"}); }
+  function hideSketch(){ if(!skView) return; skView.style.display="none"; skImg.src=""; viewId=null; }
+  const vfs=document.getElementById("skVfs");
+  if(vfs) vfs.onclick=()=>{ if(skView.requestFullscreen) skView.requestFullscreen().catch(()=>{}); };
+  const vplay=document.getElementById("skVplay");
+  if(vplay) vplay.onclick=()=>{ if(document.fullscreenElement){ try{ document.exitFullscreen(); }catch(e){} }
+    hideSketch(); if(player) player.play(); };
+  const vedit=document.getElementById("skVedit");
+  if(vedit) vedit.onclick=()=>{ if(viewId) openDraw("id="+encodeURIComponent(viewId)); };
+
   const newBtn=document.getElementById("skNew");
   if(newBtn) newBtn.addEventListener("click",()=>{ const t=player?player.currentTime:0; openDraw("t="+t.toFixed(2)); });
 
@@ -333,7 +356,7 @@ poll();
       const li=document.createElement("li");
       const del=(s.mine||CANMANAGE)?`<button class="del" data-del="1" style="margin-left:.6rem">×</button>`:"";
       li.innerHTML=`<span class="skopen" style="cursor:pointer">✏️ ${mmssSK(s.t)} <span class="hint">· ${s.by}</span></span><span>${del}</span>`;
-      li.querySelector(".skopen").addEventListener("click",()=>openDraw("id="+encodeURIComponent(s.id)));
+      li.querySelector(".skopen").addEventListener("click",()=>showSketch(s));
       const db=li.querySelector("[data-del]");
       if(db) db.addEventListener("click",async(e)=>{ e.stopPropagation(); if(!confirm("Skizze löschen?"))return;
         const fd=new FormData(); fd.append("id",s.id);
@@ -347,6 +370,13 @@ poll();
     fetch("/match/"+MID+"/sketches").then(r=>r.json()).then(d=>renderList(d.sketches||[])).catch(()=>{}); }
   document.querySelectorAll('.htab[data-tab="skizzen"]').forEach(t=>t.addEventListener("click",loadList));
   loadList();
+
+  // Nach dem Speichern einer Skizze: Skizzen-Tab öffnen + Videozeit wiederherstellen
+  const qp=new URLSearchParams(location.search);
+  if(qp.get("tab")==="skizzen"){ const b=document.querySelector('.htab[data-tab="skizzen"]'); if(b) b.click(); }
+  const qt=parseFloat(qp.get("t")||"");
+  if(player && qt>0){ const seek=()=>{ try{ player.currentTime=qt; }catch(e){} };
+    if(player.readyState>=1) seek(); else player.addEventListener("loadedmetadata",seek,{once:true}); }
 })();
 </script>
 </body>
