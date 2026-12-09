@@ -1294,15 +1294,26 @@ def match_calibrate(mid):
 _MOTION_CACHE = {}   # path -> (mtime, dict)
 
 
-def _motion_path(m):
-    return str(Path(m["video"]).with_suffix("")) + "_motion.json"
+def _motion_job(m):
+    """Neueste Analyse dieses Spiels mit vorhandenen Tracking-Daten finden.
+    Die JSONL liegt beim Analyse-Video (<jid>_name), NICHT beim Match-Video."""
+    for job in match_analyses(m["id"]):
+        stem = str(Path(job["video"]).with_suffix(""))
+        if (Path(stem + "_analysis.jsonl").exists()
+                or Path(stem + "_h1_analysis.jsonl").exists()):
+            return job
+    return None
 
 
-def _motion_records(m):
+def _motion_path(job):
+    return str(Path(job["video"]).with_suffix("")) + "_motion.json"
+
+
+def _motion_records(job):
     """JSONL-Zeilen (f, p) für die Spielermasken — über beide Halbzeiten."""
-    stem = str(Path(m["video"]).with_suffix(""))
+    stem = str(Path(job["video"]).with_suffix(""))
     files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
-             if m.get("split") else [stem + "_analysis.jsonl"])
+             if job.get("split") and job.get("has_ht") else [stem + "_analysis.jsonl"])
     recs = []
     for fp in files:
         p = Path(fp)
@@ -1322,14 +1333,18 @@ def _motion_records(m):
 
 def _run_motion(m, work_width=960, step=1):
     """Kamerabewegung schätzen und als <stem>_motion.json ablegen (CPU, keine GPU)."""
-    recs = _motion_records(m)
+    job = _motion_job(m)
+    if not job:
+        raise RuntimeError("Dieses Spiel wurde noch nicht (fertig) analysiert — "
+                           "erst eine Analyse laufen lassen, dann den Ausgleich.")
+    recs = _motion_records(job)
     if len(recs) < 2:
         raise RuntimeError("Keine Tracking-Daten für die Bewegungsschätzung vorhanden.")
     if step > 1:
         recs = recs[::step]
-    res = motion_mod.estimate(m["video"], recs, work_width=work_width)
-    Path(_motion_path(m)).write_text(json.dumps(res), encoding="utf-8")
-    _MOTION_CACHE.pop(_motion_path(m), None)
+    res = motion_mod.estimate(job["video"], recs, work_width=work_width)
+    Path(_motion_path(job)).write_text(json.dumps(res), encoding="utf-8")
+    _MOTION_CACHE.pop(_motion_path(job), None)
     q = sorted(v for v in res["quality"].values() if v >= 0)
     med = q[len(q) // 2] if q else 0
     m["motion"] = {"ref_f": res["ref_f"], "frames": len(res["frames"]),
@@ -1342,7 +1357,10 @@ def _run_motion(m, work_width=960, step=1):
 
 def _load_motion(m):
     """Bewegungsdaten laden (mtime-gecacht)."""
-    fp = _motion_path(m)
+    job = _motion_job(m)
+    if not job:
+        return None
+    fp = _motion_path(job)
     p = Path(fp)
     if not p.exists():
         return None
