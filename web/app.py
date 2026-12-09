@@ -391,6 +391,18 @@ def trainers_in_verein(vid):
                   if r.get("role") in ("admin", "manager", "trainer") and r.get("verein") == vid)
 
 
+def players_in_verein(vid):
+    u = load_users()
+    return sorted(n for n, r in u.items()
+                  if r.get("role") == "spieler" and r.get("verein") == vid)
+
+
+def coaches_in_verein(vid):
+    u = load_users()
+    return sorted(n for n, r in u.items()
+                  if r.get("role") in ("manager", "trainer") and r.get("verein") == vid)
+
+
 @app.before_request
 def gate():
     ep = request.endpoint or ""
@@ -1068,8 +1080,13 @@ def _managed_owner():
 
 
 def _assignable_players():
-    """Spieler, die zugeordnet werden dürfen: Admin alle, Trainer die eigenen."""
-    return all_players() if is_admin() else players_of(cur())
+    """Spieler, die zugeordnet werden dürfen: Admin alle, Manager der eigene
+    Verein, Trainer die eigenen."""
+    if is_admin():
+        return all_players()
+    if is_manager():
+        return players_in_verein(verein_of(cur()))
+    return players_of(cur())
 
 
 def _team_redirect(owner):
@@ -1244,15 +1261,19 @@ def match_page(mid):
     start_sec = round((mk.get("start") or 0) / fps, 2)
     end_sec = round((mk.get("end") if mk.get("end") is not None else (m.get("total") or 0)) / fps, 2)
     uh = m.get("user_highlights", {})
-    can_edit = is_admin() or cur() == m.get("owner")
+    can_edit = is_admin() or cur() == m.get("owner") or (is_manager() and same_verein(m))
     my_hl = _my_hl_view(m, cur())
     others = ({u: _my_hl_view(m, u) for u, v in uh.items() if u != cur() and v}
               if can_edit else {})
     owner = m.get("owner")
+    vv = m.get("verein")
     share_as = owner if (is_admin() or cur() == owner) else cur()
-    if is_admin() or cur() == owner:          # Besitzer/Admin: alle Empfänger
-        share_players = all_players() if role_of(owner) == "admin" else players_of(owner)
-        share_trainers = [t for t in trainers() if t != owner]
+    if is_admin() or (is_manager() and same_verein(m)):   # Admin/Manager: ganzer Verein
+        share_players = players_in_verein(vv)
+        share_trainers = [t for t in coaches_in_verein(vv) if t != owner]
+    elif cur() == owner:                      # Besitzer (Trainer): eigene Spieler + Co-Trainer
+        share_players = players_of(cur())
+        share_trainers = [t for t in coaches_in_verein(vv) if t != owner]
     else:                                     # freigegebener Trainer: eigene Spieler
         share_players = players_of(cur())
         share_trainers = []
@@ -2326,7 +2347,7 @@ def match_edit(mid):
     m = matches.get(mid)
     if not m:
         abort(404)
-    require(is_admin() or cur() == m.get("owner"))
+    require(is_admin() or cur() == m.get("owner") or (is_manager() and same_verein(m)))
     ppt = int(request.form.get("players_per_team", m["players_per_team"]))
     m.update(
         home=request.form.get("home", "").strip() or m["home"],
@@ -2495,10 +2516,16 @@ def match_share(mid):
         abort(404)
     require(can_manage(m))
     owner = m.get("owner")
+    vv = m.get("verein")
     share_as = owner if (is_admin() or cur() == owner) else cur()
-    # Einzel-Freigaben (Trainer/Spieler): im steuerbaren Bereich ersetzen, Rest erhalten
-    controllable = (set(trainers()) | set(all_players())
-                    if (is_admin() or cur() == owner) else controllable_players(cur()))
+    # Einzel-Freigaben (Trainer/Spieler): im steuerbaren Bereich ersetzen, Rest erhalten.
+    # Immer auf den Verein des Spiels begrenzt (keine vereinsübergreifenden Freigaben).
+    if is_admin() or (is_manager() and same_verein(m)):
+        controllable = set(coaches_in_verein(vv)) | set(players_in_verein(vv))
+    elif cur() == owner:
+        controllable = set(players_of(cur())) | set(coaches_in_verein(vv))
+    else:
+        controllable = controllable_players(cur())
     picked = set(request.form.getlist("shared")) & controllable
     existing = set(m.get("shared") or [])
     m["shared"] = sorted((existing - controllable) | picked)
@@ -2523,7 +2550,7 @@ def match_delete(mid):
     m = matches.get(mid)
     if not m:
         return redirect(url_for("index"))
-    require(is_admin() or cur() == m.get("owner"))
+    require(is_admin() or cur() == m.get("owner") or (is_manager() and same_verein(m)))
     delete_match(m)
     return redirect(url_for("index"))
 
