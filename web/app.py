@@ -355,7 +355,13 @@ def require(cond):
 
 # Admin-Endpunkte, die auch ein Manager (für den eigenen Verein) nutzen darf:
 MANAGER_ADMIN_EPS = {"admin", "admin_add", "admin_role", "admin_delete",
-                     "admin_trainer", "admin_password"}
+                     "admin_trainer", "admin_password", "verein_style", "verein_logo"}
+LOGO_DIR = DATA / "logos"
+LOGO_EXT = {"png", "jpg", "jpeg", "webp", "gif", "svg"}
+
+
+def can_edit_verein(vid):
+    return bool(vid) and (is_admin() or (is_manager() and vid == verein_of(cur())))
 
 
 def assignable_roles():
@@ -921,9 +927,12 @@ def logout():
 def admin():
     mv = verein_of(cur())
     trs = trainers() if is_admin() else trainers_in_verein(mv)
+    allv = load_vereine()
     return render_template("admin.html", users=manageable_users(), me=cur(),
                            roles=assignable_roles(), trainers=trs,
-                           vereine=load_vereine(), is_admin=is_admin(), my_verein=mv,
+                           vereine=(allv if is_admin() else {}),
+                           my_verein=mv, my_v=(allv.get(mv) or {}),
+                           is_admin=is_admin(),
                            presets=PRESETS, preset_keys=PRESET_KEYS,
                            preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS)
 
@@ -947,6 +956,69 @@ def verein_rename():
         v[vid]["name"] = name
         save_vereine(v)
     return redirect(url_for("admin"))
+
+
+@app.route("/verein/style", methods=["POST"])
+def verein_style():
+    vid = request.form.get("id", "")
+    if not can_edit_verein(vid):
+        abort(403)
+    v = load_vereine()
+    if vid in v:
+        v[vid]["css"] = (request.form.get("css") or "")[:20000]
+        save_vereine(v)
+    return redirect(url_for("admin"))
+
+
+@app.route("/verein/logo", methods=["POST"])
+def verein_logo():
+    vid = request.form.get("id", "")
+    if not can_edit_verein(vid):
+        abort(403)
+    v = load_vereine()
+    if vid not in v:
+        abort(404)
+    f = request.files.get("logo")
+    if f and f.filename:
+        ext = f.filename.rsplit(".", 1)[-1].lower() if "." in f.filename else ""
+        if ext not in LOGO_EXT:
+            abort(400, "Nur Bilddateien (png, jpg, webp, gif, svg).")
+        LOGO_DIR.mkdir(exist_ok=True)
+        for old in LOGO_DIR.glob(f"{vid}.*"):   # altes Logo entfernen
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        fn = f"{vid}.{ext}"
+        f.save(str(LOGO_DIR / fn))
+        v[vid]["logo"] = fn
+        save_vereine(v)
+    return redirect(url_for("admin"))
+
+
+@app.route("/branding.css")
+def branding_css():
+    css = (load_vereine().get(verein_of(cur())) or {}).get("css", "") or ""
+    return app.response_class(css, mimetype="text/css")
+
+
+@app.route("/branding/logo/<vid>")
+def branding_logo(vid):
+    logo = (load_vereine().get(vid) or {}).get("logo")
+    if not logo:
+        abort(404)
+    p = LOGO_DIR / logo
+    if not p.exists():
+        abort(404)
+    return send_file(str(p), conditional=True)
+
+
+@app.context_processor
+def _branding_ctx():
+    u = cur()
+    vid = verein_of(u) if u else None
+    v = (load_vereine().get(vid) or {}) if vid else {}
+    return {"brand_logo": (url_for("branding_logo", vid=vid) if v.get("logo") else None)}
 
 
 @app.route("/admin/presets", methods=["POST"])

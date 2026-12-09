@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Technischer Bericht — {{ m.home }} vs {{ m.away }}</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/branding.css">
 <style>
 .zoomable{cursor:zoom-in;transition:outline .1s}
 .zoomable:hover{outline:2px solid #ffffff55;outline-offset:2px}
@@ -18,7 +19,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand">⚽ Fußball<b>analyse</b></div>
+  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}⚽ Fußball<b>analyse</b></div>
   <div class="right"><a href="/match/{{ m.id }}">← {{ m.home }} vs {{ m.away }}</a></div>
 </div>
 

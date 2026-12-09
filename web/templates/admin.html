@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Admin — Fußballanalyse</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/branding.css">
 </head>
 <body>
 <div class="topbar">
-  <div class="brand">⚽ Fußball<b>analyse</b></div>
+  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}⚽ Fußball<b>analyse</b></div>
   <div class="right"><a href="/">← Spiele</a></div>
 </div>
 
@@ -69,26 +70,39 @@
   </table>
   <p class="legend">admin = global, alles · manager = Vereins-Verwaltung (Nutzer/Spiele im eigenen Verein) · trainer = Spiele anlegen/analysieren, eigene + freigegebene · spieler = freigegebene Spiele ansehen + eigene Highlights/Skizzen</p>
 
+  {% macro brand_editor(vid, v) %}
+    <form method="post" action="/verein/logo" enctype="multipart/form-data" class="row" style="gap:.5rem;align-items:center;flex-wrap:wrap">
+      <input type="hidden" name="id" value="{{ vid }}">
+      {% if v.logo %}<img src="/branding/logo/{{ vid }}?v={{ v.logo }}" alt="Logo" style="height:34px;border-radius:5px;background:#ffffff14;padding:3px">{% endif %}
+      <input type="file" name="logo" accept="image/*"><button type="submit">Logo speichern</button>
+    </form>
+    <form method="post" action="/verein/style" style="margin-top:.5rem">
+      <input type="hidden" name="id" value="{{ vid }}">
+      <label class="f">Eigenes CSS <span class="hint">(überschreibt das Standard-Design für diesen Verein)</span></label>
+      <textarea name="css" rows="5" spellcheck="false" style="width:100%;font-family:monospace;font-size:.85rem"
+                placeholder=":root{ --accent:#c62828; }  .topbar{ background:#111; }">{{ v.css or '' }}</textarea>
+      <button type="submit" style="margin-top:.4rem">CSS speichern</button>
+    </form>
+  {% endmacro %}
+
   {% if is_admin %}
   <h2>Vereine</h2>
-  <table>
-    <tr><th>Verein</th></tr>
-    {% for vid, v in vereine.items() %}
-    <tr><td>
-      <form method="post" action="/verein/rename" class="row" style="margin:0;gap:.4rem">
-        <input type="hidden" name="id" value="{{ vid }}">
-        <input name="name" value="{{ v.name }}" style="flex:1">
-        <button type="submit">umbenennen</button>
-      </form>
-    </td></tr>
-    {% endfor %}
-  </table>
-  <form class="box" method="post" action="/verein/add" style="margin-top:.6rem">
+  {% for vid, v in vereine.items() %}
+  <div class="box" style="margin-bottom:.8rem">
+    <form method="post" action="/verein/rename" class="row" style="margin:0 0 .3rem;gap:.4rem">
+      <input type="hidden" name="id" value="{{ vid }}">
+      <input name="name" value="{{ v.name }}" style="flex:1"><button type="submit">umbenennen</button>
+    </form>
+    {{ brand_editor(vid, v) }}
+  </div>
+  {% endfor %}
+  <form class="box" method="post" action="/verein/add">
     <label class="f">Neuen Verein anlegen</label>
     <div class="row" style="gap:.5rem"><input name="name" required placeholder="Vereinsname" style="flex:1"><button type="submit">anlegen</button></div>
   </form>
   {% else %}
-  <p class="hint">Du verwaltest den Verein <b>{{ vereine.get(my_verein, {}).get('name', '—') }}</b>.</p>
+  <h2>Mein Verein — {{ my_v.get('name', '—') }}</h2>
+  <div class="box">{{ brand_editor(my_verein, my_v) }}</div>
   {% endif %}
 
   <script>

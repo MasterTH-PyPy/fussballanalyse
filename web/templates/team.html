@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Meine Spieler & Gruppen — Fußballanalyse</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/branding.css">
 </head>
 <body>
 <div class="topbar">
-  <div class="brand">⚽ Fußball<b>analyse</b></div>
+  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}⚽ Fußball<b>analyse</b></div>
   <div class="right"><a href="/">← Spiele</a></div>
 </div>
 
