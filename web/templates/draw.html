@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skizze — {{ m.home }} vs {{ m.away }}</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0a0f0a;color:#e5e7eb;font-family:system-ui,sans-serif}
+  .bar{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;padding:8px 10px;
+       background:#131a20;border-bottom:1px solid #2b3b2b;position:sticky;top:0;z-index:5}
+  .skcol{width:28px;height:28px;border-radius:50%;cursor:pointer;display:inline-block;
+         vertical-align:middle;border:2px solid #ffffff22;box-shadow:0 0 0 1px #0006}
+  .skcol.on{border-color:#fff}
+  #pal{display:inline-flex;gap:.35rem;align-items:center}
+  button,a.btn{padding:.45rem .8rem;border-radius:8px;border:1px solid #2b3b2b;
+       background:#1c262c;color:#e5e7eb;cursor:pointer;text-decoration:none;font-size:1rem}
+  button:hover,a.btn:hover{border-color:#3b5bdb}
+  #save{background:#15803d;border-color:#15803d}
+  .hint{opacity:.7;font-size:.9rem}
+  .stage{height:calc(100vh - 58px);display:flex;align-items:center;justify-content:center;padding:8px}
+  canvas{max-width:100%;max-height:100%;background:#0a0f0a;border-radius:8px;
+         touch-action:none;cursor:crosshair}
+</style>
+</head>
+<body>
+  <div class="bar">
+    {% if can_edit %}
+    <span id="pal">
+      <span class="skcol on" data-c="#ff3b30" style="background:#ff3b30"></span>
+      <span class="skcol" data-c="#ffd60a" style="background:#ffd60a"></span>
+      <span class="skcol" data-c="#30d158" style="background:#30d158"></span>
+      <span class="skcol" data-c="#0a84ff" style="background:#0a84ff"></span>
+      <span class="skcol" data-c="#ffffff" style="background:#ffffff"></span>
+      <span class="skcol" data-c="#111111" style="background:#111111"></span>
+    </span>
+    <label class="hint">Dicke <input id="w" type="range" min="2" max="24" value="6" style="vertical-align:middle"></label>
+    <button type="button" id="undo" title="Letzten Strich zurück">↶</button>
+    <button type="button" id="clear">leeren</button>
+    <button type="button" id="save">speichern</button>
+    {% endif %}
+    <a class="btn" href="{{ ('/job/' ~ job) if job else ('/match/' ~ m.id) }}">{{ 'fertig' if can_edit else 'zurück' }}</a>
+    <span class="hint" id="hint" style="margin-left:auto">
+      {% if can_edit %}Bei {{ '%02d:%02d'|format((t//60)|int, (t%60)|int) }} — malen und speichern.{% else %}Skizze ansehen{% endif %}
+    </span>
+  </div>
+  <div class="stage"><canvas id="c"></canvas></div>
+
+<script>
+  const MID={{ m.id|tojson }}, SID={{ sid|tojson }}, T={{ t }},
+        CANEDIT={{ 'true' if can_edit else 'false' }}, BG={{ bg_url|tojson }},
+        BACK={{ (('/job/' ~ job) if job else ('/match/' ~ m.id))|tojson }};
+  const canvas=document.getElementById("c"), ctx=canvas.getContext("2d");
+  let bg=null, strokes=[], cur=null, color="#ff3b30", width=6;
+
+  function drawStroke(s){
+    if(!s.pts.length) return;
+    ctx.strokeStyle=s.color; ctx.lineWidth=s.width; ctx.lineCap="round"; ctx.lineJoin="round";
+    ctx.beginPath(); ctx.moveTo(s.pts[0][0],s.pts[0][1]);
+    for(let i=1;i<s.pts.length;i++) ctx.lineTo(s.pts[i][0],s.pts[i][1]);
+    if(s.pts.length===1) ctx.lineTo(s.pts[0][0]+0.1,s.pts[0][1]);
+    ctx.stroke();
+  }
+  function redraw(){ ctx.clearRect(0,0,canvas.width,canvas.height);
+    if(bg) ctx.drawImage(bg,0,0,canvas.width,canvas.height);
+    strokes.forEach(drawStroke); if(cur) drawStroke(cur); }
+  function pos(e){ const r=canvas.getBoundingClientRect();
+    return [(e.clientX-r.left)*(canvas.width/r.width),(e.clientY-r.top)*(canvas.height/r.height)]; }
+
+  canvas.addEventListener("pointerdown",e=>{ if(!CANEDIT||!bg)return;
+    canvas.setPointerCapture(e.pointerId); cur={color,width,pts:[pos(e)]}; redraw(); });
+  canvas.addEventListener("pointermove",e=>{ if(!cur)return; cur.pts.push(pos(e)); redraw(); });
+  function endStroke(){ if(cur){ strokes.push(cur); cur=null; } }
+  canvas.addEventListener("pointerup",endStroke);
+  canvas.addEventListener("pointercancel",endStroke);
+
+  document.querySelectorAll("#pal .skcol").forEach(s=>s.addEventListener("click",()=>{
+    color=s.dataset.c;
+    document.querySelectorAll("#pal .skcol").forEach(x=>x.classList.toggle("on",x===s)); }));
+  const wEl=document.getElementById("w"); if(wEl) wEl.addEventListener("input",()=>width=+wEl.value);
+  const undoB=document.getElementById("undo"); if(undoB) undoB.onclick=()=>{ strokes.pop(); redraw(); };
+  const clrB=document.getElementById("clear"); if(clrB) clrB.onclick=()=>{ strokes=[]; redraw(); };
+  const saveB=document.getElementById("save");
+  if(saveB) saveB.onclick=async()=>{ if(!bg)return; saveB.disabled=true; saveB.textContent="…";
+    const fd=new FormData(); fd.append("img",canvas.toDataURL("image/png")); fd.append("t",T.toFixed(2));
+    if(SID) fd.append("id",SID);
+    try{ const r=await fetch("/match/"+MID+"/sketch/save",{method:"POST",body:fd});
+      if(r.ok){ window.location=BACK; return; } }catch(e){}
+    saveB.disabled=false; saveB.textContent="speichern";
+    document.getElementById("hint").textContent="Speichern fehlgeschlagen."; };
+
+  // Standbild laden
+  const img=new Image();
+  img.onload=()=>{ canvas.width=img.naturalWidth; canvas.height=img.naturalHeight; bg=img; redraw(); };
+  img.onerror=()=>{ document.getElementById("hint").textContent="Standbild konnte nicht geladen werden."; };
+  img.src=BG;
+</script>
+</body>
+</html>

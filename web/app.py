@@ -2189,6 +2189,35 @@ def sketch_png(mid, sid):
     return send_file(str(p), mimetype="image/png", conditional=False)
 
 
+@app.route("/match/<mid>/draw")
+def match_draw(mid):
+    """Eigene Zeichen-Seite (statt Overlay): Standbild + Malwerkzeuge."""
+    m = matches.get(mid)
+    if not m or not m.get("video"):
+        abort(404)
+    require(can_view(m))
+    sid = (request.args.get("id") or "").strip()
+    job = (request.args.get("job") or "").strip()
+    try:
+        t = max(0.0, float(request.args.get("t", "0")))
+    except ValueError:
+        t = 0.0
+    if sid:
+        owner = _sketch_owner(m, sid)
+        if owner is None:
+            abort(404)
+        rec = next((x for x in m["sketches"][owner] if x["id"] == sid), None)
+        if rec:
+            t = rec["t"]
+        bg_url = url_for("sketch_png", mid=mid, sid=sid)
+    else:
+        if not can_manage(m):      # neue Skizze nur Trainer/Verwalter
+            abort(403)
+        bg_url = url_for("match_frame", mid=mid) + f"?t={t:.2f}"
+    return render_template("draw.html", m=m, job=job, sid=sid, t=t,
+                           bg_url=bg_url, can_edit=can_manage(m))
+
+
 @app.route("/match/<mid>/edit", methods=["POST"])
 def match_edit(mid):
     m = matches.get(mid)
