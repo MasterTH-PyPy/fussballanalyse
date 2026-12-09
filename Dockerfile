@@ -36,7 +36,7 @@ RUN pip install --no-cache-dir torch torchvision \
 COPY web/requirements.txt /app/web/requirements.txt
 RUN pip install --no-cache-dir -r /app/web/requirements.txt
 
-COPY tracker_core.py events.py actions.py teams.py /app/
+COPY tracker_core.py events.py actions.py teams.py calib.py /app/
 COPY web /app/web
 
 ENV DATA_DIR=/data

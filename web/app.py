@@ -32,6 +32,7 @@ from werkzeug.utils import secure_filename
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))          # für events/actions-Import (liegen im Projektroot)
 import events as events_mod             # noqa: E402  (Intensitätskurve für den Bericht)
+import calib as calib_mod               # noqa: E402  (Feldkalibrierung)
 DATA = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
 
@@ -543,7 +544,8 @@ def delete_prefix(prefix):
 def save_match_meta(m):
     keys = ("id", "home", "away", "score", "date", "time", "note", "players_per_team",
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
-            "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors")
+            "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
+            "calibration")
     (DATA / f"{m['id']}_match.json").write_text(
         json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
 
@@ -1221,6 +1223,44 @@ def match_clip(mid):
     teams = secure_filename(f"{m.get('home', 'Heim')}-{m.get('away', 'Gast')}")
     name = f"{teams}_{label}_{mm:02d}-{ss:02d}.mp4"
     return send_file(str(out), as_attachment=True, download_name=name, conditional=False)
+
+
+@app.route("/match/<mid>/calibration")
+def match_calibration(mid):
+    """Eigene Seite zur Feldkalibrierung (Feldpunkte im Standbild zuordnen)."""
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_manage(m))
+    if not m.get("video"):
+        abort(400, "Erst ein Video hochladen.")
+    L, W = calib_mod.pitch_size(m.get("players_per_team"))
+    cal = m.get("calibration") or {}
+    return render_template("calibration.html", m=m, def_L=cal.get("pitch", [L, W])[0],
+                           def_W=cal.get("pitch", [L, W])[1], cal=cal)
+
+
+@app.route("/match/<mid>/calibrate", methods=["POST"])
+def match_calibrate(mid):
+    """Punktpaare entgegennehmen, Homographie berechnen und speichern (AJAX)."""
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_manage(m))
+    data = request.get_json(silent=True) or {}
+    ip, pp = data.get("image_points") or [], data.get("pitch_points") or []
+    pitch = data.get("pitch") or [100, 64]
+    if len(ip) < 4 or len(ip) != len(pp):
+        return jsonify(error="Mindestens 4 zugeordnete Punkte nötig."), 400
+    try:
+        res = calib_mod.build(ip, pp, float(pitch[0]), float(pitch[1]))
+    except Exception as e:
+        return jsonify(error=str(e)), 400
+    m["calibration"] = {"image_points": ip, "pitch_points": pp, "pitch": [pitch[0], pitch[1]],
+                        "H_img2pitch": res["H_img2pitch"], "H_pitch2img": res["H_pitch2img"],
+                        "error_m": res["error_m"]}
+    save_match_meta(m)
+    return jsonify(ok=True, error_m=res["error_m"], H_pitch2img=res["H_pitch2img"])
 
 
 @app.route("/match/<mid>/colors")
