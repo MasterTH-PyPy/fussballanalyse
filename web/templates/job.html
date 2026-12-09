@@ -48,10 +48,12 @@
           <canvas id="overlay"></canvas>
           <div id="skView" style="display:none;position:absolute;inset:0;background:#000;z-index:4">
             <img id="skViewImg" alt="Skizze" style="width:100%;height:100%;object-fit:contain;background:#000">
-            <div style="position:absolute;top:8px;right:8px;display:flex;gap:6px">
-              <button type="button" id="skVfs" title="Vollbild">⛶</button>
-              {% if can_manage %}<button type="button" id="skVedit" title="bearbeiten">✎</button>{% endif %}
+            <div style="position:absolute;left:8px;bottom:8px;display:flex;gap:6px">
               <button type="button" id="skVplay" title="Video abspielen">▶</button>
+            </div>
+            <div style="position:absolute;right:8px;bottom:8px;display:flex;gap:6px">
+              {% if can_manage %}<button type="button" id="skVedit" title="bearbeiten">✎</button>{% endif %}
+              <button type="button" id="skVfs" title="Vollbild">⛶</button>
             </div>
           </div>
         </div>
