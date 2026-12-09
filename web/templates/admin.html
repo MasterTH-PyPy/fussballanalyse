@@ -6,6 +6,13 @@
 <title>Admin — Fußballanalyse</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/branding.css">
+<style>
+  details.sec{border:1px solid var(--border);border-radius:10px;margin:.7rem 0;padding:.2rem .9rem;background:var(--surface)}
+  details.sec>summary{cursor:pointer;font-size:1.1rem;font-weight:700;padding:.6rem 0;list-style:none}
+  details.sec>summary::-webkit-details-marker{display:none}
+  details.sec>summary::before{content:"▸ ";color:var(--accent2)}
+  details.sec[open]>summary::before{content:"▾ "}
+</style>
 </head>
 <body>
 <div class="topbar">
@@ -85,8 +92,8 @@
     </form>
   {% endmacro %}
 
+  <details class="sec"><summary>{% if is_admin %}Vereine{% else %}Mein Verein — {{ my_v.get('name', '—') }}{% endif %}</summary>
   {% if is_admin %}
-  <h2>Vereine</h2>
   {% for vid, v in vereine.items() %}
   <div class="box" style="margin-bottom:.8rem">
     <form method="post" action="/verein/rename" class="row" style="margin:0 0 .3rem;gap:.4rem">
@@ -101,9 +108,9 @@
     <div class="row" style="gap:.5rem"><input name="name" required placeholder="Vereinsname" style="flex:1"><button type="submit">anlegen</button></div>
   </form>
   {% else %}
-  <h2>Mein Verein — {{ my_v.get('name', '—') }}</h2>
   <div class="box">{{ brand_editor(my_verein, my_v) }}</div>
   {% endif %}
+  </details>
 
   <script>
     (function(){
@@ -125,7 +132,7 @@
     })();
   </script>
 
-  <h2>Neuen Benutzer anlegen</h2>
+  <details class="sec"><summary>Neuen Benutzer anlegen</summary>
   <form class="box" method="post" action="/admin/add">
     <label class="f">Benutzername</label>
     <input name="username" required autocomplete="off">
@@ -140,10 +147,10 @@
     <label class="f" style="margin-top:.6rem">Trainer (nur für Rolle „spieler", mehrere möglich)</label>
     <div class="row">{% for t in trainers %}<label class="ck"><input type="checkbox" name="trainers" value="{{ t }}"> {{ t }}</label>{% endfor %}</div>
     <button type="submit" style="margin-top:.9rem">Anlegen</button>
-  </form>
+  </form></details>
 
   {% if is_admin %}
-  <h2>Qualitätsstufen / YOLO-Modelle</h2>
+  <details class="sec"><summary>Qualitätsstufen / YOLO-Modelle</summary>
   <p class="hint">Bestimmt, welches Modell, welche Inferenzauflösung und welchen Frame-Abstand
     die Auswahl „schnell/normal/gründlich" beim Analysieren verwendet. Modell aus der Liste wählen
     oder einen eigenen Pfad im Container eintragen.</p>
@@ -161,15 +168,15 @@
       {% endfor %}
     </table>
     <button type="submit" style="margin-top:.9rem">Speichern</button>
-  </form>
+  </form></details>
   {% endif %}
 
-  <h2>Eigenes Passwort ändern</h2>
+  <details class="sec"><summary>Eigenes Passwort ändern</summary>
   <form class="box" method="post" action="/admin/password">
     <label class="f">Neues Passwort (mind. 6 Zeichen)</label>
     <input type="password" name="password" required autocomplete="new-password">
     <button type="submit" style="margin-top:.9rem">Passwort ändern</button>
-  </form>
+  </form></details>
 </div>
 </body>
 </html>
