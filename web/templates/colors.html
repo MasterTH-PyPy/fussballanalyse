@@ -17,9 +17,9 @@
   <p class="meta">{{ m.home }} vs {{ m.away }} — für die automatische Team-Zuordnung</p>
 
   <ol class="hint" style="margin:.4rem 0 1rem 1.1rem;line-height:1.8">
-    <li>Das Video unten an eine Stelle spulen, an der Heim, Gast und Schiri gut zu sehen sind.</li>
-    <li>„Frame laden" — das Standbild erscheint darunter.</li>
-    <li>Bei Heim/Gast/Schiri auf <b>Pipette</b> klicken, dann im Standbild auf einen passenden Spieler tippen.</li>
+    <li>Das Video an eine Stelle spulen, an der Heim, Gast und Schiri gut zu sehen sind.</li>
+    <li>Bei Heim/Gast/Schiri auf <b>Pipette</b> klicken — es öffnet sich ein Farbgreifer (Lupe). Dann im Video oder Standbild auf einen passenden Spieler klicken.</li>
+    <li>Optional „Frame laden", falls du lieber auf einem Standbild pickst (nötig in Browsern ohne Farbgreifer).</li>
     <li>„Farben speichern".</li>
   </ol>
 
@@ -71,12 +71,22 @@
     img.src="/match/{{ m.id }}/frame?t="+t.toFixed(2)+"&_="+Date.now();
   }
   grab.addEventListener("click",()=>grabFrame());
-  document.querySelectorAll(".pipette").forEach(b=>b.addEventListener("click",()=>{
-    active=b.dataset.k;
-    document.querySelectorAll(".pipette").forEach(x=>x.classList.toggle("on",x===b));
+  async function pick(k, btn){
+    document.querySelectorAll(".pipette").forEach(x=>x.classList.toggle("on",x===btn));
+    if(window.EyeDropper){                 // robust: nativer Farbgreifer über den ganzen Bildschirm
+      hint.textContent="Pipette aktiv — klick auf einen "+KEYS[k]+"-Spieler (im Bild oder Video).";
+      try{
+        const res=await new EyeDropper().open();
+        document.getElementById("c_"+k).value=res.sRGBHex;
+        hint.textContent=KEYS[k]+" gesetzt: "+res.sRGBHex+" — nächstes Team oder speichern.";
+      }catch(e){ hint.textContent="Abgebrochen."; }
+      return;
+    }
+    active=k;                              // Fallback: aus dem geladenen Standbild
     if(!haveFrame){ grabFrame(); }
-    else hint.textContent="Pipette "+KEYS[active]+" aktiv — jetzt im Bild auf einen Spieler klicken.";
-  }));
+    else hint.textContent="Pipette "+KEYS[k]+" aktiv — jetzt im Standbild auf einen Spieler klicken.";
+  }
+  document.querySelectorAll(".pipette").forEach(b=>b.addEventListener("click",()=>pick(b.dataset.k,b)));
   cv.addEventListener("click",(e)=>{
     if(!active){ hint.textContent="Erst eine Pipette (Heim/Gast/Schiri) wählen."; return; }
     const r=cv.getBoundingClientRect();

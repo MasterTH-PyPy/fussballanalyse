@@ -59,7 +59,7 @@ const LM=[["Ecke oben-links",0,0],["Ecke oben-rechts",1,0],["Ecke unten-rechts",
           ["Mittelpunkt",.5,.5]];
 const cv=document.getElementById("cv"), ctx=cv.getContext("2d"),
       player=document.getElementById("player"), hint=document.getElementById("hint");
-let frameData=null, active=null, picks={}, previewH=null;
+let frameImg=null, active=null, picks={}, previewH=null;
 const L=()=>+document.getElementById("pL").value||100, W=()=>+document.getElementById("pW").value||64;
 
 function chips(){
@@ -73,11 +73,11 @@ function chips(){
   });
   const n=Object.keys(picks).length;
   document.getElementById("count").textContent=n+" Punkte gesetzt"+(n<4?" (mind. 4)":"");
-  document.getElementById("save").disabled=n<4||!frameData;
+  document.getElementById("save").disabled=n<4||!frameImg;
 }
 function redraw(){
-  if(!frameData) return;
-  ctx.putImageData(frameData,0,0);
+  if(!frameImg) return;
+  ctx.drawImage(frameImg,0,0,cv.width,cv.height);
   // gesetzte Punkte
   LM.forEach(([name])=>{ const p=picks[name]; if(!p) return;
     ctx.fillStyle="#22c55e"; ctx.strokeStyle="#06240f"; ctx.lineWidth=2;
@@ -107,14 +107,13 @@ function grab(){
   hint.textContent="Frame wird geladen …";
   const img=new Image();
   img.onload=()=>{ cv.width=img.naturalWidth; cv.height=img.naturalHeight; cv.style.display="block";
-    ctx.drawImage(img,0,0); frameData=ctx.getImageData(0,0,cv.width,cv.height);
-    previewH=null; redraw(); chips(); hint.textContent="Frame geladen — Referenzpunkt wählen."; };
+    frameImg=img; previewH=null; redraw(); chips(); hint.textContent="Frame geladen — Referenzpunkt wählen."; };
   img.onerror=()=>{ hint.textContent="Frame konnte nicht geladen werden."; };
   img.src="/match/{{ m.id }}/frame?t="+t.toFixed(2)+"&_="+Date.now();
 }
 document.getElementById("grabframe").onclick=()=>grab();
 cv.addEventListener("click",(e)=>{
-  if(!frameData) return;
+  if(!frameImg) return;
   if(!active){ hint.textContent="Erst rechts einen Referenzpunkt wählen."; return; }
   const r=cv.getBoundingClientRect();
   const x=Math.round((e.clientX-r.left)/r.width*cv.width), y=Math.round((e.clientY-r.top)/r.height*cv.height);
