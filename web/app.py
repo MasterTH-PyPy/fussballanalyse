@@ -870,7 +870,23 @@ def admin_delete():
     users = load_users()
     if u in users and len(users) > 1:
         users.pop(u)
+        # Reste aufräumen, damit der Nutzer nirgends als „Geist" hängen bleibt:
+        for rec in users.values():
+            tr = rec.get("trainers")
+            if isinstance(tr, list) and u in tr:
+                rec["trainers"] = [t for t in tr if t != u]
+            elif rec.get("trainer") == u:
+                rec["trainer"] = ""
         save_users(users)
+        g = load_groups()
+        gch = False
+        for grps in g.values():
+            for members in grps.values():
+                if u in members:
+                    members.remove(u)
+                    gch = True
+        if gch:
+            save_groups(g)
         if u == cur():
             session.pop("user", None)
             return redirect(url_for("login"))
@@ -990,9 +1006,11 @@ def group_member():
     g = load_groups()
     mine = g.setdefault(owner, {})
     ok = False
-    if name in mine and player in set(_assignable_players()):
+    if name in mine:
         members = mine[name]
-        if act == "add" and player not in members:
+        # Hinzufügen nur für echte, zuweisbare Spieler; Entfernen immer erlaubt
+        # (auch für Reste gelöschter Nutzer, die sonst nicht mehr wegzubekommen wären).
+        if act == "add" and player in set(_assignable_players()) and player not in members:
             members.append(player)
             members.sort()
             ok = True
