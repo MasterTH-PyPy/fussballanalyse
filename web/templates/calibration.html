@@ -60,8 +60,8 @@
         <strong>Schwenkende Kamera</strong>
         <p class="hint" style="margin:.35rem 0">
           Die Kamera schwenkt im Video hin und her. Damit das Feld dabei an der
-          richtigen Stelle bleibt, einmal diesen Ausgleich berechnen — das dauert
-          je nach Spiellänge ein paar Minuten.</p>
+          richtigen Stelle bleibt, wird das nach jeder Analyse automatisch
+          berechnet. Nur falls nötig (oder für ältere Spiele) hier erneut anstoßen.</p>
         <button type="button" id="mbtn" onclick="runMotion()">🎥 Kamera-Ausgleich berechnen</button>
         <p class="hint" id="mstat" style="margin-top:.5rem">
           {% if m.motion %}Fertig berechnet.{% else %}Noch nicht berechnet.{% endif %}
@@ -209,7 +209,8 @@ async function runMotion(){
 function pollMotion(){
   fetch("/match/"+MIDk+"/motion_progress").then(function(r){return r.json();}).then(function(p){
     var st=document.getElementById("mstat"), btn=document.getElementById("mbtn");
-    if(p.state==="running" || p.state==="idle"){
+    if(p.state==="running"){
+      btn.disabled=true;
       var pct=p.total?Math.round(100*p.done/p.total):0;
       st.innerHTML="Wird berechnet … "+motionBar(pct);
       setTimeout(pollMotion, 1200);
@@ -220,8 +221,8 @@ function pollMotion(){
       btn.disabled=false;
     } else if(p.state==="error"){
       st.textContent="Fehler: "+(p.error||"unbekannt"); btn.disabled=false;
-    } else { setTimeout(pollMotion,1200); }
-  }).catch(function(){ setTimeout(pollMotion,1600); });
+    }  // "idle": nichts läuft -> Vorlagentext stehen lassen
+  }).catch(function(){});
 }
 function onFollow(){
   following=document.getElementById("follow").checked;
@@ -232,6 +233,7 @@ function onFollow(){
   else { drawPicks=true; }
 }
 chips();
+pollMotion();   // einen evtl. automatisch laufenden Ausgleich anzeigen
 </script>
 </body>
 </html>

@@ -527,6 +527,9 @@ def run_job(job):
         job["status"], job["error"] = "error", str(e)
     finally:
         release_slots(gpus)
+    # Kamerabewegungs-Ausgleich automatisch nachgelagert (CPU, GPU-Slot ist frei)
+    if job.get("status") == "done" and job.get("match_id") in matches:
+        _start_motion(job["match_id"])
 
 
 def worker():
@@ -1421,6 +1424,17 @@ def _motion_worker(mid):
         prog.update(state="error", error=str(e))
 
 
+def _start_motion(mid):
+    """Kamera-Ausgleich im Hintergrund starten (CPU, kein GPU-Slot). Läuft schon,
+    wird nicht doppelt gestartet."""
+    cur = _MOTION_PROGRESS.get(mid)
+    if cur and cur.get("state") == "running":
+        return False
+    _MOTION_PROGRESS[mid] = {"state": "running", "done": 0, "total": 0}
+    threading.Thread(target=_motion_worker, args=(mid,), daemon=True).start()
+    return True
+
+
 @app.route("/match/<mid>/motion", methods=["POST"])
 def match_motion(mid):
     """Kamerabewegungs-Ausgleich im Hintergrund starten (CPU). Fortschritt per
@@ -1429,11 +1443,7 @@ def match_motion(mid):
     if not m or not m.get("video"):
         abort(404)
     require(can_manage(m))
-    cur = _MOTION_PROGRESS.get(mid)
-    if cur and cur.get("state") == "running":
-        return jsonify(ok=True, running=True)
-    _MOTION_PROGRESS[mid] = {"state": "running", "done": 0, "total": 0}
-    threading.Thread(target=_motion_worker, args=(mid,), daemon=True).start()
+    _start_motion(mid)
     return jsonify(ok=True, running=True)
 
 
