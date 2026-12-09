@@ -6,10 +6,17 @@
 <title>Analyse — {{ (match.home ~ ' vs ' ~ match.away) if match else job.filename }}</title>
 <link rel="stylesheet" href="/static/style.css">
 <style>
-.skcol{display:inline-block;width:24px;height:24px;border-radius:50%;cursor:pointer;
-  border:2px solid #ffffff22;box-shadow:0 0 0 1px #0006}
+.skcol{display:inline-block;width:26px;height:26px;border-radius:50%;cursor:pointer;
+  border:2px solid #ffffff22;box-shadow:0 0 0 1px #0006;vertical-align:middle}
 .skcol.on{border-color:#fff}
 #skList li{cursor:default}
+#skPalette{display:inline-flex;gap:.35rem;align-items:center}
+.skmodal{position:fixed;inset:0;background:rgba(0,0,0,.93);z-index:10000;
+  flex-direction:column;gap:8px;padding:10px}
+.skmodal .sktools{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.skmodal .skstage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+.skmodal .skstage canvas{max-width:100%;max-height:100%;background:#0a0f0a;border-radius:8px;
+  touch-action:none;cursor:crosshair}
 </style>
 </head>
 <body>
@@ -107,26 +114,29 @@
           {% if can_manage %}
           <div class="row" style="gap:.5rem;align-items:center;flex-wrap:wrap">
             <button type="button" id="skNew">+ Standbild aufnehmen</button>
-            <span class="hint" id="skHint">Nimmt die aktuelle Videostelle als Standbild — dann drauf malen.</span>
+            <span class="hint">Nimmt die aktuelle Videostelle als Standbild — öffnet dann das große Zeichenfeld.</span>
           </div>
           {% endif %}
-          <div id="skEditor" style="display:none;margin-top:.5rem">
-            {% if can_manage %}
-            <div class="row" id="skPalette" style="gap:.35rem;align-items:center;flex-wrap:wrap;margin-bottom:.4rem">
-              <span class="skcol on" data-c="#ff3b30" style="background:#ff3b30"></span>
-              <span class="skcol" data-c="#ffd60a" style="background:#ffd60a"></span>
-              <span class="skcol" data-c="#30d158" style="background:#30d158"></span>
-              <span class="skcol" data-c="#0a84ff" style="background:#0a84ff"></span>
-              <span class="skcol" data-c="#ffffff" style="background:#ffffff"></span>
-              <span class="skcol" data-c="#111111" style="background:#111111"></span>
-              <label class="hint" style="margin-left:.4rem">Dicke <input id="skWidth" type="range" min="2" max="22" value="6" style="vertical-align:middle"></label>
+          <div id="skEditor" class="skmodal" style="display:none">
+            <div class="sktools">
+              {% if can_manage %}
+              <span id="skPalette">
+                <span class="skcol on" data-c="#ff3b30" style="background:#ff3b30"></span>
+                <span class="skcol" data-c="#ffd60a" style="background:#ffd60a"></span>
+                <span class="skcol" data-c="#30d158" style="background:#30d158"></span>
+                <span class="skcol" data-c="#0a84ff" style="background:#0a84ff"></span>
+                <span class="skcol" data-c="#ffffff" style="background:#ffffff"></span>
+                <span class="skcol" data-c="#111111" style="background:#111111"></span>
+              </span>
+              <label class="hint">Dicke <input id="skWidth" type="range" min="2" max="22" value="6" style="vertical-align:middle"></label>
               <button type="button" id="skUndo" title="Letzten Strich zurück">↶</button>
               <button type="button" id="skClear">leeren</button>
               <button type="button" id="skSave">speichern</button>
-              <button type="button" id="skCancel">abbrechen</button>
+              {% endif %}
+              <button type="button" id="skCancel">schließen</button>
+              <span class="hint" id="skHint" style="margin-left:auto"></span>
             </div>
-            {% endif %}
-            <canvas id="skCanvas" style="width:100%;border-radius:8px;background:#0a0f0a;display:block;touch-action:none;cursor:crosshair"></canvas>
+            <div class="skstage"><canvas id="skCanvas"></canvas></div>
           </div>
           <div style="margin-top:.5rem"><strong>Skizzen</strong></div>
           <ul class="items" id="skList"></ul>
@@ -370,7 +380,7 @@ poll();
     editId=id||null; editT=t||0; strokes=[]; cur=null;
     const img=new Image();
     img.onload=()=>{ canvas.width=img.naturalWidth; canvas.height=img.naturalHeight; bg=img; redraw();
-      document.getElementById("skEditor").style.display="block";
+      document.getElementById("skEditor").style.display="flex";
       const h=document.getElementById("skHint"); if(h) h.textContent="Bei "+mmssSK(editT)+" — malen und speichern."; };
     img.onerror=()=>{ const h=document.getElementById("skHint"); if(h) h.textContent="Standbild konnte nicht geladen werden."; };
     img.src=src;
