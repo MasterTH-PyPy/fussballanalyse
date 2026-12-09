@@ -57,28 +57,45 @@
         </div>
       </div>
       <div class="hl">
-        {% if match %}
-        <strong>Eigenen Marker setzen <span class="hint">(an aktueller Stelle)</span></strong>
-        <div class="quickhl" style="margin-top:.3rem">
-          <button type="button" class="qh goal" data-type="linkes Tor">⚽ Tor&nbsp;links</button>
-          <button type="button" class="qh goal" data-type="rechtes Tor">⚽ Tor&nbsp;rechts</button>
-          <button type="button" class="qh" data-type="Chance">Chance</button>
-          <button type="button" class="qh" data-type="Ecke">Ecke</button>
-          <button type="button" class="qh" data-type="Parade">Parade</button>
-          <button type="button" class="qh" data-type="Foul">Foul</button>
+        <div class="htabs">
+          <button type="button" class="htab on" data-tab="marker">Marker</button>
+          <button type="button" class="htab" data-tab="highlights">Highlights</button>
+          <button type="button" class="htab" data-tab="aktionen">Aktionen</button>
         </div>
-        <div class="row" style="margin:.5rem 0">
-          <select id="hltype" style="width:auto">{% for t in hl_types %}<option>{{ t }}</option>{% endfor %}</select>
-          <button type="button" id="hladd">weiteres setzen</button>
+
+        <div class="hpane" data-pane="marker">
+          {% if match %}
+          <strong>Eigenen Marker setzen <span class="hint">(an aktueller Stelle)</span></strong>
+          <div class="quickhl" style="margin-top:.3rem">
+            <button type="button" class="qh goal" data-type="linkes Tor">⚽ Tor&nbsp;links</button>
+            <button type="button" class="qh goal" data-type="rechtes Tor">⚽ Tor&nbsp;rechts</button>
+            <button type="button" class="qh" data-type="Chance">Chance</button>
+            <button type="button" class="qh" data-type="Ecke">Ecke</button>
+            <button type="button" class="qh" data-type="Parade">Parade</button>
+            <button type="button" class="qh" data-type="Foul">Foul</button>
+          </div>
+          <div class="row" style="margin:.5rem 0">
+            <select id="hltype" style="width:auto">{% for t in hl_types %}<option>{{ t }}</option>{% endfor %}</select>
+            <button type="button" id="hladd">weiteres setzen</button>
+          </div>
+          {% endif %}
+          <div class="row" style="justify-content:space-between;align-items:center;margin-top:.4rem">
+            <strong id="umarklbl" style="display:none">Gesetzte Marker</strong>
+            <select id="umarkfilter" style="width:auto;display:none"><option value="">alle</option></select>
+          </div>
+          <ul id="umarks"></ul>
         </div>
-        {% endif %}
-        <strong id="umarklbl" style="display:none">Manuelle Marker</strong>
-        <ul id="umarks"></ul>
-        <strong>Highlight-Kandidaten</strong>
-        <ul id="list"></ul>
-        <strong id="actlbl" style="display:none">Aktionen (Pässe / Schüsse)</strong>
-        <div id="actsum" class="hint" style="margin:.2rem 0"></div>
-        <ul id="acts"></ul>
+
+        <div class="hpane" data-pane="highlights" style="display:none">
+          <strong>Highlight-Kandidaten</strong>
+          <ul id="list"></ul>
+        </div>
+
+        <div class="hpane" data-pane="aktionen" style="display:none">
+          <strong id="actlbl" style="display:none">Aktionen (Pässe / Schüsse)</strong>
+          <div id="actsum" class="hint" style="margin:.2rem 0"></div>
+          <ul id="acts"></ul>
+        </div>
       </div>
     </div>
     <div class="box" id="hmbox" style="display:none">
@@ -159,11 +176,27 @@ function renderActions(list, counts){
   });
 }
 
+let allMarks=[];
 function renderUmarks(list){
+  if(list) allMarks=list;
   const um=document.getElementById("umarks"); if(!um) return;
-  document.getElementById("umarklbl").style.display = list.length ? "block" : "none";
+  // Filter-Dropdown (Trainer/Spieler) befüllen
+  const sel=document.getElementById("umarkfilter");
+  if(sel){
+    const users=[...new Set(allMarks.map(h=>h.user))].sort();
+    const cur=sel.value;
+    sel.innerHTML='<option value="">alle ('+allMarks.length+')</option>'+
+      users.map(u=>{const n=allMarks.filter(h=>h.user===u).length;
+        return '<option value="'+u+'">'+u+' ('+n+')</option>';}).join("");
+    sel.value=[...sel.options].some(o=>o.value===cur)?cur:"";
+    sel.style.display = users.length>1 ? "inline-block" : "none";
+  }
+  const f=sel?sel.value:"";
+  const shown=allMarks.filter(h=>!f||h.user===f);
+  document.getElementById("umarklbl").style.display = allMarks.length ? "block" : "none";
   um.innerHTML="";
-  list.forEach(h=>{
+  if(!shown.length){ um.innerHTML='<li class="hint" style="justify-content:flex-start">keine Marker</li>'; return; }
+  shown.forEach(h=>{
     const li=document.createElement("li"); li.className="manual"; li.dataset.t=h.t;
     const who=h.mine?"":(" · "+h.user), team=h.team?(" — "+h.team):"";
     const del=h.mine?`<button class="del" data-del="1" style="margin-left:.6rem">×</button>`:"";
@@ -195,6 +228,15 @@ document.querySelectorAll(".speed button").forEach(b=>b.addEventListener("click"
 document.querySelectorAll(".quickhl .qh").forEach(b=>b.addEventListener("click",()=>addMark(b.dataset.type,b)));
 (function(){ const a=document.getElementById("hladd");
   if(a) a.addEventListener("click",()=>addMark(document.getElementById("hltype").value,a)); })();
+
+// Reiter Marker / Highlights / Aktionen
+document.querySelectorAll(".htab").forEach(t=>t.addEventListener("click",()=>{
+  document.querySelectorAll(".htab").forEach(x=>x.classList.toggle("on",x===t));
+  const tab=t.dataset.tab;
+  document.querySelectorAll(".hpane").forEach(p=>p.style.display=(p.dataset.pane===tab)?"":"none");
+}));
+(function(){ const sel=document.getElementById("umarkfilter");
+  if(sel) sel.addEventListener("change",()=>renderUmarks()); })();
 
 function showResult(j){
   document.getElementById("progress").style.display="none";

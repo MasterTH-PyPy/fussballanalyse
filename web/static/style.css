@@ -142,6 +142,9 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 .utabs{display:flex;flex-wrap:wrap;gap:.4rem;margin:.4rem 0}
 .ut{padding:.4rem .75rem}
 .ut.on{background:var(--accent);color:#06240f;border-color:var(--accent);font-weight:700}
+.htabs{display:flex;gap:.3rem;margin-bottom:.6rem}
+.htab{flex:1;padding:.45rem .3rem;font-size:.92rem}
+.htab.on{background:var(--accent);color:#06240f;border-color:var(--accent);font-weight:700}
 .trsel summary{cursor:pointer;padding:.25rem .4rem;border:1px solid var(--border);border-radius:7px;display:inline-block}
 .trsel[open] summary{margin-bottom:.3rem}
 .teamrows{display:flex;flex-direction:column;gap:.5rem;margin:.5rem 0}
