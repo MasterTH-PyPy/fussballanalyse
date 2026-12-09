@@ -1309,7 +1309,8 @@ def match_calibrate(mid):
 
 
 # ── Kamerabewegung ausgleichen (für schwenkende Kameras) ────────────────────
-_MOTION_CACHE = {}   # path -> (mtime, dict)
+_MOTION_CACHE = {}      # path -> (mtime, dict)
+_MOTION_PROGRESS = {}   # mid -> {state, done, total, info/error}
 
 
 def _motion_job(m):
@@ -1349,7 +1350,7 @@ def _motion_records(job):
     return recs
 
 
-def _run_motion(m, work_width=960, step=1):
+def _run_motion(m, work_width=960, step=1, progress=None):
     """Kamerabewegung schätzen und als <stem>_motion.json ablegen (CPU, keine GPU)."""
     job = _motion_job(m)
     if not job:
@@ -1360,7 +1361,7 @@ def _run_motion(m, work_width=960, step=1):
         raise RuntimeError("Keine Tracking-Daten für die Bewegungsschätzung vorhanden.")
     if step > 1:
         recs = recs[::step]
-    res = motion_mod.estimate(job["video"], recs, work_width=work_width)
+    res = motion_mod.estimate(job["video"], recs, work_width=work_width, progress=progress)
     Path(_motion_path(job)).write_text(json.dumps(res), encoding="utf-8")
     _MOTION_CACHE.pop(_motion_path(job), None)
     q = sorted(v for v in res["quality"].values() if v >= 0)
@@ -1403,18 +1404,51 @@ def _nearest_frame(data, f):
     return min(cand, key=lambda k: abs(k - f))
 
 
+def _motion_worker(mid):
+    m = matches.get(mid)
+    prog = _MOTION_PROGRESS.get(mid)
+    if not m or prog is None:
+        return
+
+    def cb(i, n):
+        prog["done"], prog["total"] = i, n
+
+    try:
+        info = _run_motion(m, progress=cb)
+        prog.update(state="done", info=info, done=prog.get("total", 1) or 1,
+                    total=prog.get("total", 1) or 1)
+    except Exception as e:
+        prog.update(state="error", error=str(e))
+
+
 @app.route("/match/<mid>/motion", methods=["POST"])
 def match_motion(mid):
-    """Kamerabewegungs-Ausgleich berechnen (nachgelagert, CPU)."""
+    """Kamerabewegungs-Ausgleich im Hintergrund starten (CPU). Fortschritt per
+    /motion_progress abfragen."""
     m = matches.get(mid)
     if not m or not m.get("video"):
         abort(404)
     require(can_manage(m))
-    try:
-        info = _run_motion(m)
-    except Exception as e:
-        return jsonify(error=str(e)), 500
-    return jsonify(ok=True, **info)
+    cur = _MOTION_PROGRESS.get(mid)
+    if cur and cur.get("state") == "running":
+        return jsonify(ok=True, running=True)
+    _MOTION_PROGRESS[mid] = {"state": "running", "done": 0, "total": 0}
+    threading.Thread(target=_motion_worker, args=(mid,), daemon=True).start()
+    return jsonify(ok=True, running=True)
+
+
+@app.route("/match/<mid>/motion_progress")
+def match_motion_progress(mid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_manage(m))
+    p = _MOTION_PROGRESS.get(mid)
+    if not p:
+        if m.get("motion"):
+            return jsonify(state="done", info=m["motion"], done=1, total=1)
+        return jsonify(state="idle")
+    return jsonify(**p)
 
 
 @app.route("/match/<mid>/motion_at")

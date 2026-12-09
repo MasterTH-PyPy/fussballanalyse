@@ -59,12 +59,12 @@
       <div class="box" style="margin-top:.8rem">
         <strong>Schwenkende Kamera</strong>
         <p class="hint" style="margin:.35rem 0">
-          Eine Kalibrierung gilt nur für genau ein Standbild. Damit das Feld bei
-          Veo-Schwenks mitgezogen wird, einmal den Kamera-Ausgleich berechnen
-          (nur CPU, läuft je nach Länge ein paar Minuten).</p>
+          Die Kamera schwenkt im Video hin und her. Damit das Feld dabei an der
+          richtigen Stelle bleibt, einmal diesen Ausgleich berechnen — das dauert
+          je nach Spiellänge ein paar Minuten.</p>
         <button type="button" id="mbtn" onclick="runMotion()">🎥 Kamera-Ausgleich berechnen</button>
         <p class="hint" id="mstat" style="margin-top:.5rem">
-          {% if m.motion %}Berechnet · {{ m.motion.frames }} Frames · Inlier-Median {{ m.motion.median_inliers }}{% else %}Noch nicht berechnet.{% endif %}
+          {% if m.motion %}Fertig berechnet.{% else %}Noch nicht berechnet.{% endif %}
         </p>
       </div>
     </div>
@@ -194,18 +194,34 @@ async function fetchMcal(){
   try{ var r=await fetch("/match/"+MIDk+"/motion_at?t="+calT.toFixed(2));
     var d=await r.json(); if(r.ok){ Mcal=d.M; } }catch(e){}
 }
+function qualWord(med){ return med>=100?"gut":med>=60?"brauchbar":"schwach — evtl. an einer Stelle mit mehr Linien kalibrieren"; }
+function motionBar(pct){
+  return '<span style="display:inline-block;width:160px;height:10px;background:#1e2a1e;border-radius:5px;vertical-align:middle;overflow:hidden">'
+    +'<span style="display:block;height:100%;background:#22c55e;width:'+pct+'%"></span></span> '+pct+'%'; }
 async function runMotion(){
-  var btn=document.getElementById("mbtn"), st=document.getElementById("mstat");
-  btn.disabled=true; st.textContent="Berechne Kamera-Ausgleich … das kann ein paar Minuten dauern.";
-  try{
-    var r=await fetch("/match/"+MIDk+"/motion",{method:"POST"});
-    var d=await r.json();
-    if(r.ok){ HAS_MOTION=true;
-      st.textContent="Berechnet · "+d.frames+" Frames · Inlier-Median "+d.median_inliers
-        +(d.median_inliers<60?" (wenig — evtl. Stelle mit mehr Linien wählen)":" — gut.");
+  var btn=document.getElementById("mbtn");
+  btn.disabled=true;
+  document.getElementById("mstat").innerHTML="Wird berechnet … "+motionBar(0);
+  try{ await fetch("/match/"+MIDk+"/motion",{method:"POST"}); }
+  catch(e){ document.getElementById("mstat").textContent="Fehler beim Starten."; btn.disabled=false; return; }
+  pollMotion();
+}
+function pollMotion(){
+  fetch("/match/"+MIDk+"/motion_progress").then(function(r){return r.json();}).then(function(p){
+    var st=document.getElementById("mstat"), btn=document.getElementById("mbtn");
+    if(p.state==="running" || p.state==="idle"){
+      var pct=p.total?Math.round(100*p.done/p.total):0;
+      st.innerHTML="Wird berechnet … "+motionBar(pct);
+      setTimeout(pollMotion, 1200);
+    } else if(p.state==="done"){
+      HAS_MOTION=true; var i=p.info||{};
+      st.textContent="Fertig — Qualität: "+qualWord(i.median_inliers||0)+".";
       if(Hcal){ fetchMcal(); }
-    } else { st.textContent="Fehler: "+(d.error||r.status); btn.disabled=false; }
-  }catch(e){ st.textContent="Fehler beim Berechnen."; btn.disabled=false; }
+      btn.disabled=false;
+    } else if(p.state==="error"){
+      st.textContent="Fehler: "+(p.error||"unbekannt"); btn.disabled=false;
+    } else { setTimeout(pollMotion,1200); }
+  }).catch(function(){ setTimeout(pollMotion,1600); });
 }
 function onFollow(){
   following=document.getElementById("follow").checked;
