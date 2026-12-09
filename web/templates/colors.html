@@ -23,13 +23,18 @@
   </ol>
 
   <div class="layout" style="align-items:flex-start">
-    <div style="flex:2 1 520px;min-width:320px">
+    <div style="flex:2 1 520px;min-width:300px">
       <div class="vidbox"><video id="player" controls preload="auto" src="/match/{{ m.id }}/video"></video></div>
       <div class="row" style="gap:1rem;align-items:center;margin:.6rem 0">
         <button type="button" id="grabframe" onclick="grabFrame()">📸 Frame laden</button>
+        <button type="button" onclick="document.getElementById('frame').style.display='none'">✕ ausblenden</button>
         <span class="hint" id="pickhint">Video an eine gute Stelle spulen, dann „Frame laden".</span>
       </div>
-      <canvas id="pickcanvas" onclick="sampleColor(event)" style="display:none;max-width:100%;max-height:55vh;width:auto;height:auto;border-radius:10px;cursor:crosshair;border:1px solid #2a3a2a;margin-top:.5rem"></canvas>
+      <div style="max-width:100%">
+        <img id="frame" alt="" onclick="sampleColor(event)"
+             style="display:none;width:100%;height:auto;border-radius:10px;cursor:crosshair;border:1px solid #2a3a2a">
+      </div>
+      <canvas id="sampler" style="display:none"></canvas>
     </div>
 
     <div style="flex:1 1 280px;min-width:260px">
@@ -46,7 +51,7 @@
         </div>
         <button type="submit" style="margin-top:.9rem">Farben speichern</button>
         <p class="hint" style="margin-top:.6rem">Nach dem Speichern bestehende Analysen über
-          „↻ Neu auswerten" aktualisieren. Neue Analysen nutzen die Farben automatisch.</p>
+          „↻ Neu auswerten" aktualisieren.</p>
       </form>
     </div>
   </div>
@@ -57,41 +62,45 @@ var MIDc = "{{ m.id }}", activeC = null, haveFrameC = false;
 var KEYSC = {home:"Heim", away:"Gast", ref:"Schiri"};
 function hintC(t){ var e=document.getElementById("pickhint"); if(e) e.textContent=t; }
 function grabFrame(){
-  var player=document.getElementById("player"), cv=document.getElementById("pickcanvas");
+  var player=document.getElementById("player");
   var t=(player&&player.currentTime)||0;
   hintC("Frame wird geladen …");
-  var img=new Image();
-  img.onload=function(){ cv.width=img.naturalWidth; cv.height=img.naturalHeight; cv.style.display="block";
-    cv.getContext("2d").drawImage(img,0,0); haveFrameC=true;
-    hintC("Frame geladen — Pipette wählen und ins Bild klicken."); };
+  var img=document.getElementById("frame");
+  img.onload=function(){
+    img.style.display="block";
+    var c=document.getElementById("sampler"); c.width=img.naturalWidth; c.height=img.naturalHeight;
+    try{ c.getContext("2d").drawImage(img,0,0); }catch(e){}
+    haveFrameC=true;
+    hintC("Frame geladen — Pipette wählen und ins Bild klicken.");
+  };
   img.onerror=function(){ hintC("Frame konnte nicht geladen werden."); };
   img.src="/match/"+MIDc+"/frame?t="+t.toFixed(2)+"&_="+Date.now();
 }
 async function pickColor(k, btn){
   var all=document.querySelectorAll(".pipette");
   for(var i=0;i<all.length;i++) all[i].classList.toggle("on", all[i]===btn);
-  if(window.isSecureContext && window.EyeDropper){     // nur über HTTPS/localhost
+  if(window.isSecureContext && window.EyeDropper){
     hintC("Farbgreifer offen — klick auf einen "+KEYSC[k]+"-Spieler.");
     try{ var r=await new EyeDropper().open();
       document.getElementById("c_"+k).value=r.sRGBHex;
-      hintC(KEYSC[k]+" gesetzt: "+r.sRGBHex+" — nächstes Team oder speichern."); return; }
-    catch(e){ /* abgebrochen -> auf Standbild-Modus zurückfallen */ }
+      hintC(KEYSC[k]+" gesetzt: "+r.sRGBHex); return; }
+    catch(e){ /* zurück auf Standbild */ }
   }
-  activeC=k;                                            // Standbild-Modus (auch über HTTP)
-  if(!haveFrameC){ grabFrame(); hintC("Pipette "+KEYSC[k]+" aktiv — kurz warten (Frame lädt), dann ins Standbild klicken."); }
+  activeC=k;
+  if(!haveFrameC){ grabFrame(); hintC("Pipette "+KEYSC[k]+" aktiv — Frame lädt, dann ins Bild klicken."); }
   else hintC("Pipette "+KEYSC[k]+" aktiv — jetzt im Standbild auf einen Spieler klicken.");
 }
 function sampleColor(e){
   if(!activeC){ hintC("Erst rechts eine Pipette (Heim/Gast/Schiri) wählen."); return; }
-  var cv=document.getElementById("pickcanvas"), r=cv.getBoundingClientRect();
-  var x=Math.max(0,Math.min(cv.width-1, Math.round((e.clientX-r.left)/r.width*cv.width)));
-  var y=Math.max(0,Math.min(cv.height-1, Math.round((e.clientY-r.top)/r.height*cv.height)));
+  var img=document.getElementById("frame"), r=img.getBoundingClientRect();
+  var x=Math.max(0,Math.min(img.naturalWidth-1, Math.round((e.clientX-r.left)/r.width*img.naturalWidth)));
+  var y=Math.max(0,Math.min(img.naturalHeight-1, Math.round((e.clientY-r.top)/r.height*img.naturalHeight)));
   try{
-    var d=cv.getContext("2d").getImageData(x,y,1,1).data;
+    var d=document.getElementById("sampler").getContext("2d").getImageData(x,y,1,1).data;
     var hex="#"+[d[0],d[1],d[2]].map(function(v){return v.toString(16).padStart(2,"0");}).join("");
     document.getElementById("c_"+activeC).value=hex;
     hintC(KEYSC[activeC]+" gesetzt: "+hex+" — nächstes Team oder speichern.");
-  }catch(err){ hintC("Pixel ließ sich nicht lesen — bitte Chrome/Edge verwenden (Farbgreifer)."); }
+  }catch(err){ hintC("Pixel ließ sich nicht lesen."); }
 }
 </script>
 </body>

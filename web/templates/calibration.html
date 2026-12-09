@@ -19,18 +19,23 @@
   <ol class="hint" style="margin:.4rem 0 1rem 1.1rem;line-height:1.8">
     <li>Video an eine Stelle mit vielen sichtbaren Feldlinien spulen → „Frame laden".</li>
     <li>Feldmaße (Länge × Breite) grob eintragen.</li>
-    <li>Einfach der Reihe nach ins Bild klicken: erst die Ecken, dann Mittellinie/Mittelpunkt (die Reihenfolge steht im Hinweis). Oder rechts gezielt einen Punkt wählen. Mindestens 4.</li>
-    <li>„Kalibrierung speichern" — die Vorschau legt das Feldmodell über dein Bild.</li>
+    <li>Der Reihe nach ins Bild klicken (der Hinweis sagt, welcher Punkt dran ist) — oder rechts gezielt wählen. Mind. 4.</li>
+    <li>„Kalibrierung speichern" — das gelbe Feldmodell legt sich zur Kontrolle über dein Bild.</li>
   </ol>
 
   <div class="layout" style="align-items:flex-start">
-    <div style="flex:2 1 560px;min-width:320px">
+    <div style="flex:2 1 560px;min-width:300px">
       <div class="vidbox"><video id="player" controls preload="auto" src="/match/{{ m.id }}/video"></video></div>
       <div class="row" style="gap:1rem;align-items:center;margin:.6rem 0">
-        <button type="button" id="grabframe" onclick="grabFrame()">📸 Frame laden</button>
+        <button type="button" onclick="grabFrame()">📸 Frame laden</button>
+        <button type="button" onclick="hideFrame()">✕ ausblenden</button>
         <span class="hint" id="hint">Video an eine gute Stelle spulen, dann „Frame laden".</span>
       </div>
-      <canvas id="cv" onclick="clickFrame(event)" style="display:none;max-width:100%;max-height:55vh;width:auto;height:auto;border-radius:10px;cursor:crosshair;border:1px solid #2a3a2a;margin-top:.5rem"></canvas>
+      <div id="stage" style="position:relative;display:none;max-width:100%;line-height:0">
+        <img id="frame" alt="" onclick="clickFrame(event)"
+             style="display:block;width:100%;height:auto;border-radius:10px;cursor:crosshair;border:1px solid #2a3a2a">
+        <svg id="ov" style="position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none"></svg>
+      </div>
     </div>
 
     <div style="flex:1 1 300px;min-width:270px">
@@ -57,12 +62,11 @@ var MIDk="{{ m.id }}";
 var LM=[["Ecke oben-links",0,0],["Ecke oben-rechts",1,0],["Ecke unten-rechts",1,1],
         ["Ecke unten-links",0,1],["Mittellinie oben",.5,0],["Mittellinie unten",.5,1],
         ["Mittelpunkt",.5,.5]];
-var frameImg=null, active=null, picks={}, previewH=null;
-function cvEl(){ return document.getElementById("cv"); }
-function ctxEl(){ return cvEl().getContext("2d"); }
+var imgW=0, imgH=0, active=null, picks={}, previewH=null;
 function hintK(t){ document.getElementById("hint").textContent=t; }
 function L(){ return +document.getElementById("pL").value||100; }
 function W(){ return +document.getElementById("pW").value||64; }
+function nextOpen(){ for(var i=0;i<LM.length;i++){ if(!picks[LM[i][0]]) return LM[i][0]; } return null; }
 
 function chips(){
   var el=document.getElementById("lmchips"); el.innerHTML="";
@@ -75,54 +79,53 @@ function chips(){
   });
   var n=Object.keys(picks).length;
   document.getElementById("count").textContent=n+" Punkte gesetzt"+(n<4?" (mind. 4)":"");
-  document.getElementById("save").disabled=n<4||!frameImg;
-}
-function redraw(){
-  if(!frameImg) return;
-  var cv=cvEl(), ctx=ctxEl();
-  ctx.drawImage(frameImg,0,0,cv.width,cv.height);
-  LM.forEach(function(it){ var p=picks[it[0]]; if(!p) return;
-    ctx.fillStyle="#22c55e"; ctx.strokeStyle="#06240f"; ctx.lineWidth=2;
-    ctx.beginPath(); ctx.arc(p[0],p[1],7,0,6.283); ctx.fill(); ctx.stroke();
-    ctx.fillStyle="#fff"; ctx.font="12px system-ui"; ctx.fillText(it[0],p[0]+9,p[1]-9); });
-  if(previewH) drawModel();
+  document.getElementById("save").disabled=n<4||!imgW;
 }
 function ap(H,x,y){ var a=H[0][0]*x+H[0][1]*y+H[0][2], b=H[1][0]*x+H[1][1]*y+H[1][2],
   c=H[2][0]*x+H[2][1]*y+H[2][2]||1e-9; return [a/c,b/c]; }
-function drawModel(){
-  var l=L(), w=W(), ctx=ctxEl();
-  ctx.strokeStyle="#ffd33a"; ctx.lineWidth=3; ctx.beginPath();
-  var out=[[0,0],[l,0],[l,w],[0,w],[0,0],[l/2,0],[l/2,w]];
-  out.forEach(function(pt,i){ var P=ap(previewH,pt[0],pt[1]);
-    if(i===0||i===5) ctx.moveTo(P[0],P[1]); else ctx.lineTo(P[0],P[1]); });
-  ctx.stroke();
-  ctx.beginPath(); var r=Math.min(9.15,w/3);
-  for(var a=0;a<=48;a++){ var t=a/48*6.283; var P=ap(previewH,l/2+r*Math.cos(t),w/2+r*Math.sin(t));
-    if(a===0)ctx.moveTo(P[0],P[1]); else ctx.lineTo(P[0],P[1]); }
-  ctx.stroke();
+function poly(pts,col){ return '<polyline points="'+pts.map(function(P){return P[0].toFixed(1)+","+P[1].toFixed(1);}).join(" ")+'" fill="none" stroke="'+col+'" stroke-width="4"/>'; }
+function redraw(){
+  var svg=document.getElementById("ov"); if(!imgW){ svg.innerHTML=""; return; }
+  var s="";
+  LM.forEach(function(it){ var p=picks[it[0]]; if(!p) return;
+    s+='<circle cx="'+p[0]+'" cy="'+p[1]+'" r="10" fill="#22c55e" stroke="#06240f" stroke-width="3"/>';
+    s+='<text x="'+(p[0]+14)+'" y="'+(p[1]-10)+'" fill="#fff" font-size="22">'+it[0]+'</text>';
+  });
+  if(previewH){
+    var l=L(), w=W();
+    s+=poly([[0,0],[l,0],[l,w],[0,w],[0,0]].map(function(pt){return ap(previewH,pt[0],pt[1]);}),"#ffd33a");
+    s+=poly([[l/2,0],[l/2,w]].map(function(pt){return ap(previewH,pt[0],pt[1]);}),"#ffd33a");
+    var circ=[], r=Math.min(9.15,w/3);
+    for(var a=0;a<=48;a++){ var t=a/48*6.283; circ.push(ap(previewH,l/2+r*Math.cos(t),w/2+r*Math.sin(t))); }
+    s+=poly(circ,"#ffd33a");
+  }
+  svg.innerHTML=s;
 }
 function grabFrame(){
-  var player=document.getElementById("player"), cv=cvEl();
+  var player=document.getElementById("player");
   var t=(player&&player.currentTime)||0;
   hintK("Frame wird geladen …");
-  var img=new Image();
-  img.onload=function(){ cv.width=img.naturalWidth; cv.height=img.naturalHeight; cv.style.display="block";
-    frameImg=img; previewH=null; redraw(); chips();
-    var nx=nextOpen(); hintK(nx ? ("Frame geladen — klick ins Bild auf: "+nx) : "Frame geladen."); };
+  var img=document.getElementById("frame");
+  img.onload=function(){
+    imgW=img.naturalWidth; imgH=img.naturalHeight;
+    document.getElementById("ov").setAttribute("viewBox","0 0 "+imgW+" "+imgH);
+    document.getElementById("stage").style.display="block";
+    previewH=null; redraw(); chips();
+    var nx=nextOpen(); hintK(nx ? ("Frame geladen — ins Bild klicken auf: "+nx) : "Frame geladen.");
+  };
   img.onerror=function(){ hintK("Frame konnte nicht geladen werden."); };
   img.src="/match/"+MIDk+"/frame?t="+t.toFixed(2)+"&_="+Date.now();
 }
-function nextOpen(){ for(var i=0;i<LM.length;i++){ if(!picks[LM[i][0]]) return LM[i][0]; } return null; }
+function hideFrame(){ document.getElementById("stage").style.display="none"; }
 function clickFrame(e){
-  if(!frameImg){ hintK("Erst Frame laden."); return; }
-  if(!active){ active=nextOpen(); }          // keiner gewählt -> nächsten offenen nehmen
+  if(!imgW) return;
+  if(!active){ active=nextOpen(); }
   if(!active){ hintK("Alle Punkte gesetzt. Rechts einen anklicken, um ihn neu zu setzen."); return; }
-  var cv=cvEl(), r=cv.getBoundingClientRect();
-  var x=Math.round((e.clientX-r.left)/r.width*cv.width), y=Math.round((e.clientY-r.top)/r.height*cv.height);
-  picks[active]=[x,y];
-  active=null; redraw(); chips();
+  var img=document.getElementById("frame"), r=img.getBoundingClientRect();
+  var x=Math.round((e.clientX-r.left)/r.width*imgW), y=Math.round((e.clientY-r.top)/r.height*imgH);
+  picks[active]=[x,y]; active=null; redraw(); chips();
   var nx=nextOpen();
-  hintK(nx ? ("Gesetzt. Nächster Punkt: "+nx+" — ins Bild klicken.") : "Alle Punkte gesetzt — jetzt speichern.");
+  hintK(nx ? ("Gesetzt. Nächster Punkt: "+nx) : "Alle Punkte gesetzt — jetzt speichern.");
 }
 async function saveCalib(){
   var ip=[], pp=[];
