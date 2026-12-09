@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Technischer Bericht — {{ m.home }} vs {{ m.away }}</title>
 <link rel="stylesheet" href="/static/style.css">
+<style>
+.zoomable{cursor:zoom-in;transition:outline .1s}
+.zoomable:hover{outline:2px solid #ffffff55;outline-offset:2px}
+#lb{position:fixed;inset:0;background:rgba(0,0,0,.9);display:none;align-items:center;
+    justify-content:center;z-index:9999;cursor:zoom-out;padding:2vmin}
+#lb.on{display:flex}
+#lbin{width:94vw;height:92vh;display:flex;align-items:center;justify-content:center}
+#lbin svg{width:100%;height:100%;border-radius:10px}
+#lbhint{position:fixed;top:2vmin;right:3vmin;color:#cbd5e1;font:14px system-ui,sans-serif}
+</style>
 </head>
 <body>
 <div class="topbar">
@@ -69,7 +79,7 @@
       {% set v = hz.vb.split(' ') %}
       <div style="flex:1 1 320px;min-width:260px">
         <div class="hzlabel" style="margin-bottom:.2rem">{{ hz.label }}</div>
-        <svg viewBox="{{ hz.vb }}" preserveAspectRatio="xMidYMid meet"
+        <svg viewBox="{{ hz.vb }}" preserveAspectRatio="xMidYMid meet" class="zoomable"
              style="width:100%;height:auto;border-radius:8px;display:block">
           <rect x="{{ v[0] }}" y="{{ v[1] }}" width="{{ v[2] }}" height="{{ v[3] }}"
                 fill="{{ '#1f6f3a' if r.heat.mode == 'pitch' else '#0e140e' }}"/>
@@ -106,7 +116,7 @@
       {% set v = hz.vb.split(' ') %}
       <div style="flex:1 1 320px;min-width:260px">
         <div class="hzlabel" style="margin-bottom:.2rem">{{ hz.label }}</div>
-        <svg viewBox="{{ hz.vb }}" preserveAspectRatio="xMidYMid meet"
+        <svg viewBox="{{ hz.vb }}" preserveAspectRatio="xMidYMid meet" class="zoomable"
              style="width:100%;height:auto;border-radius:8px;display:block">
           <rect x="{{ v[0] }}" y="{{ v[1] }}" width="{{ v[2] }}" height="{{ v[3] }}"
                 fill="{{ '#1f6f3a' if r.pheat.mode == 'pitch' else '#0e140e' }}"/>
@@ -220,5 +230,24 @@
     vollständig setzen.
   </p>
 </div>
+
+<div id="lb"><div id="lbin"></div><div id="lbhint">Klick zum Schließen</div></div>
+<script>
+(function(){
+  var lb=document.getElementById("lb"), lbin=document.getElementById("lbin");
+  document.addEventListener("click", function(e){
+    var s=e.target.closest ? e.target.closest("svg.zoomable") : null;
+    if(!s) return;
+    lbin.innerHTML="";
+    var c=s.cloneNode(true);
+    c.removeAttribute("class");
+    c.setAttribute("preserveAspectRatio","xMidYMid meet");
+    lbin.appendChild(c);
+    lb.classList.add("on");
+  });
+  lb.addEventListener("click", function(){ lb.classList.remove("on"); lbin.innerHTML=""; });
+  document.addEventListener("keydown", function(e){ if(e.key==="Escape"){ lb.classList.remove("on"); lbin.innerHTML=""; } });
+})();
+</script>
 </body>
 </html>
