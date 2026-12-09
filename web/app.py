@@ -1219,6 +1219,147 @@ def _momentum_bars(series):
     return bars
 
 
+def _ball_halves(job, m):
+    """[(Label, [(f, [cx,cy]), …]), …] je Halbzeit — nur Frames mit Ball."""
+    if not job:
+        return []
+    stem = str(Path(job["video"]).with_suffix(""))
+
+    def balls(files, t0=None, t1=None):
+        out = []
+        for fp in files:
+            if not Path(fp).exists():
+                continue
+            try:
+                _, frames = events_mod.load(fp)
+            except Exception:
+                continue
+            for fr in frames:
+                t = fr.get("t", 0)
+                if (t0 is not None and t < t0) or (t1 is not None and t > t1):
+                    continue
+                b = fr.get("b")
+                if b:
+                    out.append((int(fr.get("f", 0)), b))
+        return out
+
+    if job.get("split") and job.get("has_ht"):
+        res = []
+        for lab, fp in (("1. Halbzeit", stem + "_h1_analysis.jsonl"),
+                        ("2. Halbzeit", stem + "_h2_analysis.jsonl")):
+            bs = balls([fp])
+            if bs:
+                res.append((lab, bs))
+        return res
+    f = stem + "_analysis.jsonl"
+    fps = m.get("fps") or 25.0
+    mk = m.get("marks") or {}
+    hs, he = mk.get("ht_start"), mk.get("ht_end")
+    if hs is not None and he is not None:
+        res = []
+        b1, b2 = balls([f], t1=hs / fps), balls([f], t0=he / fps)
+        if b1:
+            res.append(("1. Halbzeit", b1))
+        if b2:
+            res.append(("2. Halbzeit", b2))
+        if res:
+            return res
+    bs = balls([f])
+    return [("Spiel", bs)] if bs else []
+
+
+_HM_GX, _HM_GY = 24, 15   # Rasterauflösung der Heatmap
+
+
+def _bin_grid(pts, x0, y0, x1, y1):
+    """Punkte (Nx2) in ein GXxGY-Raster über [x0,x1]x[y0,y1] zählen -> Zellen."""
+    import numpy as np
+    w, h = (x1 - x0) or 1.0, (y1 - y0) or 1.0
+    cw, ch = w / _HM_GX, h / _HM_GY
+    grid = np.zeros((_HM_GY, _HM_GX))
+    for x, y in pts:
+        i = int((x - x0) / w * _HM_GX)
+        j = int((y - y0) / h * _HM_GY)
+        if 0 <= i < _HM_GX and 0 <= j < _HM_GY:
+            grid[j, i] += 1
+    mx = grid.max() or 1.0
+    cells = []
+    for j in range(_HM_GY):
+        for i in range(_HM_GX):
+            v = grid[j, i] / mx
+            if v > 0.02:
+                cells.append({"x": round(x0 + i * cw, 2), "y": round(y0 + j * ch, 2),
+                              "w": round(cw, 2), "h": round(ch, 2), "v": round(v, 3)})
+    return cells
+
+
+def _heatmap_halves(job, m):
+    """Ball-Heatmap je Halbzeit. Pflicht: Kamera-Ausgleich (holt den Ball ins
+    stabile Bezugsbild). Mit Kalibrierung -> echte Draufsicht (A), sonst
+    stabilisierte Kameraansicht (B)."""
+    motion = _load_motion(m)
+    if not motion:
+        return {"mode": "none", "halves": []}
+    import numpy as np
+    frames = motion["frames"]
+    fps = motion.get("fps") or (m.get("fps") or 25.0)
+
+    def M_of(f):
+        return frames[str(_nearest_frame(motion, f))]
+
+    cal = m.get("calibration") or {}
+    has_pitch = bool(cal.get("H_img2pitch") and cal.get("ref_t") is not None)
+    H0 = L = Wm = None
+    if has_pitch:
+        Mcal = M_of(int(round(cal["ref_t"] * fps)))
+        try:
+            H0 = calib_mod.anchor_img2pitch(cal["H_img2pitch"], Mcal)
+            L, Wm = float(cal["pitch"][0]), float(cal["pitch"][1])
+        except Exception:
+            has_pitch = False
+
+    halves = _ball_halves(job, m)
+    refs = []
+    for lab, bs in halves:
+        pts = []
+        for f, b in bs:
+            M = M_of(f)
+            den = (M[6] * b[0] + M[7] * b[1] + M[8]) or 1e-9
+            pts.append([(M[0] * b[0] + M[1] * b[1] + M[2]) / den,
+                        (M[3] * b[0] + M[4] * b[1] + M[5]) / den])
+        refs.append((lab, np.array(pts, float) if pts else np.zeros((0, 2))))
+
+    out_halves = []
+    if has_pitch:
+        model = calib_mod.pitch_model(L, Wm)
+        segs = [{"x1": round(s[0], 2), "y1": round(s[1], 2),
+                 "x2": round(s[2], 2), "y2": round(s[3], 2)} for s in model["segments"]]
+        circle = " ".join(f"{p[0]:.2f},{p[1]:.2f}" for p in model["circle"])
+        for lab, ref in refs:
+            cells = []
+            if len(ref):
+                pit = calib_mod.apply_h(H0, ref)
+                cells = _bin_grid(pit, 0, 0, L, Wm)
+            out_halves.append({"label": lab, "cells": cells, "vb": f"0 0 {L:.1f} {Wm:.1f}",
+                               "segs": segs, "circle": circle})
+        return {"mode": "pitch", "halves": out_halves}
+
+    # Kameraansicht: gemeinsamer Ausschnitt (robuste 2/98-Perzentile) über alle HZ
+    allpts = np.vstack([r for _, r in refs if len(r)]) if any(len(r) for _, r in refs) else np.zeros((0, 2))
+    if not len(allpts):
+        return {"mode": "none", "halves": []}
+    x0, y0 = np.percentile(allpts, 2, axis=0)
+    x1, y1 = np.percentile(allpts, 98, axis=0)
+    pad = 0.06
+    dx, dy = (x1 - x0) * pad, (y1 - y0) * pad
+    x0, y0, x1, y1 = x0 - dx, y0 - dy, x1 + dx, y1 + dy
+    vb = f"{x0:.1f} {y0:.1f} {(x1 - x0):.1f} {(y1 - y0):.1f}"
+    for lab, ref in refs:
+        cells = _bin_grid(ref, x0, y0, x1, y1) if len(ref) else []
+        out_halves.append({"label": lab, "cells": cells, "vb": vb, "segs": [], "circle": ""})
+    return {"mode": "camera", "halves": out_halves}
+
+
 def build_report(m):
     uh = m.get("user_highlights", {})
     markers = []
@@ -1278,9 +1419,11 @@ def build_report(m):
     home_col = rgb_hex(m.get("team_colors"), "home", "#2a6df4")
     away_col = rgb_hex(m.get("team_colors"), "away", "#e23b3b")
 
+    heat = _heatmap_halves(job, m) if job else {"mode": "none", "halves": []}
+
     return {
         "mom_halves": mom_halves, "home_col": home_col, "away_col": away_col,
-        "has_momentum": bool(mom_halves),
+        "has_momentum": bool(mom_halves), "heat": heat,
         "home_name": m.get("home") or "Heim", "away_name": m.get("away") or "Gast",
         "counts": counts, "marker_order": REPORT_MARKERS,
         "tore": len(goals), "tore_home": tore_home, "tore_away": tore_away,
@@ -1407,6 +1550,10 @@ def match_calibrate(mid):
     data = request.get_json(silent=True) or {}
     ip, pp = data.get("image_points") or [], data.get("pitch_points") or []
     pitch = data.get("pitch") or [100, 64]
+    try:
+        ref_t = max(0.0, float(data.get("ref_t", 0)))     # Zeitpunkt des kalibrierten Frames
+    except (TypeError, ValueError):
+        ref_t = 0.0
     if len(ip) < 4 or len(ip) != len(pp):
         return jsonify(error="Mindestens 4 zugeordnete Punkte nötig."), 400
     try:
@@ -1415,7 +1562,7 @@ def match_calibrate(mid):
         return jsonify(error=str(e)), 400
     m["calibration"] = {"image_points": ip, "pitch_points": pp, "pitch": [pitch[0], pitch[1]],
                         "H_img2pitch": res["H_img2pitch"], "H_pitch2img": res["H_pitch2img"],
-                        "error_m": res["error_m"]}
+                        "error_m": res["error_m"], "ref_t": round(ref_t, 3)}
     save_match_meta(m)
     return jsonify(ok=True, error_m=res["error_m"], H_pitch2img=res["H_pitch2img"])
 

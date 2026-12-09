@@ -181,7 +181,7 @@ async function saveCalib(){
   var ip=[], pp=[];
   LM.forEach(function(it){ var name=it[0]; if(picks[name]){ ip.push(picks[name]); pp.push([it[1]*L(),it[2]*W()]); } });
   var r=await fetch("/match/"+MIDk+"/calibrate",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({image_points:ip,pitch_points:pp,pitch:[L(),W()]})});
+    body:JSON.stringify({image_points:ip,pitch_points:pp,pitch:[L(),W()],ref_t:shownT})});
   var d=await r.json();
   if(r.ok){ previewH=d.H_pitch2img; drawPicks=true; redraw();
     Hcal=d.H_pitch2img; calT=shownT;

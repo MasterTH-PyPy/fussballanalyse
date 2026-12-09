@@ -57,6 +57,42 @@
     {% endif %}
   </div>
 
+  <!-- Position des Geschehens: Ball-Heatmap je Halbzeit -->
+  <div class="box">
+    <strong>Wo gespielt wurde — Ball-Heatmap</strong>
+    {% if r.heat.mode == 'none' %}
+    <p class="hint">Erscheint, sobald der Kamera-Ausgleich durchgelaufen ist (passiert automatisch nach der Analyse).
+      Mit Feldkalibrierung wird daraus eine echte Draufsicht von oben.</p>
+    {% else %}
+    <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:.5rem">
+      {% for hz in r.heat.halves %}
+      {% set v = hz.vb.split(' ') %}
+      <div style="flex:1 1 320px;min-width:260px">
+        <div class="hzlabel" style="margin-bottom:.2rem">{{ hz.label }}</div>
+        <svg viewBox="{{ hz.vb }}" preserveAspectRatio="xMidYMid meet"
+             style="width:100%;height:auto;border-radius:8px;display:block">
+          <rect x="{{ v[0] }}" y="{{ v[1] }}" width="{{ v[2] }}" height="{{ v[3] }}"
+                fill="{{ '#1f6f3a' if r.heat.mode == 'pitch' else '#0e140e' }}"/>
+          {% for c in hz.cells %}
+          <rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.w }}" height="{{ c.h }}"
+                fill="#ff5a36" opacity="{{ c.v }}"/>
+          {% endfor %}
+          {% for s in hz.segs %}
+          <line x1="{{ s.x1 }}" y1="{{ s.y1 }}" x2="{{ s.x2 }}" y2="{{ s.y2 }}"
+                stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
+          {% endfor %}
+          {% if hz.circle %}<polyline points="{{ hz.circle }}" fill="none"
+                stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>{% endif %}
+        </svg>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="legend">
+      {% if r.heat.mode == 'pitch' %}Draufsicht von oben (aus der Kalibrierung).{% else %}Kameraperspektive, stabilisiert — kalibriere das Spiel für die echte Draufsicht von oben.{% endif %}
+      Je kräftiger rot, desto öfter war der Ball dort. Pro Halbzeit getrennt, weil die Teams die Seiten tauschen. Grobe Orientierung.</p>
+    {% endif %}
+  </div>
+
   <!-- Intensitätskurve + Marken -->
   <div class="box">
     <strong>Rhythmus / Intensität</strong>
