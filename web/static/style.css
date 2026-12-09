@@ -156,8 +156,9 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 .trow input[type=color]{width:48px;height:34px;padding:0;border:1px solid var(--border);border-radius:8px;background:none;cursor:pointer}
 .pipette{padding:.4rem .7rem}
 .pipette.on{background:var(--accent);color:#06240f;border-color:var(--accent);font-weight:700}
-#pickcanvas{display:none;max-width:100%;max-height:50vh;width:auto;height:auto;border-radius:10px;
+#pickcanvas{display:none;max-width:100%;max-height:60vh;width:auto;height:auto;border-radius:10px;
   cursor:crosshair;border:1px solid var(--border);margin-top:.3rem}
+.cswatch{width:26px;height:18px;border-radius:5px;border:1px solid var(--border);display:inline-block}
 
 /* Schnell-Buttons zum Markieren */
 .quickhl{display:flex;flex-wrap:wrap;gap:.5rem;margin:.4rem 0}

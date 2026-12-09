@@ -1223,6 +1223,18 @@ def match_clip(mid):
     return send_file(str(out), as_attachment=True, download_name=name, conditional=False)
 
 
+@app.route("/match/<mid>/colors")
+def match_colors(mid):
+    """Eigene Seite zum Bestimmen der Team-/Schiri-Farben (Pipette auf einem Frame)."""
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_manage(m))
+    if not m.get("video"):
+        abort(400, "Erst ein Video hochladen.")
+    return render_template("colors.html", m=m)
+
+
 @app.route("/match/<mid>/teamcolors", methods=["POST"])
 def match_teamcolors(mid):
     """Vom Trainer gepickte Team-/Schiri-Farben speichern (Hex -> RGB)."""
@@ -1247,7 +1259,7 @@ def match_teamcolors(mid):
             tc[k] = c
     m["team_colors"] = tc
     save_match_meta(m)
-    return redirect(url_for("match_page", mid=mid))
+    return redirect(url_for("match_colors", mid=mid))
 
 
 @app.route("/match/<mid>/hl/add", methods=["POST"])

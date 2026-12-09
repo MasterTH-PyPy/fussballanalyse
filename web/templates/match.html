@@ -201,31 +201,20 @@
     </div>
 
     {% if can_manage %}
-    <div class="box" id="teambox">
-      <strong>Teamfarben <span class="hint">(für automatische Team-Zuordnung)</span></strong>
-      <p class="hint">1) Video an eine gut sichtbare Stelle spulen. 2) „Frame laden". 3) bei Heim/Gast/Schiri
-        auf <b>Pipette</b> klicken und dann im Bild auf einen Spieler tippen — oder die Farbe direkt wählen.
-        Die Analyse macht daraus einen Vorschlag, den du hier jederzeit korrigierst.</p>
-      <form method="post" action="/match/{{ m.id }}/teamcolors" id="teamform">
-        <div class="teamrows">
-          {% for k,lbl,dflt in [('home','Heim','#2255cc'),('away','Gast','#cc2222'),('ref','Schiri','#111111')] %}
-          <div class="trow">
-            <b style="width:4.5rem">{{ lbl }}</b>
-            <input type="color" name="{{ k }}" id="c_{{ k }}" value="{{ rgb_hex(m.team_colors,k,dflt) }}">
-            <button type="button" class="pipette" data-k="{{ k }}">🎯 Pipette</button>
+    <div class="box">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:.8rem">
+        <div>
+          <strong>Teamfarben</strong> <span class="hint">(für automatische Team-Zuordnung)</span>
+          <div class="row" style="gap:.6rem;margin-top:.4rem;align-items:center">
+            {% for k,lbl in [('home','Heim'),('away','Gast'),('ref','Schiri')] %}
+            <span class="hint">{{ lbl }}</span>
+            <span class="cswatch" style="background:{{ rgb_hex(m.team_colors,k,'#333') }}"></span>
+            {% endfor %}
+            {% if not m.team_colors %}<span class="hint">— noch nicht bestimmt</span>{% endif %}
           </div>
-          {% endfor %}
         </div>
-        <div class="row" style="gap:1rem;align-items:center;margin:.6rem 0">
-          <button type="button" id="grabframe">Frame laden</button>
-          <span class="hint" id="pickhint"></span>
-        </div>
-        <canvas id="pickcanvas"></canvas>
-        <div style="margin-top:.6rem"><button type="submit">Farben speichern</button></div>
-      </form>
-      <p class="hint" style="margin-top:.4rem">Nach dem Ändern der Farben: bestehende Analysen über
-        „↻ Neu auswerten" aktualisieren (schnell, ohne das Video erneut zu verarbeiten).
-        Neue Analysen nutzen die Farben automatisch.</p>
+        <a href="/match/{{ m.id }}/colors" class="markchip">🎯 Teamfarben bestimmen →</a>
+      </div>
     </div>
     {% endif %}
   {% endif %}
@@ -352,40 +341,6 @@
       none.style.display=shown?"none":"";
     });
   }
-
-  // Teamfarben-Picker: Frame laden, pro Team Pipette aktivieren, ins Bild klicken
-  (function(){
-    const cv=document.getElementById("pickcanvas"), grab=document.getElementById("grabframe"),
-          hint=document.getElementById("pickhint");
-    if(!cv||!grab) return;
-    let active=null;
-    const KEYS={home:"Heim",away:"Gast",ref:"Schiri"};
-    function hex2(v){ return v.toString(16).padStart(2,"0"); }
-    function grabFrame(){
-      const p=document.getElementById("player");
-      if(!p||!p.videoWidth){ hint.textContent="Bitte zuerst das Video laden/abspielen."; return false; }
-      cv.width=p.videoWidth; cv.height=p.videoHeight; cv.style.display="block";
-      cv.getContext("2d").drawImage(p,0,0,cv.width,cv.height);
-      return true;
-    }
-    grab.addEventListener("click",()=>{ if(grabFrame()) hint.textContent="Frame geladen — Pipette wählen."; });
-    document.querySelectorAll(".pipette").forEach(b=>b.addEventListener("click",()=>{
-      active=b.dataset.k;
-      document.querySelectorAll(".pipette").forEach(x=>x.classList.toggle("on",x===b));
-      if(cv.style.display==="none" || !cv.width){ if(!grabFrame()){ return; } }
-      hint.textContent="Pipette "+KEYS[active]+" aktiv — jetzt im Bild auf einen Spieler klicken.";
-    }));
-    cv.addEventListener("click",(e)=>{
-      if(!active){ hint.textContent="Erst oben eine Pipette (Heim/Gast/Schiri) wählen."; return; }
-      const r=cv.getBoundingClientRect();
-      const x=Math.max(0,Math.min(cv.width-1, Math.round((e.clientX-r.left)/r.width*cv.width)));
-      const y=Math.max(0,Math.min(cv.height-1, Math.round((e.clientY-r.top)/r.height*cv.height)));
-      const d=cv.getContext("2d").getImageData(x,y,1,1).data;
-      const hex="#"+hex2(d[0])+hex2(d[1])+hex2(d[2]);
-      const inp=document.getElementById("c_"+active); if(inp) inp.value=hex;
-      hint.textContent=KEYS[active]+" gesetzt: "+hex+" — nächstes Team oder Farben speichern.";
-    });
-  })();
 
   // Highlights anderer: nach Benutzer filtern (zusätzlich zu "alle")
   const of=document.getElementById("otherfilter");
