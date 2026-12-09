@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/branding.css">
 <style>
-#skList li{cursor:default}
+#skList li, #umarks li{cursor:pointer}
 </style>
 </head>
 <body>
@@ -353,10 +353,10 @@ poll();
   function renderList(list){
     listEl.innerHTML=""; document.getElementById("skEmpty").style.display=list.length?"none":"block";
     list.forEach(s=>{
-      const li=document.createElement("li");
+      const li=document.createElement("li"); li.style.cursor="pointer";
       const del=(s.mine||CANMANAGE)?`<button class="del" data-del="1" style="margin-left:.6rem">×</button>`:"";
-      li.innerHTML=`<span class="skopen" style="cursor:pointer">✏️ ${mmssSK(s.t)} <span class="hint">· ${s.by}</span></span><span>${del}</span>`;
-      li.querySelector(".skopen").addEventListener("click",()=>showSketch(s));
+      li.innerHTML=`<span>✏️ ${mmssSK(s.t)} <span class="hint">· ${s.by}</span></span><span>${del}</span>`;
+      li.addEventListener("click",(e)=>{ if(e.target.closest("[data-del]")) return; showSketch(s); });
       const db=li.querySelector("[data-del]");
       if(db) db.addEventListener("click",async(e)=>{ e.stopPropagation(); if(!confirm("Skizze löschen?"))return;
         const fd=new FormData(); fd.append("id",s.id);
