@@ -46,7 +46,6 @@
         <div class="ctrl">
           <label><input type="checkbox" id="ovtoggle"> Tracking-Overlay</label>
           <button type="button" id="fs">⛶ Vollbild</button>
-          <button type="button" id="hmtoggle">🔥 Heatmap</button>
           {% if can_recompute %}<button type="button" id="recompute" title="Highlights, Pässe/Schüsse und Team-Zuordnung neu berechnen — schnell, ohne das Video erneut zu verarbeiten">↻ Neu auswerten</button>{% endif %}
         </div>
         <div class="speed"><span class="hint">Tempo:</span>
@@ -98,10 +97,9 @@
         </div>
       </div>
     </div>
-    <div class="box" id="hmbox" style="display:none">
-      <strong>Heatmap — Spielerpositionen <span class="hint">(Kameraperspektive, keine Taktik-Draufsicht)</span></strong>
-      <canvas id="heatmap" style="width:100%;max-width:820px;display:block;border-radius:10px;margin-top:.5rem;background:#0a0f0a"></canvas>
-      <p class="legend">Dichte aller verfolgten Spieler über das ganze Spiel: grün = wenig, rot = viel Aufenthalt.</p>
+    <div class="box">
+      <strong>Heatmaps</strong>
+      <p class="legend" style="margin-top:.4rem">Ball- und Spieler-Heatmaps (pro Halbzeit und Team, mit Kamera-Ausgleich — bei Kalibrierung als Draufsicht){% if match %} findest du im <a href="/match/{{ match.id }}/report">Bericht</a>{% endif %}.</p>
     </div>
   </div>
 
@@ -286,37 +284,6 @@ document.getElementById("resume").onclick = ()=>fetch("/resume/"+JID,{method:"PO
 document.getElementById("fs").onclick = ()=>{ const v=document.getElementById("viewer");
   if(document.fullscreenElement) document.exitFullscreen(); else v.requestFullscreen(); };
 
-// Heatmap der Spielerpositionen (aus den geladenen Tracking-Frames, Kamerasicht)
-function drawHeatmap(){
-  if(!meta||!tracks||!tracks.length) return false;
-  const cv=document.getElementById("heatmap");
-  cv.width=820; cv.height=Math.max(120, Math.round(820*meta.height/meta.width));
-  const GX=72, GY=Math.max(8, Math.round(GX*meta.height/meta.width));
-  const grid=new Float32Array(GX*GY);
-  tracks.forEach(fr=>(fr.p||[]).forEach(([id,x,y])=>{
-    const gx=Math.min(GX-1,Math.max(0,Math.floor(x/meta.width*GX)));
-    const gy=Math.min(GY-1,Math.max(0,Math.floor(y/meta.height*GY)));
-    grid[gy*GX+gx]+=1;
-  }));
-  const bl=new Float32Array(GX*GY);           // leichtes Weichzeichnen
-  for(let y=0;y<GY;y++)for(let x=0;x<GX;x++){ let s=0,n=0;
-    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){ const nx=x+dx,ny=y+dy;
-      if(nx>=0&&nx<GX&&ny>=0&&ny<GY){ s+=grid[ny*GX+nx]; n++; } }
-    bl[y*GX+x]=s/n; }
-  let mx=0; for(const v of bl) if(v>mx)mx=v; mx=mx||1;
-  const ctx=cv.getContext("2d"), cw=cv.width/GX, ch=cv.height/GY;
-  ctx.clearRect(0,0,cv.width,cv.height);
-  for(let y=0;y<GY;y++)for(let x=0;x<GX;x++){ const v=bl[y*GX+x]/mx; if(v<=0.02)continue;
-    const r=Math.round(255*Math.min(1,v*2)), g=Math.round(255*Math.min(1,2-v*2));
-    ctx.fillStyle=`rgb(${r},${g},60)`; ctx.globalAlpha=Math.min(1,0.12+v*0.88);
-    ctx.fillRect(x*cw,y*ch,cw+1,ch+1);
-  }
-  ctx.globalAlpha=1; return true;
-}
-(function(){ const b=document.getElementById("hmtoggle"); if(!b) return;
-  b.onclick=()=>{ const box=document.getElementById("hmbox");
-    const show=box.style.display==="none"; box.style.display=show?"block":"none";
-    if(show){ if(!drawHeatmap()){ loadTracks().then(()=>drawHeatmap()); } } }; })();
 (function(){ const rc=document.getElementById("recompute"); if(!rc) return;
   rc.onclick=async()=>{ rc.disabled=true; const o=rc.textContent; rc.textContent="rechne…";
     try{ const r=await fetch("/job/"+JID+"/recompute",{method:"POST"});

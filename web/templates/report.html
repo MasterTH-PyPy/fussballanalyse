@@ -93,6 +93,40 @@
     {% endif %}
   </div>
 
+  <!-- Spieler-Heatmap je Halbzeit und Team -->
+  <div class="box">
+    <strong>Spielerpositionen — Formation &amp; Raum</strong>
+    {% if r.pheat.mode == 'none' %}
+    <p class="hint">Erscheint, sobald der Kamera-Ausgleich durchgelaufen ist (automatisch nach der Analyse).</p>
+    {% elif r.pheat.mode == 'no_teams' %}
+    <p class="hint">Dafür brauchst du die Teamfarben: auf der Spielseite „Teamfarben bestimmen", dann „Neu auswerten".</p>
+    {% else %}
+    <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:.5rem">
+      {% for hz in r.pheat.halves %}
+      {% set v = hz.vb.split(' ') %}
+      <div style="flex:1 1 320px;min-width:260px">
+        <div class="hzlabel" style="margin-bottom:.2rem">{{ hz.label }}</div>
+        <svg viewBox="{{ hz.vb }}" preserveAspectRatio="xMidYMid meet"
+             style="width:100%;height:auto;border-radius:8px;display:block">
+          <rect x="{{ v[0] }}" y="{{ v[1] }}" width="{{ v[2] }}" height="{{ v[3] }}"
+                fill="{{ '#1f6f3a' if r.pheat.mode == 'pitch' else '#0e140e' }}"/>
+          {% for c in hz.home %}<rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.w }}" height="{{ c.h }}" fill="{{ r.home_col }}" opacity="{{ (c.v * 0.75)|round(3) }}"/>{% endfor %}
+          {% for c in hz.away %}<rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.w }}" height="{{ c.h }}" fill="{{ r.away_col }}" opacity="{{ (c.v * 0.75)|round(3) }}"/>{% endfor %}
+          {% for s in hz.segs %}<line x1="{{ s.x1 }}" y1="{{ s.y1 }}" x2="{{ s.x2 }}" y2="{{ s.y2 }}"
+                stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>{% endfor %}
+          {% if hz.circle %}<polyline points="{{ hz.circle }}" fill="none" stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>{% endif %}
+        </svg>
+      </div>
+      {% endfor %}
+    </div>
+    <p class="legend">
+      <span style="color:{{ r.home_col }}">■</span> {{ r.home_name }} ·
+      <span style="color:{{ r.away_col }}">■</span> {{ r.away_name }} — wo sich die Teams aufgehalten haben.
+      {% if r.pheat.mode == 'pitch' %}Draufsicht von oben.{% else %}Kameraperspektive, stabilisiert — kalibriere für die Draufsicht.{% endif %}
+      Pro Halbzeit getrennt (Seitenwechsel). Grobe Orientierung.</p>
+    {% endif %}
+  </div>
+
   <!-- Intensitätskurve + Marken -->
   <div class="box">
     <strong>Rhythmus / Intensität</strong>

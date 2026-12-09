@@ -1220,13 +1220,14 @@ def _momentum_bars(series):
     return bars
 
 
-def _ball_halves(job, m):
-    """[(Label, [(f, [cx,cy]), …]), …] je Halbzeit — nur Frames mit Ball."""
+def _frame_halves(job, m, pick):
+    """[(Label, [pick(fr), …]), …] je Halbzeit. pick(fr) liefert das zu
+    behaltende Element oder None. Teilung über Split-Dateien bzw. Halbzeit-Marken."""
     if not job:
         return []
     stem = str(Path(job["video"]).with_suffix(""))
 
-    def balls(files, t0=None, t1=None):
+    def collect(files, t0=None, t1=None):
         out = []
         for fp in files:
             if not Path(fp).exists():
@@ -1239,18 +1240,18 @@ def _ball_halves(job, m):
                 t = fr.get("t", 0)
                 if (t0 is not None and t < t0) or (t1 is not None and t > t1):
                     continue
-                b = fr.get("b")
-                if b:
-                    out.append((int(fr.get("f", 0)), b))
+                it = pick(fr)
+                if it is not None:
+                    out.append(it)
         return out
 
     if job.get("split") and job.get("has_ht"):
         res = []
         for lab, fp in (("1. Halbzeit", stem + "_h1_analysis.jsonl"),
                         ("2. Halbzeit", stem + "_h2_analysis.jsonl")):
-            bs = balls([fp])
-            if bs:
-                res.append((lab, bs))
+            xs = collect([fp])
+            if xs:
+                res.append((lab, xs))
         return res
     f = stem + "_analysis.jsonl"
     fps = m.get("fps") or 25.0
@@ -1258,15 +1259,27 @@ def _ball_halves(job, m):
     hs, he = mk.get("ht_start"), mk.get("ht_end")
     if hs is not None and he is not None:
         res = []
-        b1, b2 = balls([f], t1=hs / fps), balls([f], t0=he / fps)
-        if b1:
-            res.append(("1. Halbzeit", b1))
-        if b2:
-            res.append(("2. Halbzeit", b2))
+        a1, a2 = collect([f], t1=hs / fps), collect([f], t0=he / fps)
+        if a1:
+            res.append(("1. Halbzeit", a1))
+        if a2:
+            res.append(("2. Halbzeit", a2))
         if res:
             return res
-    bs = balls([f])
-    return [("Spiel", bs)] if bs else []
+    xs = collect([f])
+    return [("Spiel", xs)] if xs else []
+
+
+def _ball_halves(job, m):
+    """[(Label, [(f, [cx,cy]), …]), …] je Halbzeit — nur Frames mit Ball."""
+    return _frame_halves(job, m, lambda fr: (
+        (int(fr.get("f", 0)), fr["b"]) if fr.get("b") else None))
+
+
+def _player_halves(job, m):
+    """[(Label, [(f, [[id,cx,feet_y], …]), …]), …] je Halbzeit — Frames mit Spielern."""
+    return _frame_halves(job, m, lambda fr: (
+        (int(fr.get("f", 0)), fr["p"]) if fr.get("p") else None))
 
 
 _HM_GX, _HM_GY = 24, 15   # Rasterauflösung der Heatmap
@@ -1361,6 +1374,80 @@ def _heatmap_halves(job, m):
     return {"mode": "camera", "halves": out_halves}
 
 
+def _team_heatmap_halves(job, m):
+    """Spieler-Heatmap je Halbzeit UND je Team (Heim/Gast), auf derselben
+    Pipeline wie die Ball-Heatmap: Kamera-Ausgleich -> stabil, mit Kalibrierung
+    Draufsicht. Nutzt die Teamfarben für die Zuordnung."""
+    motion = _load_motion(m)
+    if not motion:
+        return {"mode": "none", "halves": []}
+    teams = (job.get("teams") or {})
+    if not teams:
+        return {"mode": "no_teams", "halves": []}
+    import numpy as np
+    frames = motion["frames"]
+    fps = motion.get("fps") or (m.get("fps") or 25.0)
+
+    def M_of(f):
+        return frames[str(_nearest_frame(motion, f))]
+
+    cal = m.get("calibration") or {}
+    has_pitch = bool(cal.get("H_img2pitch") and cal.get("ref_t") is not None)
+    H0 = L = Wm = None
+    if has_pitch:
+        Mcal = M_of(int(round(cal["ref_t"] * fps)))
+        try:
+            H0 = calib_mod.anchor_img2pitch(cal["H_img2pitch"], Mcal)
+            L, Wm = float(cal["pitch"][0]), float(cal["pitch"][1])
+        except Exception:
+            has_pitch = False
+
+    data = []   # (label, home_ref Nx2, away_ref Nx2)
+    for lab, frs in _player_halves(job, m):
+        hp, ap = [], []
+        for f, players in frs:
+            M = M_of(f)
+            for p in players:
+                side = teams.get(str(p[0]))
+                if side not in ("home", "away"):
+                    continue
+                den = (M[6] * p[1] + M[7] * p[2] + M[8]) or 1e-9
+                xy = [(M[0] * p[1] + M[1] * p[2] + M[2]) / den,
+                      (M[3] * p[1] + M[4] * p[2] + M[5]) / den]
+                (hp if side == "home" else ap).append(xy)
+        data.append((lab, np.array(hp, float) if hp else np.zeros((0, 2)),
+                     np.array(ap, float) if ap else np.zeros((0, 2))))
+
+    out = []
+    if has_pitch:
+        model = calib_mod.pitch_model(L, Wm)
+        segs = [{"x1": round(s[0], 2), "y1": round(s[1], 2),
+                 "x2": round(s[2], 2), "y2": round(s[3], 2)} for s in model["segments"]]
+        circle = " ".join(f"{p[0]:.2f},{p[1]:.2f}" for p in model["circle"])
+        for lab, hp, ap in data:
+            ch = _bin_grid(calib_mod.apply_h(H0, hp), 0, 0, L, Wm) if len(hp) else []
+            ca = _bin_grid(calib_mod.apply_h(H0, ap), 0, 0, L, Wm) if len(ap) else []
+            out.append({"label": lab, "home": ch, "away": ca,
+                        "vb": f"0 0 {L:.1f} {Wm:.1f}", "segs": segs, "circle": circle})
+        return {"mode": "pitch", "halves": out}
+
+    stacks = [r for _, hp, ap in data for r in (hp, ap) if len(r)]
+    allpts = np.vstack(stacks) if stacks else np.zeros((0, 2))
+    if not len(allpts):
+        return {"mode": "none", "halves": []}
+    x0, y0 = np.percentile(allpts, 2, axis=0)
+    x1, y1 = np.percentile(allpts, 98, axis=0)
+    dx, dy = (x1 - x0) * 0.06, (y1 - y0) * 0.06
+    x0, y0, x1, y1 = x0 - dx, y0 - dy, x1 + dx, y1 + dy
+    vb = f"{x0:.1f} {y0:.1f} {(x1 - x0):.1f} {(y1 - y0):.1f}"
+    for lab, hp, ap in data:
+        out.append({"label": lab,
+                    "home": _bin_grid(hp, x0, y0, x1, y1) if len(hp) else [],
+                    "away": _bin_grid(ap, x0, y0, x1, y1) if len(ap) else [],
+                    "vb": vb, "segs": [], "circle": ""})
+    return {"mode": "camera", "halves": out}
+
+
 def build_report(m):
     uh = m.get("user_highlights", {})
     markers = []
@@ -1421,10 +1508,11 @@ def build_report(m):
     away_col = rgb_hex(m.get("team_colors"), "away", "#e23b3b")
 
     heat = _heatmap_halves(job, m) if job else {"mode": "none", "halves": []}
+    pheat = _team_heatmap_halves(job, m) if job else {"mode": "none", "halves": []}
 
     return {
         "mom_halves": mom_halves, "home_col": home_col, "away_col": away_col,
-        "has_momentum": bool(mom_halves), "heat": heat,
+        "has_momentum": bool(mom_halves), "heat": heat, "pheat": pheat,
         "home_name": m.get("home") or "Heim", "away_name": m.get("away") or "Gast",
         "counts": counts, "marker_order": REPORT_MARKERS,
         "tore": len(goals), "tore_home": tore_home, "tore_away": tore_away,
