@@ -962,10 +962,20 @@ def admin_presets():
 def admin_add():
     u, p = request.form.get("username", "").strip(), request.form.get("password", "")
     role = request.form.get("role", "trainer")
+    if role not in assignable_roles():
+        abort(403)
+    if is_admin():
+        vereine = load_vereine()
+        vid = request.form.get("verein", "")
+        if vid not in vereine:
+            vid = next(iter(vereine), None)
+    else:
+        vid = verein_of(cur())      # Manager: immer eigener Verein
     users = load_users()
-    if u and len(p) >= 6 and u not in users and role in ROLES:
-        rec = {"hash": generate_password_hash(p), "role": role}
-        trs = [t for t in request.form.getlist("trainers") if t in set(trainers())]
+    if u and len(p) >= 6 and u not in users and role in ROLES and vid:
+        rec = {"hash": generate_password_hash(p), "role": role, "verein": vid}
+        valid_tr = set(trainers_in_verein(vid))
+        trs = [t for t in request.form.getlist("trainers") if t in valid_tr]
         if role == "spieler" and trs:
             rec["trainers"] = sorted(trs)
         users[u] = rec
@@ -977,9 +987,12 @@ def admin_add():
 def admin_trainer():
     """Trainer-Zuordnung eines Spielers setzen (mehrere möglich)."""
     u = request.form.get("username", "")
+    if not can_manage_user(u):
+        abort(403)
     users = load_users()
     if u in users and users[u].get("role") == "spieler":
-        trs = sorted(t for t in request.form.getlist("trainers") if t in set(trainers()))
+        valid_tr = set(trainers_in_verein(users[u].get("verein")))
+        trs = sorted(t for t in request.form.getlist("trainers") if t in valid_tr)
         if trs:
             users[u]["trainers"] = trs
         else:
@@ -992,6 +1005,8 @@ def admin_trainer():
 @app.route("/admin/role", methods=["POST"])
 def admin_role():
     u, role = request.form.get("username", ""), request.form.get("role", "")
+    if not can_manage_user(u) or role not in assignable_roles():
+        abort(403)
     users = load_users()
     if u in users and role in ROLES:
         users[u]["role"] = role
@@ -1002,6 +1017,8 @@ def admin_role():
 @app.route("/admin/delete", methods=["POST"])
 def admin_delete():
     u = request.form.get("username", "")
+    if not can_manage_user(u):
+        abort(403)
     users = load_users()
     if u in users and len(users) > 1:
         users.pop(u)

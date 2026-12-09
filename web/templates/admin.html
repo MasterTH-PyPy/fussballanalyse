@@ -18,14 +18,15 @@
 
   <div class="utabs">
     <button class="ut on" data-role="">Alle ({{ users|length }})</button>
-    <button class="ut" data-role="admin">Admins ({{ users.values()|selectattr('role','equalto','admin')|list|length }})</button>
+    {% if is_admin %}<button class="ut" data-role="admin">Admins ({{ users.values()|selectattr('role','equalto','admin')|list|length }})</button>{% endif %}
+    <button class="ut" data-role="manager">Manager ({{ users.values()|selectattr('role','equalto','manager')|list|length }})</button>
     <button class="ut" data-role="trainer">Trainer ({{ users.values()|selectattr('role','equalto','trainer')|list|length }})</button>
     <button class="ut" data-role="spieler">Spieler ({{ users.values()|selectattr('role','equalto','spieler')|list|length }})</button>
   </div>
   <input id="ufilter" placeholder="Nach Name filtern…" autocomplete="off" style="margin:.4rem 0 .8rem">
 
   <table id="utable">
-    <tr><th>Benutzer</th><th>Rolle</th><th>Trainer</th><th></th></tr>
+    <tr><th>Benutzer</th><th>Rolle</th>{% if is_admin %}<th>Verein</th>{% endif %}<th>Trainer</th><th></th></tr>
     {% for u, rec in users.items() %}
     <tr data-role="{{ rec.role }}" data-name="{{ u|lower }}">
       <td>{{ u }}{% if u == me %} <span class="hint">(du)</span>{% endif %}</td>
@@ -37,6 +38,7 @@
           </select>
         </form>
       </td>
+      {% if is_admin %}<td class="hint">{{ vereine.get(rec.verein, {}).get('name', '—') }}</td>{% endif %}
       <td>
         {% if rec.role == 'spieler' %}
         {% set rtr = rec.get('trainers') or ([rec.get('trainer')] if rec.get('trainer') else []) %}
@@ -63,9 +65,31 @@
       </td>
     </tr>
     {% endfor %}
-    <tr id="unone" style="display:none"><td colspan="4" class="hint">Keine Treffer.</td></tr>
+    <tr id="unone" style="display:none"><td colspan="5" class="hint">Keine Treffer.</td></tr>
   </table>
-  <p class="legend">admin = Nutzer verwalten + alles sehen · trainer = Spiele anlegen/analysieren, eigene + freigegebene · spieler = freigegebene Spiele ansehen + eigene Highlights setzen</p>
+  <p class="legend">admin = global, alles · manager = Vereins-Verwaltung (Nutzer/Spiele im eigenen Verein) · trainer = Spiele anlegen/analysieren, eigene + freigegebene · spieler = freigegebene Spiele ansehen + eigene Highlights/Skizzen</p>
+
+  {% if is_admin %}
+  <h2>Vereine</h2>
+  <table>
+    <tr><th>Verein</th></tr>
+    {% for vid, v in vereine.items() %}
+    <tr><td>
+      <form method="post" action="/verein/rename" class="row" style="margin:0;gap:.4rem">
+        <input type="hidden" name="id" value="{{ vid }}">
+        <input name="name" value="{{ v.name }}" style="flex:1">
+        <button type="submit">umbenennen</button>
+      </form>
+    </td></tr>
+    {% endfor %}
+  </table>
+  <form class="box" method="post" action="/verein/add" style="margin-top:.6rem">
+    <label class="f">Neuen Verein anlegen</label>
+    <div class="row" style="gap:.5rem"><input name="name" required placeholder="Vereinsname" style="flex:1"><button type="submit">anlegen</button></div>
+  </form>
+  {% else %}
+  <p class="hint">Du verwaltest den Verein <b>{{ vereine.get(my_verein, {}).get('name', '—') }}</b>.</p>
+  {% endif %}
 
   <script>
     (function(){
@@ -95,11 +119,16 @@
     <input type="password" name="password" required autocomplete="new-password">
     <label class="f" style="margin-top:.6rem">Rolle</label>
     <select name="role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r=='spieler' }}>{{ r }}</option>{% endfor %}</select>
+    {% if is_admin %}
+    <label class="f" style="margin-top:.6rem">Verein</label>
+    <select name="verein">{% for vid, v in vereine.items() %}<option value="{{ vid }}" {{ 'selected' if vid==my_verein }}>{{ v.name }}</option>{% endfor %}</select>
+    {% endif %}
     <label class="f" style="margin-top:.6rem">Trainer (nur für Rolle „spieler", mehrere möglich)</label>
     <div class="row">{% for t in trainers %}<label class="ck"><input type="checkbox" name="trainers" value="{{ t }}"> {{ t }}</label>{% endfor %}</div>
     <button type="submit" style="margin-top:.9rem">Anlegen</button>
   </form>
 
+  {% if is_admin %}
   <h2>Qualitätsstufen / YOLO-Modelle</h2>
   <p class="hint">Bestimmt, welches Modell, welche Inferenzauflösung und welchen Frame-Abstand
     die Auswahl „schnell/normal/gründlich" beim Analysieren verwendet. Modell aus der Liste wählen
@@ -119,6 +148,7 @@
     </table>
     <button type="submit" style="margin-top:.9rem">Speichern</button>
   </form>
+  {% endif %}
 
   <h2>Eigenes Passwort ändern</h2>
   <form class="box" method="post" action="/admin/password">
