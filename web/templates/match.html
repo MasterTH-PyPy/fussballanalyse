@@ -189,7 +189,7 @@
            {% for j in analyses %}
            {% set qp = queue_position(j) %}
            <li>
-             <a href="/job/{{ j.id }}">{{ j.model or 'Analyse' }} — {% if qp %}Warteschlange #{{ qp }}{% else %}{{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}{% endif %}</a>
+             <a href="/job/{{ j.id }}">{{ job_label(j) }} — {% if qp %}Warteschlange #{{ qp }}{% else %}{{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}{% endif %}</a>
              {% if can_edit or j.started_by == me %}<form method="post" action="/job/{{ j.id }}/delete" style="margin:0"
                   onsubmit="return confirm('Analyse löschen?')"><button class="del">löschen</button></form>{% endif %}
            </li>

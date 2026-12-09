@@ -139,6 +139,23 @@ def rgb_hex(tc, key, default="#888888"):
 
 
 app.jinja_env.globals["rgb_hex"] = rgb_hex
+
+_QNAMES = {"schnell": "Schnell", "normal": "Normal", "gruendlich": "Gründlich"}
+
+
+def job_label(j):
+    """Lesbarer Name einer Analyse: Qualität + Datum statt Modell-Dateiname."""
+    q = _QNAMES.get(j.get("preset"), j.get("preset") or "Analyse")
+    ts = j.get("created")
+    if ts:
+        try:
+            return f"{q} · {datetime.datetime.fromtimestamp(ts):%d.%m.%Y %H:%M}"
+        except (OverflowError, OSError, ValueError):
+            pass
+    return q
+
+
+app.jinja_env.globals["job_label"] = job_label
 PCT_RE = re.compile(r"(\d+(?:\.\d+)?)%")
 FPS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*fps")
 ETA_RE = re.compile(r"ETA\s+(\d+:\d+(?::\d+)?)")
