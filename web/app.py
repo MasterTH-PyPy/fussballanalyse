@@ -1412,6 +1412,7 @@ def _motion_worker(mid):
     prog = _MOTION_PROGRESS.get(mid)
     if not m or prog is None:
         return
+    prog["state"] = "running"
 
     def cb(i, n):
         prog["done"], prog["total"] = i, n
@@ -1424,14 +1425,33 @@ def _motion_worker(mid):
         prog.update(state="error", error=str(e))
 
 
+# Eigene Warteschlange für den Ausgleich: begrenzt viele gleichzeitig (CPU-Last),
+# damit am Spieltag nicht 10 Ausgleiche parallel die Maschine ausbremsen.
+MOTION_WORKERS = max(1, int(os.environ.get("MOTION_WORKERS", "2")))
+motionq = queue.Queue()
+
+
+def _motion_queue_worker():
+    while True:
+        mid = motionq.get()
+        try:
+            _motion_worker(mid)
+        finally:
+            motionq.task_done()
+
+
+for _ in range(MOTION_WORKERS):
+    threading.Thread(target=_motion_queue_worker, daemon=True).start()
+
+
 def _start_motion(mid):
-    """Kamera-Ausgleich im Hintergrund starten (CPU, kein GPU-Slot). Läuft schon,
-    wird nicht doppelt gestartet."""
+    """Kamera-Ausgleich einreihen (eigene CPU-Warteschlange, kein GPU-Slot).
+    Läuft oder wartet er schon, wird er nicht doppelt eingereiht."""
     cur = _MOTION_PROGRESS.get(mid)
-    if cur and cur.get("state") == "running":
+    if cur and cur.get("state") in ("queued", "running"):
         return False
-    _MOTION_PROGRESS[mid] = {"state": "running", "done": 0, "total": 0}
-    threading.Thread(target=_motion_worker, args=(mid,), daemon=True).start()
+    _MOTION_PROGRESS[mid] = {"state": "queued", "done": 0, "total": 0}
+    motionq.put(mid)
     return True
 
 

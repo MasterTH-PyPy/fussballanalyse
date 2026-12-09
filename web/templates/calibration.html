@@ -209,7 +209,11 @@ async function runMotion(){
 function pollMotion(){
   fetch("/match/"+MIDk+"/motion_progress").then(function(r){return r.json();}).then(function(p){
     var st=document.getElementById("mstat"), btn=document.getElementById("mbtn");
-    if(p.state==="running"){
+    if(p.state==="queued"){
+      btn.disabled=true;
+      st.textContent="Wartet in der Warteschlange …";
+      setTimeout(pollMotion, 1500);
+    } else if(p.state==="running"){
       btn.disabled=true;
       var pct=p.total?Math.round(100*p.done/p.total):0;
       st.innerHTML="Wird berechnet … "+motionBar(pct);
