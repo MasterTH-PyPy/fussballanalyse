@@ -41,6 +41,7 @@ DATA.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024 * 1024  # 8 GB
+app.config["MAX_FORM_MEMORY_SIZE"] = None   # kein 500-KB-Limit für Textfelder (neuere Werkzeug)
 app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(32)
 
 USERS_FILE = DATA / "users.json"
@@ -2301,19 +2302,24 @@ def sketch_save(mid):
     if not m:
         abort(404)
     require(can_manage(m))      # Skizzen erstellen nur Trainer/Verwalter
-    data = request.form.get("img", "")
-    if data.startswith("data:image/jpeg;base64,"):
-        ext = "jpg"
-    elif data.startswith("data:image/png;base64,"):
-        ext = "png"
-    else:
-        abort(400, "Kein Bild.")
-    try:
-        raw = base64.b64decode(data.split(",", 1)[1])
-    except Exception:
-        abort(400, "Bild defekt.")
-    if len(raw) > 16 * 1024 * 1024:
-        abort(400, "Bild zu groß.")
+    f = request.files.get("img")
+    if f is not None:                       # bevorzugt: Datei-Upload (umgeht Formular-Limits)
+        raw = f.read()
+        ext = "png" if "png" in (f.mimetype or "").lower() else "jpg"
+    else:                                   # Rückfall: data-URL im Formularfeld
+        data = request.form.get("img", "")
+        if data.startswith("data:image/jpeg;base64,"):
+            ext = "jpg"
+        elif data.startswith("data:image/png;base64,"):
+            ext = "png"
+        else:
+            abort(400, "Kein Bild.")
+        try:
+            raw = base64.b64decode(data.split(",", 1)[1])
+        except Exception:
+            abort(400, "Bild defekt.")
+    if not raw or len(raw) > 16 * 1024 * 1024:
+        abort(400, "Bild leer oder zu groß.")
     try:
         t = round(float(request.form.get("t", "0")), 2)
     except ValueError:

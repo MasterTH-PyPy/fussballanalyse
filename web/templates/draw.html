@@ -81,13 +81,19 @@
   const undoB=document.getElementById("undo"); if(undoB) undoB.onclick=()=>{ strokes.pop(); redraw(); };
   const clrB=document.getElementById("clear"); if(clrB) clrB.onclick=()=>{ strokes=[]; redraw(); };
   const saveB=document.getElementById("save");
-  if(saveB) saveB.onclick=async()=>{ if(!bg)return; saveB.disabled=true; saveB.textContent="…";
-    const fd=new FormData(); fd.append("img",canvas.toDataURL("image/jpeg",0.9)); fd.append("t",T.toFixed(2));
-    if(SID) fd.append("id",SID);
-    try{ const r=await fetch("/match/"+MID+"/sketch/save",{method:"POST",body:fd});
-      if(r.ok){ window.location=BACK; return; } }catch(e){}
-    saveB.disabled=false; saveB.textContent="speichern";
-    document.getElementById("hint").textContent="Speichern fehlgeschlagen."; };
+  function fail(msg){ if(saveB){ saveB.disabled=false; saveB.textContent="speichern"; }
+    document.getElementById("hint").textContent=msg; }
+  if(saveB) saveB.onclick=()=>{ if(!bg)return; saveB.disabled=true; saveB.textContent="…";
+    canvas.toBlob(async(blob)=>{
+      if(!blob){ fail("Bild konnte nicht erzeugt werden."); return; }
+      const fd=new FormData(); fd.append("img",blob,"skizze.jpg"); fd.append("t",T.toFixed(2));
+      if(SID) fd.append("id",SID);
+      try{ const r=await fetch("/match/"+MID+"/sketch/save",{method:"POST",body:fd});
+        if(r.ok){ window.location=BACK; return; }
+        fail("Speichern fehlgeschlagen ("+r.status+").");
+      }catch(e){ fail("Speichern fehlgeschlagen: "+e.message); }
+    },"image/jpeg",0.9);
+  };
 
   // Standbild laden
   const img=new Image();
