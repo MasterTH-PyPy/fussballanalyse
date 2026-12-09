@@ -338,6 +338,23 @@ def _id_color(track_id: int) -> Tuple[int, int, int]:
     return (64 + rng & 0xBF, 64 + (rng >> 8) & 0xBF, 64 + (rng >> 16) & 0xBF)
 
 
+def _torso_rgb(frame, x1, y1, x2, y2):
+    """Mittlere Oberkörperfarbe (RGB) eines Spielers — mittlerer Brust-/Rumpfbereich."""
+    h, w = frame.shape[:2]
+    bh, bw = y2 - y1, x2 - x1
+    if bh <= 4 or bw <= 4:
+        return None
+    ty1 = max(0, int(y1 + 0.18 * bh)); ty2 = min(h, int(y1 + 0.50 * bh))
+    tx1 = max(0, int(x1 + 0.25 * bw)); tx2 = min(w, int(x2 - 0.25 * bw))
+    if ty2 <= ty1 or tx2 <= tx1:
+        return None
+    patch = frame[ty1:ty2, tx1:tx2]
+    if patch.size == 0:
+        return None
+    b, g, r = patch.reshape(-1, 3).mean(axis=0)   # cv2 ist BGR
+    return [int(r), int(g), int(b)]
+
+
 def draw_preview(frame, persons, ball, frame_no, fps_live, cfg) -> np.ndarray:
     disp = frame
     for (x1, y1, x2, y2, tid, conf) in persons:
@@ -490,12 +507,18 @@ def run(video: str, model_pt: str, cfg: Config,
                 elif cl == cfg.ball_class and (ball is None or cf > ball[4]):
                     ball = (x1, y1, x2, y2, float(cf))
 
-        # Analyse-Zeile schreiben: Ballmittelpunkt + Spieler (ID, Fußpunkt)
+        # Analyse-Zeile schreiben: Ballmittelpunkt + Spieler (ID, Fußpunkt) + Trikotfarbe
         if out_f is not None:
             bc = [int((ball[0] + ball[2]) / 2), int((ball[1] + ball[3]) / 2)] if ball else None
             pl = [[tid, int((x1 + x2) / 2), int(y2)] for (x1, y1, x2, y2, tid, cf) in persons]
+            # Oberkörperfarbe je Spieler (für spätere Team-Zuordnung); getrenntes Feld "c"
+            cols = []
+            for (x1, y1, x2, y2, tid, cf) in persons:
+                rgb = _torso_rgb(frame, x1, y1, x2, y2)
+                if rgb is not None:
+                    cols.append([tid, rgb[0], rgb[1], rgb[2]])
             out_f.write(json.dumps({"f": frame_no, "t": round(frame_no / src_fps, 3),
-                                    "b": bc, "p": pl}) + "\n")
+                                    "b": bc, "p": pl, "c": cols}) + "\n")
 
         # Live-FPS (gleitend über die letzte Sekunde)
         now = time.perf_counter()

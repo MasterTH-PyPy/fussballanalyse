@@ -94,7 +94,7 @@
     <label class="f" style="margin-top:.6rem">Passwort (mind. 6 Zeichen)</label>
     <input type="password" name="password" required autocomplete="new-password">
     <label class="f" style="margin-top:.6rem">Rolle</label>
-    <select name="role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r=='trainer' }}>{{ r }}</option>{% endfor %}</select>
+    <select name="role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r=='spieler' }}>{{ r }}</option>{% endfor %}</select>
     <label class="f" style="margin-top:.6rem">Trainer (nur für Rolle „spieler", mehrere möglich)</label>
     <div class="row">{% for t in trainers %}<label class="ck"><input type="checkbox" name="trainers" value="{{ t }}"> {{ t }}</label>{% endfor %}</div>
     <button type="submit" style="margin-top:.9rem">Anlegen</button>

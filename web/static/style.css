@@ -144,6 +144,9 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 .ut.on{background:var(--accent);color:#06240f;border-color:var(--accent);font-weight:700}
 .trsel summary{cursor:pointer;padding:.25rem .4rem;border:1px solid var(--border);border-radius:7px;display:inline-block}
 .trsel[open] summary{margin-bottom:.3rem}
+.pickmode{display:inline-flex;gap:.4rem}
+.pm{padding:.4rem .7rem}
+.pm.on{background:var(--accent);color:#06240f;border-color:var(--accent);font-weight:700}
 
 /* Schnell-Buttons zum Markieren */
 .quickhl{display:flex;flex-wrap:wrap;gap:.5rem;margin:.4rem 0}

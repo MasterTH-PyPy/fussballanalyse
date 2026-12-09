@@ -53,9 +53,12 @@
       <td>{{ r.n }}</td>
       <td><a href="/match/{{ r.m.id }}">öffnen →</a></td>
       <td>{% if is_admin or r.m.owner == me %}
-        <form method="post" action="/match/{{ r.m.id }}/delete" style="margin:0"
-              onsubmit="return confirm('Spiel inkl. aller Analysen löschen?')">
-          <button class="del">löschen</button></form>{% endif %}</td>
+        <div class="row" style="gap:.6rem;margin:0">
+          <a href="/match/{{ r.m.id }}?edit=1" class="hint">✎ bearbeiten</a>
+          <form method="post" action="/match/{{ r.m.id }}/delete" style="margin:0"
+                onsubmit="return confirm('Spiel inkl. aller Analysen löschen?')">
+            <button class="del">löschen</button></form>
+        </div>{% endif %}</td>
     </tr>
     {% endfor %}
   </table>

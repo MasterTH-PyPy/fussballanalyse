@@ -127,6 +127,16 @@ def queue_position(job):
 
 
 app.jinja_env.globals["queue_position"] = queue_position
+
+
+def rgb_hex(tc, key, default="#888888"):
+    c = (tc or {}).get(key)
+    if isinstance(c, (list, tuple)) and len(c) >= 3:
+        return "#%02x%02x%02x" % (int(c[0]), int(c[1]), int(c[2]))
+    return default
+
+
+app.jinja_env.globals["rgb_hex"] = rgb_hex
 PCT_RE = re.compile(r"(\d+(?:\.\d+)?)%")
 FPS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*fps")
 ETA_RE = re.compile(r"ETA\s+(\d+:\d+(?::\d+)?)")
@@ -188,6 +198,23 @@ def usable_groups(user):
     return out
 
 
+GSEP = "\x1f"   # Trenner im Gruppen-Freigabe-Wert: "<besitzer>\x1f<gruppe>"
+
+
+def usable_group_pairs(user):
+    """(Besitzer, Gruppe)-Paare, die 'user' freigeben darf: eigene + geteilte."""
+    g = load_groups()
+    pairs = [(user, name) for name in g.get(user, {})]
+    for owner, gmap in load_group_shares().items():
+        if owner == user:
+            continue
+        og = g.get(owner, {})
+        for gname, cotr in gmap.items():
+            if user in cotr and gname in og:
+                pairs.append((owner, gname))
+    return pairs
+
+
 def controllable_players(user):
     """Spieler, die 'user' freigeben darf: eigene + Mitglieder nutzbarer Gruppen."""
     s = set(players_of(user))
@@ -237,15 +264,33 @@ def can_analyze():
     return role_of(cur()) in ("admin", "trainer", "analyst")  # analyst = Alt-Rolle
 
 
+def _in_shared_group(obj, user):
+    """Ist 'user' aktuell Mitglied einer Gruppe, mit der 'obj' geteilt ist? (dynamisch)"""
+    sg = obj.get("shared_groups") or []
+    if not sg:
+        return False
+    g = load_groups()
+    for pair in sg:
+        try:
+            owner, gname = pair
+        except (ValueError, TypeError):
+            continue
+        if user in g.get(owner, {}).get(gname, []):
+            return True
+    return False
+
+
 def can_view(obj):
-    return is_admin() or cur() == obj.get("owner") or cur() in (obj.get("shared") or [])
+    return (is_admin() or cur() == obj.get("owner")
+            or cur() in (obj.get("shared") or []) or _in_shared_group(obj, cur()))
 
 
 def can_manage(m):
     """Darf Freigaben setzen und Analysen starten: Besitzer/Admin – oder ein
-    Trainer, dem das Spiel freigegeben wurde (für seine eigenen Spieler)."""
+    Trainer, dem das Spiel (direkt oder über eine Gruppe) freigegeben wurde."""
     return (is_admin() or cur() == m.get("owner")
-            or (role_of(cur()) in ("admin", "trainer") and cur() in (m.get("shared") or [])))
+            or (role_of(cur()) in ("admin", "trainer")
+                and (cur() in (m.get("shared") or []) or _in_shared_group(m, cur()))))
 
 
 def require(cond):
@@ -324,6 +369,25 @@ def _run_actions(stem):
         return json.loads(Path(stem + "_analysis_actions.json").read_text(encoding="utf-8"))
     except Exception:
         return {}
+
+
+def _run_teams(stem, team_colors):
+    """Team-Zuordnung über Trikotfarbe (CPU). Nutzt die gepickten Referenzfarben,
+    sonst 2-Means-Vorschlag. Fehler brechen die Analyse nicht ab."""
+    try:
+        ref = stem + "_teamref.json"
+        Path(ref).write_text(json.dumps(team_colors or {}), encoding="utf-8")
+        ev = subprocess.run(["python", str(ROOT / "teams.py"), stem + "_analysis.jsonl", "--ref", ref],
+                            cwd=str(DATA), text=True, capture_output=True)
+        if ev.returncode != 0:
+            return {}
+        return json.loads(Path(stem + "_analysis_teams.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _match_colors(job):
+    return (matches.get(job.get("match_id")) or {}).get("team_colors") or {}
 
 
 def _parallel(tasks, job):
@@ -416,6 +480,14 @@ def run_job(job):
             acts.sort(key=lambda x: x.get("t", 0))
             job["highlights"], job["ball_pct"] = hls, None
             job["actions"], job["action_counts"] = acts, counts
+            tmap, tcounts, tmode = {}, {}, "leer"
+            for h in (1, 2):
+                tr = _run_teams(stem + f"_h{h}", _match_colors(job))
+                tmap.update(tr.get("tracks", {}))
+                for k, v in tr.get("counts", {}).items():
+                    tcounts[k] = tcounts.get(k, 0) + v
+                tmode = tr.get("mode", tmode)
+            job["teams"], job["team_counts"], job["team_mode"] = tmap, tcounts, tmode
         else:
             job["gpu_id"] = gpus[0]
             job["status"], job["stage"] = "running", "Analysiere: Tracking (GPU)"
@@ -427,6 +499,9 @@ def run_job(job):
             job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
             a = _run_actions(stem)
             job["actions"], job["action_counts"] = a.get("actions", []), a.get("counts", {})
+            tr = _run_teams(stem, _match_colors(job))
+            job["teams"], job["team_counts"], job["team_mode"] = (
+                tr.get("tracks", {}), tr.get("counts", {}), tr.get("mode", "leer"))
         job["progress"], job["stage"], job["status"] = 100.0, "Fertig", "done"
     except Exception as e:
         job["status"], job["error"] = "error", str(e)
@@ -468,7 +543,7 @@ def delete_prefix(prefix):
 def save_match_meta(m):
     keys = ("id", "home", "away", "score", "date", "time", "note", "players_per_team",
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
-            "user_highlights", "owner", "shared", "created")
+            "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors")
     (DATA / f"{m['id']}_match.json").write_text(
         json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
 
@@ -542,6 +617,7 @@ def rebuild_from_disk():
             "created": p.stat().st_mtime, "split": jm.get("split", split),
             "has_ht": split, "marks": mk, "started_by": jm.get("started_by", ""),
             "owner": parent.get("owner", ""), "shared": parent.get("shared", []),
+            "shared_groups": parent.get("shared_groups", []),
         }
         try:
             if split:
@@ -560,11 +636,22 @@ def rebuild_from_disk():
                         counts[k] = counts.get(k, 0) + v
                 acts.sort(key=lambda x: x.get("t", 0))
                 job["highlights"], job["actions"], job["action_counts"] = hls, acts, counts
+                tmap, tcounts, tmode = {}, {}, "leer"
+                for hh in (1, 2):
+                    tr = _read(stem + f"_h{hh}_analysis_teams.json")
+                    tmap.update(tr.get("tracks", {}))
+                    for k, v in tr.get("counts", {}).items():
+                        tcounts[k] = tcounts.get(k, 0) + v
+                    tmode = tr.get("mode", tmode)
+                job["teams"], job["team_counts"], job["team_mode"] = tmap, tcounts, tmode
             else:
                 d = json.loads(single.read_text(encoding="utf-8"))
                 job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
                 a = _read(stem + "_analysis_actions.json")
                 job["actions"], job["action_counts"] = a.get("actions", []), a.get("counts", {})
+                tr = _read(stem + "_analysis_teams.json")
+                job["teams"], job["team_counts"], job["team_mode"] = (
+                    tr.get("tracks", {}), tr.get("counts", {}), tr.get("mode", "leer"))
         except Exception:
             pass
         jobs[jid] = job
@@ -950,14 +1037,21 @@ def match_page(mid):
     others = ({u: _my_hl_view(m, u) for u, v in uh.items() if u != cur() and v}
               if can_edit else {})
     owner = m.get("owner")
+    share_as = owner if (is_admin() or cur() == owner) else cur()
     if is_admin() or cur() == owner:          # Besitzer/Admin: alle Empfänger
         share_players = all_players() if role_of(owner) == "admin" else players_of(owner)
-        share_groups = usable_groups(owner)
         share_trainers = [t for t in trainers() if t != owner]
-    else:                                     # freigegebener Trainer: eigene + geteilte Gruppen
+    else:                                     # freigegebener Trainer: eigene Spieler
         share_players = players_of(cur())
-        share_groups = usable_groups(cur())
         share_trainers = []
+    # Gruppen-Freigaben dynamisch: (Besitzer, Gruppe) mit aktueller Mitgliederzahl + Status
+    gmembers = load_groups()
+    shared_set = set(tuple(p) for p in (m.get("shared_groups") or []))
+    share_groups = []
+    for o, gn in usable_group_pairs(share_as):
+        share_groups.append({
+            "val": o + GSEP + gn, "label": gn if o == share_as else f"{o}: {gn}",
+            "count": len(gmembers.get(o, {}).get(gn, [])), "checked": (o, gn) in shared_set})
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
                            can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
                            forms=FORMS, teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
@@ -1127,6 +1221,33 @@ def match_clip(mid):
     teams = secure_filename(f"{m.get('home', 'Heim')}-{m.get('away', 'Gast')}")
     name = f"{teams}_{label}_{mm:02d}-{ss:02d}.mp4"
     return send_file(str(out), as_attachment=True, download_name=name, conditional=False)
+
+
+@app.route("/match/<mid>/teamcolors", methods=["POST"])
+def match_teamcolors(mid):
+    """Vom Trainer gepickte Team-/Schiri-Farben speichern (Hex -> RGB)."""
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_manage(m))
+
+    def parse(name):
+        v = request.form.get(name, "").strip()
+        if len(v) == 7 and v[0] == "#":
+            try:
+                return [int(v[1:3], 16), int(v[3:5], 16), int(v[5:7], 16)]
+            except ValueError:
+                return None
+        return None
+
+    tc = {}
+    for k in ("home", "away", "ref"):
+        c = parse(k)
+        if c:
+            tc[k] = c
+    m["team_colors"] = tc
+    save_match_meta(m)
+    return redirect(url_for("match_page", mid=mid))
 
 
 @app.route("/match/<mid>/hl/add", methods=["POST"])
@@ -1312,7 +1433,8 @@ def match_analyze(mid):
         "model": pr["model"], "imgsz": pr["imgsz"], "fps_step": pr["fps_step"], "preset": quality,
         "gpu_id": 0, "gpu_id2": min(1, NUM_GPUS - 1), "top": int(request.form.get("top", 12)),
         "split": split, "has_ht": has_ht, "marks": marks,
-        "owner": m.get("owner", ""), "shared": m.get("shared", []), "started_by": cur(),
+        "owner": m.get("owner", ""), "shared": m.get("shared", []),
+        "shared_groups": m.get("shared_groups", []), "started_by": cur(),
         "status": "queued", "stage": "In Warteschlange", "progress": 0.0,
         "highlights": [], "ball_pct": None, "error": None, "created": time.time(),
     }
@@ -1327,24 +1449,26 @@ def match_share(mid):
         abort(404)
     require(can_manage(m))
     owner = m.get("owner")
-    if is_admin() or cur() == owner:          # Besitzer/Admin steuern alle Freigaben
-        grp = usable_groups(owner)
-        controllable = set(trainers()) | set(all_players())
-    else:                                     # Trainer: eigene Spieler + Mitglieder nutzbarer Gruppen
-        grp = usable_groups(cur())
-        controllable = controllable_players(cur())
-    for g in grp.values():
-        controllable.update(g)
-    picked = set(request.form.getlist("shared"))
-    for gname in request.form.getlist("groups"):      # Gruppen auflösen
-        picked.update(grp.get(gname, []))
-    picked &= controllable                            # nur erlaubte Empfänger
+    share_as = owner if (is_admin() or cur() == owner) else cur()
+    # Einzel-Freigaben (Trainer/Spieler): im steuerbaren Bereich ersetzen, Rest erhalten
+    controllable = (set(trainers()) | set(all_players())
+                    if (is_admin() or cur() == owner) else controllable_players(cur()))
+    picked = set(request.form.getlist("shared")) & controllable
     existing = set(m.get("shared") or [])
-    shared = sorted((existing - controllable) | picked)   # fremde Freigaben bleiben erhalten
-    m["shared"] = shared
+    m["shared"] = sorted((existing - controllable) | picked)
+    # Gruppen-Freigaben: dynamisch — als (Besitzer, Gruppe)-Paar speichern, NICHT in Mitglieder auflösen
+    controllable_pairs = set(usable_group_pairs(share_as))
+    picked_pairs = set()
+    for v in request.form.getlist("groups"):
+        if GSEP in v:
+            o, gn = v.split(GSEP, 1)
+            if (o, gn) in controllable_pairs:
+                picked_pairs.add((o, gn))
+    existing_pairs = set(tuple(p) for p in (m.get("shared_groups") or []))
+    m["shared_groups"] = [list(p) for p in sorted((existing_pairs - controllable_pairs) | picked_pairs)]
     save_match_meta(m)
     for j in match_analyses(mid):       # Freigabe auf Analysen übernehmen
-        j["shared"] = shared
+        j["shared"], j["shared_groups"] = m["shared"], m["shared_groups"]
     return redirect(url_for("match_page", mid=mid))
 
 
@@ -1402,6 +1526,8 @@ def api_job(jid):
                     "model": job.get("model"), "marks": marks_sec, "user_hl": user_hl,
                     "preset": PRESET_LABELS.get(job.get("preset"), job.get("preset") or ""),
                     "actions": job.get("actions", []), "action_counts": job.get("action_counts", {}),
+                    "team_counts": job.get("team_counts", {}), "team_mode": job.get("team_mode", ""),
+                    "team_colors": _match_colors(job),
                     "queue_pos": queue_position(job), "preview": job.get("preview", [])})
 
 
@@ -1427,7 +1553,8 @@ def api_tracks(jid):
                 frames.append(d)
     frames.sort(key=lambda x: x["t"])
     step = max(1, len(frames) // 4000)
-    return jsonify({"width": job["width"], "height": job["height"], "frames": frames[::step]})
+    return jsonify({"width": job["width"], "height": job["height"], "frames": frames[::step],
+                    "teams": job.get("teams", {}), "team_colors": _match_colors(job)})
 
 
 @app.route("/video/<jid>")
@@ -1493,11 +1620,22 @@ def _recompute_cpu(job):
         acts.sort(key=lambda x: x.get("t", 0))
         job["highlights"], job["ball_pct"] = hls, None
         job["actions"], job["action_counts"] = acts, counts
+        tmap, tcounts, tmode = {}, {}, "leer"
+        for h in (1, 2):
+            tr = _run_teams(stem + f"_h{h}", _match_colors(job))
+            tmap.update(tr.get("tracks", {}))
+            for k, v in tr.get("counts", {}).items():
+                tcounts[k] = tcounts.get(k, 0) + v
+            tmode = tr.get("mode", tmode)
+        job["teams"], job["team_counts"], job["team_mode"] = tmap, tcounts, tmode
     else:
         d = _run_events(stem, job.get("top", 12))
         job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
         a = _run_actions(stem)
         job["actions"], job["action_counts"] = a.get("actions", []), a.get("counts", {})
+        tr = _run_teams(stem, _match_colors(job))
+        job["teams"], job["team_counts"], job["team_mode"] = (
+            tr.get("tracks", {}), tr.get("counts", {}), tr.get("mode", "leer"))
 
 
 @app.route("/job/<jid>/recompute", methods=["POST"])

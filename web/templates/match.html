@@ -13,7 +13,10 @@
 </div>
 
 <div class="wrap">
-  <h1>{{ m.home }} <span class="hint">vs</span> {{ m.away }}</h1>
+  <div class="row" style="justify-content:space-between;align-items:center;gap:.8rem">
+    <h1 style="margin:0">{{ m.home }} <span class="hint">vs</span> {{ m.away }}</h1>
+    {% if can_edit %}<button type="button" id="editToggle" class="markchip">✎ Spiel bearbeiten</button>{% endif %}
+  </div>
   <p class="meta">
     {{ m.score or 'ohne Ergebnis' }} · {{ m.date or '' }} {{ m.time or '' }} ·
     {% if m.team %}{{ m.team }} · {% endif %}{{ m.players_per_team }}v{{ m.players_per_team }}{% if m.side_home %} · Heim startet {{ m.side_home }}{% endif %}
@@ -22,8 +25,7 @@
   {% if m.video %}<p><a href="/match/{{ m.id }}/report" class="markchip">📊 Technischer Bericht</a></p>{% endif %}
 
   {% if can_edit %}
-  <details class="box">
-    <summary>Spiel bearbeiten</summary>
+  <div class="box" id="editBox" style="display:none">
     <form action="/match/{{ m.id }}/edit" method="post">
       <div class="editgrid">
         <div><label>Heim</label><input name="home" value="{{ m.home }}"></div>
@@ -48,7 +50,13 @@
       </div>
       <button type="submit">Speichern</button>
     </form>
-  </details>
+  </div>
+  <script>
+    (function(){ const b=document.getElementById("editToggle"), x=document.getElementById("editBox");
+      if(b&&x){ b.onclick=()=>{ x.style.display = x.style.display==="none" ? "block" : "none"; };
+        if(new URLSearchParams(location.search).get("edit")==="1"){ x.style.display="block";
+          x.scrollIntoView({behavior:"smooth",block:"center"}); } } })();
+  </script>
   {% endif %}
 
   {% if not m.video %}
@@ -191,6 +199,33 @@
        </div>
      </div>
     </div>
+
+    {% if can_manage %}
+    <div class="box" id="teambox">
+      <strong>Teamfarben <span class="hint">(für automatische Team-Zuordnung)</span></strong>
+      <p class="hint">Video an eine gut sichtbare Stelle spulen → „Frame übernehmen" → Modus wählen und
+        im Bild auf einen Heim-Spieler, einen Gast-Spieler und den Schiri klicken (Pipette). Du kannst
+        die Farben auch direkt per Farbwähler setzen. Die Analyse macht daraus einen Vorschlag, den du
+        hier jederzeit korrigierst.</p>
+      <div class="row" style="gap:1rem;align-items:center;margin:.4rem 0">
+        <button type="button" id="grabframe">Frame übernehmen</button>
+        <span class="pickmode">
+          <button type="button" class="pm on" data-k="home">Heim</button>
+          <button type="button" class="pm" data-k="away">Gast</button>
+          <button type="button" class="pm" data-k="ref">Schiri</button>
+        </span>
+      </div>
+      <canvas id="pickcanvas" style="max-width:100%;display:none;border-radius:10px;cursor:crosshair"></canvas>
+      <form method="post" action="/match/{{ m.id }}/teamcolors" style="margin-top:.6rem">
+        <div class="row" style="gap:1.4rem;align-items:center">
+          <label>Heim <input type="color" name="home" id="c_home" value="{{ rgb_hex(m.team_colors,'home','#2255cc') }}"></label>
+          <label>Gast <input type="color" name="away" id="c_away" value="{{ rgb_hex(m.team_colors,'away','#cc2222') }}"></label>
+          <label>Schiri <input type="color" name="ref" id="c_ref" value="{{ rgb_hex(m.team_colors,'ref','#111111') }}"></label>
+          <button type="submit">Farben speichern</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
   {% endif %}
 
   {% if can_manage %}
@@ -215,10 +250,10 @@
     <p class="hint" id="sharenone" style="display:none">keine Treffer</p>
     {% endif %}
     {% if share_groups %}
-    <strong>Gruppen</strong> <span class="hint">(fügt alle Mitglieder hinzu)</span>
+    <strong>Gruppen</strong> <span class="hint">(dynamisch — immer die aktuellen Mitglieder)</span>
     <div class="row" style="margin:.4rem 0">
-      {% for g, mem in share_groups.items() %}
-      <label class="ck"><input type="checkbox" name="groups" value="{{ g }}"> {{ g }} ({{ mem|length }})</label>
+      {% for g in share_groups %}
+      <label class="ck"><input type="checkbox" name="groups" value="{{ g.val }}" {{ 'checked' if g.checked }}> {{ g.label }} ({{ g.count }})</label>
       {% endfor %}
     </div>
     {% endif %}
@@ -315,6 +350,31 @@
       none.style.display=shown?"none":"";
     });
   }
+
+  // Teamfarben-Picker: Frame einfrieren, per Klick Farbe aus dem Bild ziehen
+  (function(){
+    const pcv=document.getElementById("pickcanvas"), grab=document.getElementById("grabframe");
+    if(!pcv||!grab) return;
+    let pickKey="home";
+    grab.addEventListener("click",()=>{
+      const p=document.getElementById("player");
+      if(!p||!p.videoWidth){ alert("Video erst abspielen/laden."); return; }
+      pcv.width=p.videoWidth; pcv.height=p.videoHeight; pcv.style.display="block";
+      pcv.getContext("2d").drawImage(p,0,0,pcv.width,pcv.height);
+    });
+    document.querySelectorAll(".pickmode .pm").forEach(b=>b.addEventListener("click",()=>{
+      pickKey=b.dataset.k;
+      document.querySelectorAll(".pickmode .pm").forEach(x=>x.classList.toggle("on",x===b));
+    }));
+    pcv.addEventListener("click",(e)=>{
+      const r=pcv.getBoundingClientRect();
+      const x=Math.max(0,Math.min(pcv.width-1, Math.floor((e.clientX-r.left)/r.width*pcv.width)));
+      const y=Math.max(0,Math.min(pcv.height-1, Math.floor((e.clientY-r.top)/r.height*pcv.height)));
+      const d=pcv.getContext("2d").getImageData(x,y,1,1).data;
+      const hex="#"+[d[0],d[1],d[2]].map(v=>v.toString(16).padStart(2,"0")).join("");
+      const inp=document.getElementById("c_"+pickKey); if(inp) inp.value=hex;
+    });
+  })();
 
   // Highlights anderer: nach Benutzer filtern (zusätzlich zu "alle")
   const of=document.getElementById("otherfilter");

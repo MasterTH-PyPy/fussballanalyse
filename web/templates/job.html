@@ -35,6 +35,7 @@
   <div id="result" style="display:none">
     <div class="info" id="modelinfo"></div>
     <div class="info" id="ballinfo"></div>
+    <div class="info" id="teaminfo"></div>
     <div id="marks"></div>
     <div class="layout" id="viewer">
       <div>
@@ -95,6 +96,12 @@ const JID = "{{ job.id }}";
 const fill = document.getElementById("fill"), stage = document.getElementById("stage");
 function mmss(s){ const m=Math.floor(s/60),x=Math.floor(s%60); return String(m).padStart(2,"0")+":"+String(x).padStart(2,"0"); }
 function idColor(id){ return `hsl(${(id*47)%360} 80% 60%)`; }
+function teamColor(id){
+  const tm=(meta&&meta.teams)||{}, tc=(meta&&meta.team_colors)||{}, t=tm[String(id)];
+  if(t&&tc[t]) return `rgb(${tc[t][0]},${tc[t][1]},${tc[t][2]})`;
+  if(t==="home")return "#38bdf8"; if(t==="away")return "#f87171"; if(t==="ref")return "#eab308";
+  return idColor(id);
+}
 function hz(h){ return h ? ("HZ"+h+" · ") : ""; }
 const player=()=>document.getElementById("player");
 
@@ -119,7 +126,7 @@ function drawLoop(){
   if(on&&meta&&tracks&&tracks.length){
     const fr=nearest(p.currentTime);
     if(fr){ const sx=W/meta.width,sy=H/meta.height; ctx.lineWidth=2; ctx.font="11px system-ui";
-      (fr.p||[]).forEach(([id,x,y])=>{ const px=x*sx,py=y*sy; ctx.strokeStyle=ctx.fillStyle=idColor(id);
+      (fr.p||[]).forEach(([id,x,y])=>{ const px=x*sx,py=y*sy; ctx.strokeStyle=ctx.fillStyle=teamColor(id);
         ctx.beginPath();ctx.arc(px,py,5,0,6.283);ctx.stroke(); ctx.fillText("#"+id,px+6,py-6); });
       if(fr.b){ ctx.strokeStyle="#ffdd33";ctx.lineWidth=3; ctx.beginPath();ctx.arc(fr.b[0]*sx,fr.b[1]*sy,8,0,6.283);ctx.stroke(); }
     }
@@ -195,6 +202,12 @@ function showResult(j){
   if(j.ball_pct!=null) document.getElementById("ballinfo").textContent="Ball in "+j.ball_pct+"% der Frames erkannt.";
   if(j.preset||j.model) document.getElementById("modelinfo").textContent=
     "Qualität: "+(j.preset||"—")+(j.model?" (Modell "+j.model+")":"");
+  const tc=j.team_counts||{};
+  if(Object.keys(tc).length){
+    const mode=j.team_mode==="manuell"?"nach gepickten Farben":(j.team_mode==="vorschlag"?"Vorschlag":"");
+    document.getElementById("teaminfo").textContent=
+      "Teams ("+mode+"): Heim "+(tc.home||0)+" · Gast "+(tc.away||0)+(tc.ref?" · Schiri "+tc.ref:"")+" Spieler";
+  }
   renderMarks(j.marks);
   renderUmarks(j.user_hl||[]);
   const list=document.getElementById("list");

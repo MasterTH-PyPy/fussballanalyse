@@ -35,7 +35,15 @@
     {% if r.line_path %}
     <div class="rchart">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="rcurve">
-        <path d="{{ r.area_path }}" class="area"/>
+        <defs>
+          <linearGradient id="momentum" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#ef4444" stop-opacity="0.85"/>
+            <stop offset="35%" stop-color="#f59e0b" stop-opacity="0.65"/>
+            <stop offset="70%" stop-color="#22c55e" stop-opacity="0.35"/>
+            <stop offset="100%" stop-color="#22c55e" stop-opacity="0.08"/>
+          </linearGradient>
+        </defs>
+        <path d="{{ r.area_path }}" class="area" style="fill:url(#momentum)"/>
         <path d="{{ r.line_path }}" class="line" vector-effect="non-scaling-stroke"/>
       </svg>
       <div class="flags">
@@ -46,7 +54,7 @@
       </div>
     </div>
     <div class="axis"><span>Anpfiff</span><span>Spielende</span></div>
-    <p class="legend">Kurve = Spielintensität (Ballnähe Tor + Spielerdichte). Marken: ⚽ Tor · orange = erkannter Schuss · grün = gesetzter Marker. Zeiger für Details.</p>
+    <p class="legend">Kurve = Spielintensität/Momentum (Ballnähe Tor + Spielerdichte); je höher und röter, desto intensiver die Phase. Marken: ⚽ Tor · orange = erkannter Schuss · grün = gesetzter Marker. Zeiger für Details.</p>
     {% else %}
     <p class="hint">Noch keine Analyse vorhanden — die Intensitätskurve erscheint nach der ersten Analyse.
       Die Marken unten stammen aus den gesetzten Markern.</p>
