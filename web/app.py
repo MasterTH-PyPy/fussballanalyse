@@ -44,7 +44,8 @@ app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024 * 1024  # 8 GB
 app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(32)
 
 USERS_FILE = DATA / "users.json"
-ROLES = ("admin", "trainer", "spieler")
+VEREINE_FILE = DATA / "vereine.json"
+ROLES = ("admin", "manager", "trainer", "spieler")
 HIGHLIGHT_TYPES = ("linkes Tor", "rechtes Tor", "Chance", "Ecke", "Freistoß", "Elfmeter", "Foul",
                    "Gelbe Karte", "Rote Karte", "Abseits", "Parade", "Sonstiges")
 FORMS = (7, 9, 11)
@@ -176,6 +177,25 @@ def save_users(u):
     USERS_FILE.write_text(json.dumps(u, indent=2), encoding="utf-8")
 
 
+def load_vereine():
+    try:
+        return json.loads(VEREINE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_vereine(v):
+    VEREINE_FILE.write_text(json.dumps(v, indent=2), encoding="utf-8")
+
+
+def verein_of(name):
+    return (load_users().get(name) or {}).get("verein")
+
+
+def verein_name(vid):
+    return (load_vereine().get(vid) or {}).get("name", "—") if vid else "—"
+
+
 GROUPS_FILE = DATA / "groups.json"
 
 
@@ -281,8 +301,19 @@ def is_admin():
     return role_of(cur()) == "admin"
 
 
+def is_manager():
+    return role_of(cur()) == "manager"
+
+
+def same_verein(obj):
+    """Gehört obj (Nutzer-Datensatz oder Spiel) zum Verein des aktuellen Nutzers?"""
+    mv = verein_of(cur())
+    ov = obj.get("verein") if isinstance(obj, dict) else None
+    return bool(mv) and mv == ov
+
+
 def can_analyze():
-    return role_of(cur()) in ("admin", "trainer", "analyst")  # analyst = Alt-Rolle
+    return role_of(cur()) in ("admin", "manager", "trainer", "analyst")  # analyst = Alt-Rolle
 
 
 def _in_shared_group(obj, user):
@@ -302,15 +333,18 @@ def _in_shared_group(obj, user):
 
 
 def can_view(obj):
-    return (is_admin() or cur() == obj.get("owner")
+    return (is_admin() or (is_manager() and same_verein(obj))
+            or cur() == obj.get("owner")
             or cur() in (obj.get("shared") or []) or _in_shared_group(obj, cur()))
 
 
 def can_manage(m):
-    """Darf Freigaben setzen und Analysen starten: Besitzer/Admin – oder ein
-    Trainer, dem das Spiel (direkt oder über eine Gruppe) freigegeben wurde."""
-    return (is_admin() or cur() == m.get("owner")
-            or (role_of(cur()) in ("admin", "trainer")
+    """Darf Freigaben setzen und Analysen starten: Admin, Manager im eigenen
+    Verein, Besitzer – oder ein Trainer, dem das Spiel (direkt oder über eine
+    Gruppe) freigegeben wurde."""
+    return (is_admin() or (is_manager() and same_verein(m))
+            or cur() == m.get("owner")
+            or (role_of(cur()) in ("trainer",)
                 and (cur() in (m.get("shared") or []) or _in_shared_group(m, cur()))))
 
 
@@ -585,7 +619,7 @@ def save_match_meta(m):
     keys = ("id", "home", "away", "score", "date", "time", "note", "players_per_team",
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
             "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
-            "calibration", "motion", "sketches")
+            "calibration", "motion", "sketches", "verein")
     (DATA / f"{m['id']}_match.json").write_text(
         json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
 
@@ -700,7 +734,7 @@ def rebuild_from_disk():
 
 
 # ── Schema-Migrationen (laufen einmal beim Start, mit Backup) ─────────────────
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 META_FILE = DATA / "meta.json"
 
 
@@ -745,6 +779,37 @@ def _migrate_v2_users_trainers():
         USERS_FILE.write_text(json.dumps(u, indent=2), encoding="utf-8")
 
 
+def _migrate_v3_vereine():
+    """Mandantenfähigkeit: einen Default-Verein anlegen und alle bestehenden
+    Nutzer + Spiele diesem zuordnen (Namen später änderbar)."""
+    vereine = load_vereine()
+    if vereine:
+        vid = next(iter(vereine))
+    else:
+        vid = uuid.uuid4().hex[:12]
+        save_vereine({vid: {"name": "SKV Büttelborn"}})
+    if USERS_FILE.exists():
+        try:
+            u = json.loads(USERS_FILE.read_text(encoding="utf-8"))
+            ch = False
+            for rec in u.values():
+                if isinstance(rec, dict) and not rec.get("verein"):
+                    rec["verein"] = vid
+                    ch = True
+            if ch:
+                USERS_FILE.write_text(json.dumps(u, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+    for p in DATA.glob("*_match.json"):
+        try:
+            mj = json.loads(p.read_text(encoding="utf-8"))
+            if not mj.get("verein"):
+                mj["verein"] = vid
+                p.write_text(json.dumps(mj, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+
 def run_migrations():
     cur = _schema_version()
     fresh = not META_FILE.exists() and not USERS_FILE.exists()
@@ -754,6 +819,8 @@ def run_migrations():
     backup = _backup_data("pre-migrate")
     if cur < 2:
         _migrate_v2_users_trainers()
+    if cur < 3:
+        _migrate_v3_vereine()
     _set_schema(SCHEMA_VERSION)
     print(f"[Migration] Schema {cur} -> {SCHEMA_VERSION} (Backup: {backup})")
 
@@ -1073,6 +1140,7 @@ def match_new():
         "side_home": request.form.get("side_home", "").strip(),  # links|rechts|""
         "video": None, "filename": None, "fps": 0, "total": 0, "width": 0, "height": 0,
         "marks": {}, "user_highlights": {}, "owner": cur(), "shared": [], "created": time.time(),
+        "verein": verein_of(cur()),
     }
     matches[mid] = m
     save_match_meta(m)
