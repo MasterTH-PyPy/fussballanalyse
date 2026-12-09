@@ -57,31 +57,25 @@
 (function(){
   const cv=document.getElementById("pickcanvas"), grab=document.getElementById("grabframe"),
         hint=document.getElementById("pickhint"), player=document.getElementById("player");
-  let active=null, wantGrab=false, haveFrame=false;
+  let active=null, haveFrame=false;
   const KEYS={home:"Heim",away:"Gast",ref:"Schiri"};
   const hex2=v=>v.toString(16).padStart(2,"0");
-  const ready=()=>player.readyState>=2 && player.videoWidth>0;
-  function doGrab(){
-    cv.width=player.videoWidth; cv.height=player.videoHeight; cv.style.display="block";
-    try{ cv.getContext("2d").drawImage(player,0,0,cv.width,cv.height); }
-    catch(e){ hint.textContent="Frame konnte nicht geladen werden."; return false; }
-    haveFrame=true; return true;
-  }
   function grabFrame(){
-    if(ready()){ if(doGrab()){ hint.textContent="Frame geladen — Pipette wählen und ins Bild klicken."; return true; } return false; }
-    wantGrab=true; hint.textContent="Video lädt … spiel es kurz ab oder spule an die Stelle — ich lade den Frame dann automatisch.";
-    return false;
+    const t=player.currentTime||0;
+    hint.textContent="Frame wird geladen …";
+    const img=new Image();
+    img.onload=()=>{ cv.width=img.naturalWidth; cv.height=img.naturalHeight; cv.style.display="block";
+      cv.getContext("2d").drawImage(img,0,0); haveFrame=true;
+      hint.textContent="Frame geladen — Pipette wählen und ins Bild klicken."; };
+    img.onerror=()=>{ hint.textContent="Frame konnte nicht geladen werden."; };
+    img.src="/match/{{ m.id }}/frame?t="+t.toFixed(2)+"&_="+Date.now();
   }
-  ["loadeddata","seeked","canplay","timeupdate"].forEach(ev=>player.addEventListener(ev,()=>{
-    if(wantGrab && ready()){ wantGrab=false; doGrab(); hint.textContent="Frame geladen — Pipette wählen und ins Bild klicken."; }
-  }));
   grab.addEventListener("click",()=>grabFrame());
   document.querySelectorAll(".pipette").forEach(b=>b.addEventListener("click",()=>{
     active=b.dataset.k;
     document.querySelectorAll(".pipette").forEach(x=>x.classList.toggle("on",x===b));
     if(!haveFrame){ grabFrame(); }
-    hint.textContent = haveFrame ? ("Pipette "+KEYS[active]+" aktiv — jetzt im Bild auf einen Spieler klicken.")
-                                 : hint.textContent;
+    else hint.textContent="Pipette "+KEYS[active]+" aktiv — jetzt im Bild auf einen Spieler klicken.";
   }));
   cv.addEventListener("click",(e)=>{
     if(!active){ hint.textContent="Erst eine Pipette (Heim/Gast/Schiri) wählen."; return; }

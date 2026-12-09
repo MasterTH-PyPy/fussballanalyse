@@ -102,23 +102,16 @@ function drawModel(){
     if(a===0)ctx.moveTo(X,Y); else ctx.lineTo(X,Y); }
   ctx.stroke();
 }
-let wantGrab=false;
-const ready=()=>player.readyState>=2 && player.videoWidth>0;
-function doGrab(){
-  cv.width=player.videoWidth; cv.height=player.videoHeight; cv.style.display="block";
-  try{ ctx.drawImage(player,0,0,cv.width,cv.height); frameData=ctx.getImageData(0,0,cv.width,cv.height); }
-  catch(e){ hint.textContent="Frame konnte nicht geladen werden."; return false; }
-  previewH=null; redraw(); chips();
-  return true;
-}
 function grab(){
-  if(ready()){ if(doGrab()){ hint.textContent="Frame geladen — Referenzpunkt wählen."; return true; } return false; }
-  wantGrab=true; hint.textContent="Video lädt … spiel es kurz ab oder spule an die Stelle — ich lade den Frame dann automatisch.";
-  return false;
+  const t=player.currentTime||0;
+  hint.textContent="Frame wird geladen …";
+  const img=new Image();
+  img.onload=()=>{ cv.width=img.naturalWidth; cv.height=img.naturalHeight; cv.style.display="block";
+    ctx.drawImage(img,0,0); frameData=ctx.getImageData(0,0,cv.width,cv.height);
+    previewH=null; redraw(); chips(); hint.textContent="Frame geladen — Referenzpunkt wählen."; };
+  img.onerror=()=>{ hint.textContent="Frame konnte nicht geladen werden."; };
+  img.src="/match/{{ m.id }}/frame?t="+t.toFixed(2)+"&_="+Date.now();
 }
-["loadeddata","seeked","canplay","timeupdate"].forEach(ev=>player.addEventListener(ev,()=>{
-  if(wantGrab && ready()){ wantGrab=false; doGrab(); hint.textContent="Frame geladen — Referenzpunkt wählen."; }
-}));
 document.getElementById("grabframe").onclick=()=>grab();
 cv.addEventListener("click",(e)=>{
   if(!frameData) return;

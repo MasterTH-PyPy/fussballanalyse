@@ -1186,12 +1186,38 @@ def _cleanup_clips(max_age_sec=3600):
     if not cdir.exists():
         return
     now = time.time()
-    for p in cdir.glob("*.mp4"):
+    for p in list(cdir.glob("*.mp4")) + list(cdir.glob("frame_*.png")):
         try:
             if now - p.stat().st_mtime > max_age_sec:
                 p.unlink()
         except OSError:
             pass
+
+
+@app.route("/match/<mid>/frame")
+def match_frame(mid):
+    """Standbild zum Zeitpunkt t als PNG (ffmpeg) — für Farb-/Kalibrierungs-Picker.
+    So umgeht der Browser das unzuverlässige Zeichnen von Video auf Canvas."""
+    m = matches.get(mid)
+    if not m or not m.get("video"):
+        abort(404)
+    require(can_manage(m))
+    _cleanup_clips()
+    try:
+        t = max(0.0, float(request.args.get("t", "0")))
+    except ValueError:
+        t = 0.0
+    cdir = DATA / "clips"
+    cdir.mkdir(exist_ok=True)
+    out = cdir / f"frame_{mid}_{int(t * 1000)}.png"
+    if not out.exists():
+        pre = min(2.0, t)                        # genauer Seek: grob vor-, dann exakt
+        cmd = ["ffmpeg", "-y", "-ss", f"{max(0.0, t - pre):.2f}", "-i", m["video"],
+               "-ss", f"{pre:.2f}", "-frames:v", "1", str(out)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0 or not out.exists():
+            abort(500, "Frame konnte nicht erstellt werden.")
+    return send_file(str(out), mimetype="image/png", conditional=False)
 
 
 @app.route("/match/<mid>/clip")
