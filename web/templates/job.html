@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Analyse — {{ (match.home ~ ' vs ' ~ match.away) if match else job.filename }}</title>
 <link rel="stylesheet" href="/static/style.css">
+<style>
+.skcol{display:inline-block;width:24px;height:24px;border-radius:50%;cursor:pointer;
+  border:2px solid #ffffff22;box-shadow:0 0 0 1px #0006}
+.skcol.on{border-color:#fff}
+#skList li{cursor:default}
+</style>
 </head>
 <body>
 <div class="topbar">
@@ -60,6 +66,7 @@
           <button type="button" class="htab on" data-tab="marker">Marker</button>
           <button type="button" class="htab" data-tab="highlights">Highlights</button>
           <button type="button" class="htab" data-tab="aktionen">Aktionen</button>
+          <button type="button" class="htab" data-tab="skizzen">Skizzieren</button>
         </div>
 
         <div class="hpane" data-pane="marker">
@@ -94,6 +101,36 @@
           <strong id="actlbl" style="display:none">Aktionen (Pässe / Schüsse)</strong>
           <div id="actsum" class="hint" style="margin:.2rem 0"></div>
           <ul id="acts"></ul>
+        </div>
+
+        <div class="hpane" data-pane="skizzen" style="display:none">
+          {% if can_manage %}
+          <div class="row" style="gap:.5rem;align-items:center;flex-wrap:wrap">
+            <button type="button" id="skNew">+ Standbild aufnehmen</button>
+            <span class="hint" id="skHint">Nimmt die aktuelle Videostelle als Standbild — dann drauf malen.</span>
+          </div>
+          {% endif %}
+          <div id="skEditor" style="display:none;margin-top:.5rem">
+            {% if can_manage %}
+            <div class="row" id="skPalette" style="gap:.35rem;align-items:center;flex-wrap:wrap;margin-bottom:.4rem">
+              <span class="skcol on" data-c="#ff3b30" style="background:#ff3b30"></span>
+              <span class="skcol" data-c="#ffd60a" style="background:#ffd60a"></span>
+              <span class="skcol" data-c="#30d158" style="background:#30d158"></span>
+              <span class="skcol" data-c="#0a84ff" style="background:#0a84ff"></span>
+              <span class="skcol" data-c="#ffffff" style="background:#ffffff"></span>
+              <span class="skcol" data-c="#111111" style="background:#111111"></span>
+              <label class="hint" style="margin-left:.4rem">Dicke <input id="skWidth" type="range" min="2" max="22" value="6" style="vertical-align:middle"></label>
+              <button type="button" id="skUndo" title="Letzten Strich zurück">↶</button>
+              <button type="button" id="skClear">leeren</button>
+              <button type="button" id="skSave">speichern</button>
+              <button type="button" id="skCancel">abbrechen</button>
+            </div>
+            {% endif %}
+            <canvas id="skCanvas" style="width:100%;border-radius:8px;background:#0a0f0a;display:block;touch-action:none;cursor:crosshair"></canvas>
+          </div>
+          <div style="margin-top:.5rem"><strong>Skizzen</strong></div>
+          <ul class="items" id="skList"></ul>
+          <p class="hint" id="skEmpty">Noch keine Skizzen.</p>
         </div>
       </div>
     </div>
@@ -288,6 +325,94 @@ document.getElementById("fs").onclick = ()=>{ const v=document.getElementById("v
     }catch(e){ alert("Fehlgeschlagen: "+e); }
     rc.disabled=false; rc.textContent=o; }; })();
 poll();
+</script>
+<script>
+// ── Trainer-Skizzen: Standbild aufnehmen, mit Farben malen, speichern ───────
+(function(){
+  const MID="{{ match.id if match else '' }}";
+  const CANMANAGE = {{ 'true' if can_manage else 'false' }};
+  const canvas=document.getElementById("skCanvas");
+  if(!canvas || !MID) return;
+  const player=document.getElementById("player");
+  const ctx=canvas.getContext("2d");
+  let bg=null, strokes=[], cur=null, color="#ff3b30", width=6, editId=null, editT=0;
+
+  function mmssSK(s){ s=Math.max(0,Math.floor(s)); return String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0"); }
+  function drawStroke(s){
+    if(!s.pts.length) return;
+    ctx.strokeStyle=s.color; ctx.lineWidth=s.width; ctx.lineCap="round"; ctx.lineJoin="round";
+    ctx.beginPath(); ctx.moveTo(s.pts[0][0],s.pts[0][1]);
+    for(let i=1;i<s.pts.length;i++) ctx.lineTo(s.pts[i][0],s.pts[i][1]);
+    if(s.pts.length===1) ctx.lineTo(s.pts[0][0]+0.1,s.pts[0][1]);
+    ctx.stroke();
+  }
+  function redraw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    if(bg) ctx.drawImage(bg,0,0,canvas.width,canvas.height);
+    strokes.forEach(drawStroke); if(cur) drawStroke(cur);
+  }
+  function pos(e){ const r=canvas.getBoundingClientRect();
+    return [(e.clientX-r.left)*(canvas.width/r.width),(e.clientY-r.top)*(canvas.height/r.height)]; }
+
+  canvas.addEventListener("pointerdown",e=>{ if(!CANMANAGE||!bg)return;
+    canvas.setPointerCapture(e.pointerId); cur={color,width,pts:[pos(e)]}; redraw(); });
+  canvas.addEventListener("pointermove",e=>{ if(!cur)return; cur.pts.push(pos(e)); redraw(); });
+  function endStroke(){ if(cur){ strokes.push(cur); cur=null; } }
+  canvas.addEventListener("pointerup",endStroke);
+  canvas.addEventListener("pointercancel",endStroke);
+
+  document.querySelectorAll("#skPalette .skcol").forEach(s=>s.addEventListener("click",()=>{
+    color=s.dataset.c;
+    document.querySelectorAll("#skPalette .skcol").forEach(x=>x.classList.toggle("on",x===s)); }));
+  const wEl=document.getElementById("skWidth"); if(wEl) wEl.addEventListener("input",()=>width=+wEl.value);
+
+  function openEditor(src,id,t){
+    editId=id||null; editT=t||0; strokes=[]; cur=null;
+    const img=new Image();
+    img.onload=()=>{ canvas.width=img.naturalWidth; canvas.height=img.naturalHeight; bg=img; redraw();
+      document.getElementById("skEditor").style.display="block";
+      const h=document.getElementById("skHint"); if(h) h.textContent="Bei "+mmssSK(editT)+" — malen und speichern."; };
+    img.onerror=()=>{ const h=document.getElementById("skHint"); if(h) h.textContent="Standbild konnte nicht geladen werden."; };
+    img.src=src;
+  }
+  const newBtn=document.getElementById("skNew");
+  if(newBtn) newBtn.addEventListener("click",()=>{ const t=player?player.currentTime:0;
+    openEditor("/match/"+MID+"/frame?t="+t.toFixed(2)+"&_="+Date.now(),null,t); });
+  const undoBtn=document.getElementById("skUndo"); if(undoBtn) undoBtn.onclick=()=>{ strokes.pop(); redraw(); };
+  const clrBtn=document.getElementById("skClear"); if(clrBtn) clrBtn.onclick=()=>{ strokes=[]; redraw(); };
+  const cancelBtn=document.getElementById("skCancel"); if(cancelBtn) cancelBtn.onclick=()=>{
+    document.getElementById("skEditor").style.display="none"; bg=null; strokes=[]; };
+  const saveBtn=document.getElementById("skSave");
+  if(saveBtn) saveBtn.onclick=async()=>{ if(!bg)return; saveBtn.disabled=true;
+    const fd=new FormData(); fd.append("img",canvas.toDataURL("image/png")); fd.append("t",editT.toFixed(2));
+    if(editId) fd.append("id",editId);
+    try{ const r=await fetch("/match/"+MID+"/sketch/save",{method:"POST",body:fd});
+      const d=await r.json(); if(r.ok){ renderList(d.sketches);
+        document.getElementById("skEditor").style.display="none"; bg=null; strokes=[]; } }catch(e){}
+    saveBtn.disabled=false; };
+
+  function renderList(list){
+    const ul=document.getElementById("skList"), empty=document.getElementById("skEmpty");
+    ul.innerHTML=""; empty.style.display=list.length?"none":"block";
+    list.forEach(s=>{
+      const li=document.createElement("li");
+      const del=(s.mine||CANMANAGE)?`<button class="del" data-del="1" style="margin-left:.6rem">×</button>`:"";
+      li.innerHTML=`<span class="skopen" style="cursor:pointer">✏️ ${mmssSK(s.t)} <span class="hint">· ${s.by}</span></span><span>${del}</span>`;
+      li.querySelector(".skopen").addEventListener("click",()=>openEditor(s.url+"?_="+Date.now(),s.id,s.t));
+      const db=li.querySelector("[data-del]");
+      if(db) db.addEventListener("click",async(e)=>{ e.stopPropagation(); if(!confirm("Skizze löschen?"))return;
+        const fd=new FormData(); fd.append("id",s.id);
+        const r=await fetch("/match/"+MID+"/sketch/del",{method:"POST",body:fd});
+        if(r.ok) renderList((await r.json()).sketches); });
+      ul.appendChild(li);
+    });
+  }
+  let loaded=false;
+  function loadList(){ if(loaded)return; loaded=true;
+    fetch("/match/"+MID+"/sketches").then(r=>r.json()).then(d=>renderList(d.sketches||[])).catch(()=>{}); }
+  document.querySelectorAll('.htab[data-tab="skizzen"]').forEach(t=>t.addEventListener("click",loadList));
+  loadList();
+})();
 </script>
 </body>
 </html>

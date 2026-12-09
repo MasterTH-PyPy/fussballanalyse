@@ -10,6 +10,7 @@ Analysen laufen serverseitig in einer Queue (ein Worker). Jede Analyse hängt an
 der bewährten Engine (tracker_core -> events), per Hardlink auf das Spiel-Video.
 """
 
+import base64
 import datetime
 import json
 import os
@@ -584,7 +585,7 @@ def save_match_meta(m):
     keys = ("id", "home", "away", "score", "date", "time", "note", "players_per_team",
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
             "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
-            "calibration", "motion")
+            "calibration", "motion", "sketches")
     (DATA / f"{m['id']}_match.json").write_text(
         json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
 
@@ -2013,6 +2014,109 @@ def hl_del(mid):
     return redirect(url_for("match_page", mid=mid))
 
 
+# ── Trainer-Skizzen (Standbild + Zeichnung, wie Highlights gelistet) ─────────
+SKETCH_DIR = DATA / "sketches"
+
+
+def _sketch_owner(m, sid):
+    for by, lst in (m.get("sketches") or {}).items():
+        if any(x["id"] == sid for x in lst):
+            return by
+    return None
+
+
+def _sketch_list(m):
+    me = cur()
+    out = []
+    for by, lst in (m.get("sketches") or {}).items():
+        for s in lst:
+            out.append({"id": s["id"], "t": s["t"], "by": by, "mine": by == me,
+                        "created": s.get("created", 0),
+                        "url": url_for("sketch_png", mid=m["id"], sid=s["id"])})
+    out.sort(key=lambda s: s["t"])
+    return out
+
+
+@app.route("/match/<mid>/sketches")
+def sketches_list(mid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_view(m))
+    return jsonify(sketches=_sketch_list(m))
+
+
+@app.route("/match/<mid>/sketch/save", methods=["POST"])
+def sketch_save(mid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_manage(m))      # Skizzen erstellen nur Trainer/Verwalter
+    data = request.form.get("img", "")
+    if not data.startswith("data:image/png;base64,"):
+        abort(400, "Kein PNG.")
+    try:
+        raw = base64.b64decode(data.split(",", 1)[1])
+    except Exception:
+        abort(400, "Bild defekt.")
+    if len(raw) > 8 * 1024 * 1024:
+        abort(400, "Bild zu groß.")
+    try:
+        t = round(float(request.form.get("t", "0")), 2)
+    except ValueError:
+        t = 0.0
+    sid = request.form.get("id", "").strip()
+    me = cur()
+    if sid:
+        owner = _sketch_owner(m, sid)
+        if owner is None or (owner != me and not can_manage(m)):
+            abort(403)
+        rec = next((x for x in m["sketches"][owner] if x["id"] == sid), None)
+        if rec:
+            rec["t"] = t
+    else:
+        if not re.fullmatch(r"[0-9a-f]{12}", sid or "x"):
+            sid = uuid.uuid4().hex[:12]
+        m.setdefault("sketches", {}).setdefault(me, []).append(
+            {"id": sid, "t": t, "created": time.time()})
+    SKETCH_DIR.mkdir(exist_ok=True)
+    (SKETCH_DIR / f"{mid}_{sid}.png").write_bytes(raw)
+    save_match_meta(m)
+    return jsonify(ok=True, id=sid, sketches=_sketch_list(m))
+
+
+@app.route("/match/<mid>/sketch/del", methods=["POST"])
+def sketch_del(mid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_manage(m))
+    sid = request.form.get("id", "").strip()
+    owner = _sketch_owner(m, sid)
+    if owner is not None and (owner == cur() or can_manage(m)):
+        m["sketches"][owner] = [x for x in m["sketches"][owner] if x["id"] != sid]
+        try:
+            (SKETCH_DIR / f"{mid}_{sid}.png").unlink()
+        except OSError:
+            pass
+        save_match_meta(m)
+    return jsonify(ok=True, sketches=_sketch_list(m))
+
+
+@app.route("/match/<mid>/sketch/<sid>")
+def sketch_png(mid, sid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_view(m))
+    if not re.fullmatch(r"[0-9a-f]{6,32}", sid):
+        abort(404)
+    p = SKETCH_DIR / f"{mid}_{sid}.png"
+    if not p.exists():
+        abort(404)
+    return send_file(str(p), mimetype="image/png", conditional=False)
+
+
 @app.route("/match/<mid>/edit", methods=["POST"])
 def match_edit(mid):
     m = matches.get(mid)
@@ -2228,8 +2332,10 @@ def job_page(jid):
         abort(404)
     require(can_view(job))
     can_rc = is_admin() or cur() == job.get("owner") or cur() == job.get("started_by")
-    return render_template("job.html", job=job, match=matches.get(job.get("match_id")),
-                           hl_types=HIGHLIGHT_TYPES, can_recompute=can_rc)
+    mm = matches.get(job.get("match_id"))
+    return render_template("job.html", job=job, match=mm,
+                           hl_types=HIGHLIGHT_TYPES, can_recompute=can_rc,
+                           can_manage=(can_manage(mm) if mm else False))
 
 
 @app.route("/api/job/<jid>")
