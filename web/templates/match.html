@@ -22,7 +22,6 @@
     {% if m.team %}{{ m.team }} · {% endif %}{{ m.players_per_team }}v{{ m.players_per_team }}{% if m.side_home %} · Heim startet {{ m.side_home }}{% endif %}
     · Besitzer {{ m.owner or '—' }}
   </p>
-  {% if m.video %}<p><a href="/match/{{ m.id }}/report" class="markchip">📊 Technischer Bericht</a></p>{% endif %}
 
   {% if can_edit %}
   <div class="box" id="editBox" style="display:none">
@@ -84,8 +83,6 @@
     {% else %}<p class="hint">Noch kein Video hochgeladen.</p>{% endif %}
   {% else %}
 
-    <div class="layout">
-     <div style="flex:2 1 460px; min-width:320px">
     <div class="box">
      <div id="viewer" class="viewer">
       <div class="vcol">
@@ -133,46 +130,26 @@
         <button type="button" id="fs" class="fsbtn">⛶ Vollbild</button>
       </div>
 
-      <div class="hl" id="hlpanel">
-        <h3>Highlight an aktueller Stelle <span class="hint">(ein Klick genügt)</span></h3>
-        <div class="quickhl">
-          <button type="button" class="qh goal" data-type="linkes Tor">⚽ Tor&nbsp;links</button>
-          <button type="button" class="qh goal" data-type="rechtes Tor">⚽ Tor&nbsp;rechts</button>
-          <button type="button" class="qh" data-type="Chance">Chance</button>
-          <button type="button" class="qh" data-type="Ecke">Ecke</button>
-          <button type="button" class="qh" data-type="Parade">Parade</button>
-          <button type="button" class="qh" data-type="Foul">Foul</button>
-        </div>
-        <div class="row" style="margin:.5rem 0">
-          <select id="hltype" style="width:auto">{% for t in hl_types %}<option>{{ t }}</option>{% endfor %}</select>
-          <button type="button" id="hladd">weiteres setzen</button>
-        </div>
-        <ul class="items" id="myhl"></ul>
-        <p class="hint" id="myhl_empty">Noch keine eigenen Highlights.</p>
-
-        {% if can_edit and others %}
-        <div class="row" style="justify-content:space-between;align-items:center;margin-top:1rem">
-          <h3 style="margin:0">Highlights anderer</h3>
-          <select id="otherfilter" style="width:auto">
-            <option value="">alle</option>
-            {% for u in others.keys() %}<option value="{{ u }}">{{ u }}</option>{% endfor %}
-          </select>
-        </div>
-        {% for u, lst in others.items() %}
-        <div class="otherblock" data-user="{{ u }}">
-          <div class="hint" style="margin-top:.4rem"><b>{{ u }}</b></div>
-          <ul class="items">
-            {% for h in lst %}<li data-t="{{ h.t }}"><span>{{ h.type }}{% if h.team %} — {{ h.team }}{% endif %}</span><span class="t">{{ '%02d:%02d'|format((h.t//60)|int, (h.t%60)|int) }}</span></li>{% endfor %}
-          </ul>
-        </div>
-        {% endfor %}
-        {% endif %}
-      </div>
      </div>
     </div>
-     </div>
 
-     <div style="flex:1 1 280px; min-width:260px">
+    <div class="layout">
+     <div style="flex:2 1 360px; min-width:300px">
+       <div class="box">
+         <strong>Analysen</strong>
+         {% if analyses %}
+         <div style="margin-top:.3rem">
+           {% for j in analyses %}
+           {% set qp = queue_position(j) %}
+           <div class="row" style="justify-content:space-between;align-items:center;gap:.5rem;margin-top:.4rem">
+             <a href="/job/{{ j.id }}" class="markchip" style="flex:1 1 auto">{{ job_label(j) }} — {% if qp %}Warteschlange #{{ qp }}{% else %}{{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}{% endif %}</a>
+             {% if can_edit or j.started_by == me %}<form method="post" action="/job/{{ j.id }}/delete" style="margin:0"
+                  onsubmit="return confirm('Analyse löschen?')"><button class="del">löschen</button></form>{% endif %}
+           </div>
+           {% endfor %}
+         </div>
+         {% else %}<p class="hint">Noch keine Analysen.</p>{% endif %}
+       </div>
        {% if can_manage %}
        <div class="box">
          <strong>Neue Analyse</strong>
@@ -188,28 +165,15 @@
          </form>
        </div>
        {% endif %}
+     </div>
+     <div style="flex:1 1 260px; min-width:240px">
        {% if m.video %}
        <div class="box">
-         <strong>Auswertung</strong>
-         <p style="margin:.5rem 0 0"><a href="/match/{{ m.id }}/report" class="markchip">📊 Technischer Bericht</a></p>
-         <p class="hint" style="margin-top:.4rem">Das Spiel auf einen Blick: Tore, Chancen und Marker, dazu der Spielverlauf.</p>
+         <strong>Technischer Bericht</strong>
+         <p style="margin:.5rem 0 0"><a href="/match/{{ m.id }}/report" class="markchip">📊 Bericht öffnen</a></p>
+         <p class="hint" style="margin-top:.4rem">Das Spiel auf einen Blick: Tore, Chancen und Marker, dazu Momentum und Heatmaps.</p>
        </div>
        {% endif %}
-       <div class="box">
-         <strong>Analysen</strong>
-         {% if analyses %}
-         <ul class="items" style="margin-top:.5rem">
-           {% for j in analyses %}
-           {% set qp = queue_position(j) %}
-           <li>
-             <a href="/job/{{ j.id }}">{{ job_label(j) }} — {% if qp %}Warteschlange #{{ qp }}{% else %}{{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}{% endif %}</a>
-             {% if can_edit or j.started_by == me %}<form method="post" action="/job/{{ j.id }}/delete" style="margin:0"
-                  onsubmit="return confirm('Analyse löschen?')"><button class="del">löschen</button></form>{% endif %}
-           </li>
-           {% endfor %}
-         </ul>
-         {% else %}<p class="hint">Noch keine Analysen.</p>{% endif %}
-       </div>
      </div>
     </div>
 
