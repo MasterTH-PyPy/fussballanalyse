@@ -1120,15 +1120,11 @@ def _intensity_series(job, n=140):
     return [{"t": round(t, 1), "v": round(v / mx, 3)} for t, v in pts]
 
 
-def _momentum_series(job, teams, n=160, win_sec=25.0):
-    """Team-Momentum aus Ballbesitz-Näherung: pro Frame „hat" das Team des
+def _momentum_from(files, teams, t0=None, t1=None, n=160, win_sec=25.0):
+    """Team-Momentum aus Ballbesitz-Näherung über die gegebenen JSONL-Dateien,
+    optional auf das Zeitfenster [t0, t1] beschränkt. Pro Frame „hat" das Team des
     ballnächsten Spielers den Ball (+1 Heim, -1 Gast), über win_sec geglättet.
-    Rückgabe: Liste {t, m} mit m in [-1, 1] (>0 Heim drückt, <0 Gast)."""
-    if not job or not teams:
-        return []
-    stem = str(Path(job["video"]).with_suffix(""))
-    files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
-             if job.get("split") and job.get("has_ht") else [stem + "_analysis.jsonl"])
+    Rückgabe: Liste {t, m} mit m in [-1, 1] (>0 Heim, <0 Gast)."""
     ts, vs = [], []
     for fp in files:
         if not Path(fp).exists():
@@ -1138,6 +1134,9 @@ def _momentum_series(job, teams, n=160, win_sec=25.0):
         except Exception:
             continue
         for fr in frames:
+            t = fr.get("t", 0)
+            if (t0 is not None and t < t0) or (t1 is not None and t > t1):
+                continue
             b, ps = fr.get("b"), fr.get("p") or []
             sign, best, bd = 0.0, None, None
             if b and ps:
@@ -1149,7 +1148,7 @@ def _momentum_series(job, teams, n=160, win_sec=25.0):
                     if bd is None or d < bd:
                         bd, best = d, lab
                 sign = 1.0 if best == "home" else -1.0 if best == "away" else 0.0
-            ts.append(fr["t"])
+            ts.append(t)
             vs.append(sign)
     if len(ts) < 2:
         return []
@@ -1168,6 +1167,56 @@ def _momentum_series(job, teams, n=160, win_sec=25.0):
         mval = (csum[b] - csum[a]) / (b - a)
         out.append({"t": round(ts[i], 1), "m": round(max(-1.0, min(1.0, mval)), 3)})
     return out
+
+
+def _momentum_halves(job, m, teams):
+    """Momentum je Halbzeit: [(Label, Serie), …]. Bei Split über die beiden
+    JSONL, sonst über die Halbzeit-Marken (ht_start/ht_end) getrennt."""
+    if not job or not teams:
+        return []
+    stem = str(Path(job["video"]).with_suffix(""))
+    if job.get("split") and job.get("has_ht"):
+        out = []
+        for lab, fp in (("1. Halbzeit", stem + "_h1_analysis.jsonl"),
+                        ("2. Halbzeit", stem + "_h2_analysis.jsonl")):
+            s = _momentum_from([fp], teams)
+            if s:
+                out.append((lab, s))
+        return out
+    f = stem + "_analysis.jsonl"
+    fps = m.get("fps") or 25.0
+    mk = m.get("marks") or {}
+    hs, he = mk.get("ht_start"), mk.get("ht_end")
+    if hs is not None and he is not None:
+        out = []
+        s1 = _momentum_from([f], teams, t1=hs / fps)
+        s2 = _momentum_from([f], teams, t0=he / fps)
+        if s1:
+            out.append(("1. Halbzeit", s1))
+        if s2:
+            out.append(("2. Halbzeit", s2))
+        if out:
+            return out
+    s = _momentum_from([f], teams)
+    return [("Spiel", s)] if s else []
+
+
+def _momentum_bars(series):
+    """Serie {t,m} -> Balken (x,w,y,h,home), x über die eigene Zeitspanne 0..100."""
+    if not series:
+        return []
+    t0 = series[0]["t"]
+    t1 = series[-1]["t"]
+    span = (t1 - t0) or 1.0
+    bw = max(0.4, 100.0 / len(series) * 0.92)
+    bars = []
+    for p in series:
+        x = (p["t"] - t0) / span * 100 - bw / 2
+        h = abs(p["m"]) * 48.0
+        bars.append({"x": round(max(0, x), 2), "w": round(bw, 2),
+                     "y": round(50.0 - h if p["m"] >= 0 else 50.0, 2),
+                     "h": round(h, 2), "home": p["m"] >= 0})
+    return bars
 
 
 def build_report(m):
@@ -1222,24 +1271,16 @@ def build_report(m):
     else:
         line_path = area_path = ""
 
-    # Team-Momentum (Ballbesitz-Näherung, über die Teamfarben)
+    # Team-Momentum je Halbzeit (Ballbesitz-Näherung, über die Teamfarben)
     teams_map = (job.get("teams") or {}) if job else {}
-    mom = _momentum_series(job, teams_map)
-    mom_bars = []
-    if mom:
-        bw = max(0.4, 100.0 / len(mom) * 0.92)
-        for p in mom:
-            x = pct(p["t"]) - bw / 2
-            h = abs(p["m"]) * 48.0
-            mom_bars.append({"x": round(x, 2), "w": round(bw, 2),
-                             "y": round(50.0 - h if p["m"] >= 0 else 50.0, 2),
-                             "h": round(h, 2), "home": p["m"] >= 0})
+    mom_halves = [{"label": lab, "bars": _momentum_bars(s)}
+                  for lab, s in _momentum_halves(job, m, teams_map)]
     home_col = rgb_hex(m.get("team_colors"), "home", "#2a6df4")
     away_col = rgb_hex(m.get("team_colors"), "away", "#e23b3b")
 
     return {
-        "mom_bars": mom_bars, "home_col": home_col, "away_col": away_col,
-        "has_momentum": bool(mom),
+        "mom_halves": mom_halves, "home_col": home_col, "away_col": away_col,
+        "has_momentum": bool(mom_halves),
         "home_name": m.get("home") or "Heim", "away_name": m.get("away") or "Gast",
         "counts": counts, "marker_order": REPORT_MARKERS,
         "tore": len(goals), "tore_home": tore_home, "tore_away": tore_away,
