@@ -1940,7 +1940,11 @@ def hl_add(mid):
     hi = (mk.get("end") if mk.get("end") is not None else (m.get("total") or 0)) / fps
     if hi > lo:
         t = min(max(t, lo), hi)                    # nur im Spielfenster
-    m.setdefault("user_highlights", {}).setdefault(cur(), []).append({"t": round(t, 2), "type": typ})
+    entry = {"t": round(t, 2), "type": typ}
+    note = (request.form.get("note") or "").strip()[:200]
+    if note:
+        entry["note"] = note
+    m.setdefault("user_highlights", {}).setdefault(cur(), []).append(entry)
     save_match_meta(m)
     if request.form.get("ajax"):
         return jsonify(hl=_sorted_my_hl(m))
@@ -2363,7 +2367,7 @@ def api_job(jid):
             continue
         for h in lst:
             user_hl.append({"t": h["t"], "type": h["type"], "user": u, "mine": u == me,
-                            "team": goal_team(mm, h["t"], h["type"])})
+                            "team": goal_team(mm, h["t"], h["type"]), "note": h.get("note", "")})
     user_hl.sort(key=lambda h: h["t"])
     return jsonify({k: job[k] for k in keys} |
                    {"ball_pct": job.get("ball_pct"), "threads": threads,

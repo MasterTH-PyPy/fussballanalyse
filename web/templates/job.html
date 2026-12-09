@@ -11,9 +11,11 @@
 .skcol.on{border-color:#fff}
 #skList li{cursor:default}
 #skPalette{display:inline-flex;gap:.35rem;align-items:center}
-.skmodal{position:fixed;inset:0;background:rgba(0,0,0,.93);z-index:10000;
+.skmodal{position:fixed;inset:0;background:rgba(0,0,0,.93);z-index:100000;
   flex-direction:column;gap:8px;padding:10px}
-.skmodal .sktools{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.skmodal .sktools{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;flex:0 0 auto;
+  background:#131a20;border:1px solid #2b3b2b;border-radius:10px;padding:8px 10px}
+.skmodal .sktools button{padding:.4rem .7rem}
 .skmodal .skstage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
 .skmodal .skstage canvas{max-width:100%;max-height:100%;background:#0a0f0a;border-radius:8px;
   touch-action:none;cursor:crosshair}
@@ -87,8 +89,9 @@
             <button type="button" class="qh" data-type="Parade">Parade</button>
             <button type="button" class="qh" data-type="Foul">Foul</button>
           </div>
-          <div class="row" style="margin:.5rem 0">
+          <div class="row" style="margin:.5rem 0;flex-wrap:wrap;gap:.4rem">
             <select id="hltype" style="width:auto">{% for t in hl_types %}<option>{{ t }}</option>{% endfor %}</select>
+            <input id="hlnote" type="text" placeholder="Notiz…" maxlength="200" style="display:none;flex:1;min-width:160px">
             <button type="button" id="hladd">weiteres setzen</button>
           </div>
           {% endif %}
@@ -240,8 +243,10 @@ function renderUmarks(list){
   shown.forEach(h=>{
     const li=document.createElement("li"); li.className="manual"; li.dataset.t=h.t;
     const who=h.mine?"":(" · "+h.user), team=h.team?(" — "+h.team):"";
+    const esc=s=>(s||"").replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+    const note=h.note?(" <span class='hint'>— "+esc(h.note)+"</span>"):"";
     const del=h.mine?`<button class="del" data-del="1" style="margin-left:.6rem">×</button>`:"";
-    li.innerHTML="<span>● "+h.type+team+who+"</span><span><span class='t'>"+mmss(h.t)+"</span>"+clipLink(h.t,h.type)+del+"</span>";
+    li.innerHTML="<span>● "+h.type+team+note+who+"</span><span><span class='t'>"+mmss(h.t)+"</span>"+clipLink(h.t,h.type)+del+"</span>";
     li.onclick=(e)=>{ if(e.target.closest("[data-del]")) return; const p=player(); p.currentTime=Math.max(0,h.t); p.play(); };
     const d=li.querySelector("[data-del]"); if(d) d.addEventListener("click",(e)=>{ e.stopPropagation(); delMark(h); });
     um.appendChild(li);
@@ -253,6 +258,7 @@ async function refreshMarks(){
 async function addMark(type, btn){
   const p=player(); if(!MID||!p) return;
   const fd=new FormData(); fd.append("type",type); fd.append("t",p.currentTime.toFixed(2)); fd.append("ajax","1");
+  if(type==="Sonstiges"){ const n=document.getElementById("hlnote"); if(n){ fd.append("note",n.value); n.value=""; } }
   if(btn){ btn.classList.add("ok"); setTimeout(()=>btn.classList.remove("ok"),450); }
   const r=await fetch("/match/"+MID+"/hl/add",{method:"POST",body:fd});
   if(r.ok) refreshMarks();
@@ -269,6 +275,9 @@ document.querySelectorAll(".speed button").forEach(b=>b.addEventListener("click"
 document.querySelectorAll(".quickhl .qh").forEach(b=>b.addEventListener("click",()=>addMark(b.dataset.type,b)));
 (function(){ const a=document.getElementById("hladd");
   if(a) a.addEventListener("click",()=>addMark(document.getElementById("hltype").value,a)); })();
+(function(){ const ht=document.getElementById("hltype"), hn=document.getElementById("hlnote");
+  if(ht&&hn){ const upd=()=>hn.style.display=(ht.value==="Sonstiges")?"inline-block":"none";
+    ht.addEventListener("change",upd); upd(); } })();
 
 // Reiter Marker / Highlights / Aktionen
 document.querySelectorAll(".htab").forEach(t=>t.addEventListener("click",()=>{
@@ -343,6 +352,8 @@ poll();
   const CANMANAGE = {{ 'true' if can_manage else 'false' }};
   const canvas=document.getElementById("skCanvas");
   if(!canvas || !MID) return;
+  const modal=document.getElementById("skEditor");
+  if(modal && modal.parentElement !== document.body) document.body.appendChild(modal);
   const player=document.getElementById("player");
   const ctx=canvas.getContext("2d");
   let bg=null, strokes=[], cur=null, color="#ff3b30", width=6, editId=null, editT=0;
@@ -377,6 +388,7 @@ poll();
   const wEl=document.getElementById("skWidth"); if(wEl) wEl.addEventListener("input",()=>width=+wEl.value);
 
   function openEditor(src,id,t){
+    if(document.fullscreenElement){ try{ document.exitFullscreen(); }catch(e){} }
     editId=id||null; editT=t||0; strokes=[]; cur=null;
     const img=new Image();
     img.onload=()=>{ canvas.width=img.naturalWidth; canvas.height=img.naturalHeight; bg=img; redraw();
