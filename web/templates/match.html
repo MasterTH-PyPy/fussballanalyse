@@ -372,7 +372,7 @@
       active=b.dataset.k;
       document.querySelectorAll(".pipette").forEach(x=>x.classList.toggle("on",x===b));
       if(cv.style.display==="none" || !cv.width){ if(!grabFrame()){ return; } }
-      hint.textContent="Pipette „"+KEYS[active]+"" aktiv — jetzt im Bild auf einen Spieler klicken.";
+      hint.textContent="Pipette "+KEYS[active]+" aktiv — jetzt im Bild auf einen Spieler klicken.";
     }));
     cv.addEventListener("click",(e)=>{
       if(!active){ hint.textContent="Erst oben eine Pipette (Heim/Gast/Schiri) wählen."; return; }
@@ -382,7 +382,7 @@
       const d=cv.getContext("2d").getImageData(x,y,1,1).data;
       const hex="#"+hex2(d[0])+hex2(d[1])+hex2(d[2]);
       const inp=document.getElementById("c_"+active); if(inp) inp.value=hex;
-      hint.textContent=KEYS[active]+" gesetzt: "+hex+" — nächstes Team oder „Farben speichern".";
+      hint.textContent=KEYS[active]+" gesetzt: "+hex+" — nächstes Team oder Farben speichern.";
     });
   })();
 
