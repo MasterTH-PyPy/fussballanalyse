@@ -341,6 +341,23 @@ def video_meta(path):
     return fps, total, w, h
 
 
+def probe_video(path):
+    """Prüft, ob das Video wirklich lesbar ist (liest ein Bild). Fängt defekte
+    oder unvollständige Dateien ab ('moov atom not found' bei abgebrochenem
+    Upload/Kopieren). Rückgabe: (ok, fps, total, w, h)."""
+    cap = cv2.VideoCapture(str(path))
+    ok = cap.isOpened()
+    if ok:
+        got, _ = cap.read()
+        ok = bool(got)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 1920
+    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 1080
+    cap.release()
+    return ok, fps, total, w, h
+
+
 # ── Analyse-Engine (Queue, Worker) ───────────────────────────────────────────
 def _run_tracker(job, half, gpu, slot):
     cmd = ["python", str(ROOT / "tracker_core.py"),
@@ -2046,7 +2063,14 @@ def match_import(mid):
         os.link(str(src), str(dest))     # Hardlink: kein doppelter Speicher
     except OSError:
         shutil.copy2(str(src), str(dest))
-    fps, total, w, h = video_meta(dest)
+    ok, fps, total, w, h = probe_video(dest)
+    if not ok or total <= 0:
+        try:
+            dest.unlink()        # nur den Hardlink entfernen — Quelldatei bleibt
+        except OSError:
+            pass
+        abort(400, "Video nicht lesbar — defekt oder noch nicht fertig kopiert. "
+                   "Bitte prüfen, dass die Datei vollständig in /data liegt, und erneut versuchen.")
     m.update(video=str(dest), filename=safe, fps=fps, total=total, width=w, height=h)
     save_match_meta(m)
     return redirect(url_for("match_page", mid=mid))
@@ -2065,7 +2089,15 @@ def match_upload(mid):
     name = secure_filename(f.filename) or "video.mp4"
     dest = DATA / f"{m['id']}_{name}"
     f.save(str(dest))
-    fps, total, w, h = video_meta(dest)
+    ok, fps, total, w, h = probe_video(dest)
+    if not ok or total <= 0:
+        try:
+            dest.unlink()
+        except OSError:
+            pass
+        save_match_meta(m)   # match.json wieder herstellen (delete_prefix hat sie entfernt)
+        abort(400, "Video nicht lesbar — die Datei scheint defekt oder unvollständig. "
+                   "Bitte erneut und vollständig hochladen.")
     m.update(video=str(dest), filename=name, fps=fps, total=total, width=w, height=h)
     save_match_meta(m)   # delete_prefix hat die match.json entfernt -> neu schreiben
     return redirect(url_for("match_page", mid=mid))
