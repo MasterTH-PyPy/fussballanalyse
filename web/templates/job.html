@@ -276,7 +276,8 @@ function showResult(j){
   if(Object.keys(tc).length){
     const mode=j.team_mode==="manuell"?"nach gepickten Farben":(j.team_mode==="vorschlag"?"Vorschlag":"");
     document.getElementById("teaminfo").textContent=
-      "Teams ("+mode+"): Heim "+(tc.home||0)+" · Gast "+(tc.away||0)+(tc.ref?" · Schiri "+tc.ref:"")+" Spieler";
+      "Teams ("+mode+"): Heim "+(tc.home||0)+" · Gast "+(tc.away||0)+(tc.ref?" · Schiri "+tc.ref:"")
+      +(tc.unknown?" · unklar "+tc.unknown:"")+" Tracks";
   }
   renderMarks(j.marks);
   renderUmarks(j.user_hl||[]);
