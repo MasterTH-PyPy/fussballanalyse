@@ -1120,6 +1120,56 @@ def _intensity_series(job, n=140):
     return [{"t": round(t, 1), "v": round(v / mx, 3)} for t, v in pts]
 
 
+def _momentum_series(job, teams, n=160, win_sec=25.0):
+    """Team-Momentum aus Ballbesitz-Näherung: pro Frame „hat" das Team des
+    ballnächsten Spielers den Ball (+1 Heim, -1 Gast), über win_sec geglättet.
+    Rückgabe: Liste {t, m} mit m in [-1, 1] (>0 Heim drückt, <0 Gast)."""
+    if not job or not teams:
+        return []
+    stem = str(Path(job["video"]).with_suffix(""))
+    files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
+             if job.get("split") and job.get("has_ht") else [stem + "_analysis.jsonl"])
+    ts, vs = [], []
+    for fp in files:
+        if not Path(fp).exists():
+            continue
+        try:
+            _, frames = events_mod.load(fp)
+        except Exception:
+            continue
+        for fr in frames:
+            b, ps = fr.get("b"), fr.get("p") or []
+            sign, best, bd = 0.0, None, None
+            if b and ps:
+                for p in ps:
+                    lab = teams.get(str(p[0]))
+                    if lab not in ("home", "away"):
+                        continue
+                    d = (p[1] - b[0]) ** 2 + (p[2] - b[1]) ** 2
+                    if bd is None or d < bd:
+                        bd, best = d, lab
+                sign = 1.0 if best == "home" else -1.0 if best == "away" else 0.0
+            ts.append(fr["t"])
+            vs.append(sign)
+    if len(ts) < 2:
+        return []
+    order = sorted(range(len(ts)), key=lambda i: ts[i])
+    ts = [ts[i] for i in order]
+    vs = [vs[i] for i in order]
+    dt = (ts[-1] - ts[0]) / max(1, len(ts) - 1)
+    half = max(1, int(win_sec / dt) // 2) if dt > 0 else 12
+    csum = [0.0]
+    for v in vs:
+        csum.append(csum[-1] + v)
+    step = max(1, len(vs) // n)
+    out = []
+    for i in range(0, len(vs), step):
+        a, b = max(0, i - half), min(len(vs), i + half + 1)
+        mval = (csum[b] - csum[a]) / (b - a)
+        out.append({"t": round(ts[i], 1), "m": round(max(-1.0, min(1.0, mval)), 3)})
+    return out
+
+
 def build_report(m):
     uh = m.get("user_highlights", {})
     markers = []
@@ -1172,7 +1222,25 @@ def build_report(m):
     else:
         line_path = area_path = ""
 
+    # Team-Momentum (Ballbesitz-Näherung, über die Teamfarben)
+    teams_map = (job.get("teams") or {}) if job else {}
+    mom = _momentum_series(job, teams_map)
+    mom_bars = []
+    if mom:
+        bw = max(0.4, 100.0 / len(mom) * 0.92)
+        for p in mom:
+            x = pct(p["t"]) - bw / 2
+            h = abs(p["m"]) * 48.0
+            mom_bars.append({"x": round(x, 2), "w": round(bw, 2),
+                             "y": round(50.0 - h if p["m"] >= 0 else 50.0, 2),
+                             "h": round(h, 2), "home": p["m"] >= 0})
+    home_col = rgb_hex(m.get("team_colors"), "home", "#2a6df4")
+    away_col = rgb_hex(m.get("team_colors"), "away", "#e23b3b")
+
     return {
+        "mom_bars": mom_bars, "home_col": home_col, "away_col": away_col,
+        "has_momentum": bool(mom),
+        "home_name": m.get("home") or "Heim", "away_name": m.get("away") or "Gast",
         "counts": counts, "marker_order": REPORT_MARKERS,
         "tore": len(goals), "tore_home": tore_home, "tore_away": tore_away,
         "chancen": counts.get("Chance", 0), "ecken": counts.get("Ecke", 0),

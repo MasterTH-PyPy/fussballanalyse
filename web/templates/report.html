@@ -29,6 +29,30 @@
     <div class="tile"><div class="n" style="color:#ef4444">{{ r.fouls }}</div><div>Fouls</div></div>
   </div>
 
+  <!-- Team-Momentum (Ballbesitz-Tendenz) -->
+  <div class="box">
+    <strong>Momentum — wer ist am Drücker</strong>
+    {% if r.has_momentum %}
+    <div class="rchart">
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="rcurve" style="background:#0e140e">
+        {% for bar in r.mom_bars %}
+        <rect x="{{ bar.x }}" y="{{ bar.y }}" width="{{ bar.w }}" height="{{ bar.h }}"
+              fill="{{ r.home_col if bar.home else r.away_col }}" opacity="0.9"/>
+        {% endfor %}
+        <line x1="0" y1="50" x2="100" y2="50" stroke="#64748b" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
+      </svg>
+    </div>
+    <div class="axis"><span>Anpfiff</span><span>Spielende</span></div>
+    <p class="legend">
+      <span style="color:{{ r.home_col }}">■</span> {{ r.home_name }} (oben) ·
+      <span style="color:{{ r.away_col }}">■</span> {{ r.away_name }} (unten) —
+      je höher der Balken, desto klarer ist das Team gerade am Ball (ballnächster Spieler, geglättet). Grobe Orientierung.</p>
+    {% else %}
+    <p class="hint">Fürs Momentum brauchst du die Teamfarben: auf der Spielseite „Teamfarben bestimmen",
+      dann „Neu auswerten" — danach zeigt der Bericht, welches Team wann drückt.</p>
+    {% endif %}
+  </div>
+
   <!-- Intensitätskurve + Marken -->
   <div class="box">
     <strong>Rhythmus / Intensität</strong>
