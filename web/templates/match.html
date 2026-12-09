@@ -170,7 +170,7 @@
              <option value="normal" selected>normal (empfohlen)</option>
              <option value="gruendlich">gründlich (genau, langsam)</option>
            </select>
-           <label class="ck" style="display:block;margin-top:.6rem"><input type="checkbox" name="split" checked> Halbzeiten splitten (bis {{ num_gpus }} GPU{{ 's' if num_gpus>1 }})</label>
+           <label class="ck" style="display:block;margin-top:.6rem"><input type="checkbox" name="split" checked> Halbzeiten getrennt analysieren (schneller)</label>
            <button type="submit" style="margin-top:.6rem">Analyse starten</button>
          </form>
        </div>
@@ -224,7 +224,8 @@
         <div style="margin-top:.6rem"><button type="submit">Farben speichern</button></div>
       </form>
       <p class="hint" style="margin-top:.4rem">Nach dem Ändern der Farben: bestehende Analysen über
-        „↻ CPU-Teil neu" aktualisieren (ohne GPU). Neue Analysen nutzen die Farben automatisch.</p>
+        „↻ Neu auswerten" aktualisieren (schnell, ohne das Video erneut zu verarbeiten).
+        Neue Analysen nutzen die Farben automatisch.</p>
     </div>
     {% endif %}
   {% endif %}

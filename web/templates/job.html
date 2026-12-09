@@ -37,7 +37,7 @@
     <div class="info" id="ballinfo"></div>
     <div class="info" id="teaminfo"></div>
     <div id="marks"></div>
-    <div class="layout" id="viewer">
+    <div class="jobview" id="viewer">
       <div>
         <div class="vidbox">
           <video id="player" controls src="/video/{{ job.id }}"></video>
@@ -47,7 +47,7 @@
           <label><input type="checkbox" id="ovtoggle"> Tracking-Overlay</label>
           <button type="button" id="fs">⛶ Vollbild</button>
           <button type="button" id="hmtoggle">🔥 Heatmap</button>
-          {% if can_recompute %}<button type="button" id="recompute" title="Highlights & Pässe/Schüsse aus den vorhandenen Tracking-Daten neu berechnen — ohne GPU">↻ CPU-Teil neu</button>{% endif %}
+          {% if can_recompute %}<button type="button" id="recompute" title="Highlights, Pässe/Schüsse und Team-Zuordnung neu berechnen — schnell, ohne das Video erneut zu verarbeiten">↻ Neu auswerten</button>{% endif %}
         </div>
         <div class="speed"><span class="hint">Tempo:</span>
           <button type="button" data-s="1" class="on">1×</button>
