@@ -366,7 +366,10 @@ poll();
         if(r.ok) renderList((await r.json()).sketches); });
       listEl.appendChild(li);
     });
+    if(!skReopened){ const want=new URLSearchParams(location.search).get("sk");
+      if(want){ const it=list.find(x=>x.id===want); if(it){ skReopened=true; showSketch(it); } } }
   }
+  let skReopened=false;
   let loaded=false;
   function loadList(){ if(loaded)return; loaded=true;
     fetch("/match/"+MID+"/sketches").then(r=>r.json()).then(d=>renderList(d.sketches||[])).catch(()=>{}); }
