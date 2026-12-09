@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))          # für events/actions-Import (liegen im Projektroot)
 import events as events_mod             # noqa: E402  (Intensitätskurve für den Bericht)
 import calib as calib_mod               # noqa: E402  (Feldkalibrierung)
+import motion as motion_mod             # noqa: E402  (Kamerabewegung ausgleichen)
 DATA = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
 
@@ -545,7 +546,7 @@ def save_match_meta(m):
     keys = ("id", "home", "away", "score", "date", "time", "note", "players_per_team",
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
             "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
-            "calibration")
+            "calibration", "motion")
     (DATA / f"{m['id']}_match.json").write_text(
         json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
 
@@ -1287,6 +1288,118 @@ def match_calibrate(mid):
                         "error_m": res["error_m"]}
     save_match_meta(m)
     return jsonify(ok=True, error_m=res["error_m"], H_pitch2img=res["H_pitch2img"])
+
+
+# ── Kamerabewegung ausgleichen (für schwenkende Kameras) ────────────────────
+_MOTION_CACHE = {}   # path -> (mtime, dict)
+
+
+def _motion_path(m):
+    return str(Path(m["video"]).with_suffix("")) + "_motion.json"
+
+
+def _motion_records(m):
+    """JSONL-Zeilen (f, p) für die Spielermasken — über beide Halbzeiten."""
+    stem = str(Path(m["video"]).with_suffix(""))
+    files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
+             if m.get("split") else [stem + "_analysis.jsonl"])
+    recs = []
+    for fp in files:
+        p = Path(fp)
+        if not p.exists():
+            continue
+        for line in p.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    r = json.loads(line)
+                    recs.append({"f": int(r["f"]), "p": r.get("p") or []})
+                except (ValueError, KeyError):
+                    pass
+    recs.sort(key=lambda r: r["f"])
+    return recs
+
+
+def _run_motion(m, work_width=960, step=1):
+    """Kamerabewegung schätzen und als <stem>_motion.json ablegen (CPU, keine GPU)."""
+    recs = _motion_records(m)
+    if len(recs) < 2:
+        raise RuntimeError("Keine Tracking-Daten für die Bewegungsschätzung vorhanden.")
+    if step > 1:
+        recs = recs[::step]
+    res = motion_mod.estimate(m["video"], recs, work_width=work_width)
+    Path(_motion_path(m)).write_text(json.dumps(res), encoding="utf-8")
+    _MOTION_CACHE.pop(_motion_path(m), None)
+    q = sorted(v for v in res["quality"].values() if v >= 0)
+    med = q[len(q) // 2] if q else 0
+    m["motion"] = {"ref_f": res["ref_f"], "frames": len(res["frames"]),
+                   "median_inliers": int(med),
+                   "fps": res["fps"], "work_width": work_width,
+                   "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
+    save_match_meta(m)
+    return m["motion"]
+
+
+def _load_motion(m):
+    """Bewegungsdaten laden (mtime-gecacht)."""
+    fp = _motion_path(m)
+    p = Path(fp)
+    if not p.exists():
+        return None
+    mt = p.stat().st_mtime
+    cached = _MOTION_CACHE.get(fp)
+    if cached and cached[0] == mt:
+        return cached[1]
+    data = json.loads(p.read_text(encoding="utf-8"))
+    # Frame-Keys als int-sortierte Liste für schnelle Nächster-Nachbar-Suche
+    keys = sorted(int(k) for k in data["frames"])
+    data["_keys"] = keys
+    _MOTION_CACHE[fp] = (mt, data)
+    return data
+
+
+def _nearest_frame(data, f):
+    keys = data["_keys"]
+    import bisect
+    i = bisect.bisect_left(keys, f)
+    cand = [k for k in (keys[i - 1] if i else keys[0],
+                        keys[i] if i < len(keys) else keys[-1])]
+    return min(cand, key=lambda k: abs(k - f))
+
+
+@app.route("/match/<mid>/motion", methods=["POST"])
+def match_motion(mid):
+    """Kamerabewegungs-Ausgleich berechnen (nachgelagert, CPU)."""
+    m = matches.get(mid)
+    if not m or not m.get("video"):
+        abort(404)
+    require(can_manage(m))
+    try:
+        info = _run_motion(m)
+    except Exception as e:
+        return jsonify(error=str(e)), 500
+    return jsonify(ok=True, **info)
+
+
+@app.route("/match/<mid>/motion_at")
+def match_motion_at(mid):
+    """M_t (Frame t -> Referenzframe) für einen Zeitpunkt/Frame — für den
+    Kalibrierungs-Picker, damit das Feldmodell beim Schwenk 'mitgezogen' wird."""
+    m = matches.get(mid)
+    if not m or not m.get("video"):
+        abort(404)
+    require(can_manage(m))
+    data = _load_motion(m)
+    if not data:
+        return jsonify(error="Noch kein Kamera-Ausgleich berechnet."), 404
+    f = request.args.get("f")
+    if f is not None:
+        f = int(float(f))
+    else:
+        t = float(request.args.get("t", "0"))
+        f = int(round(t * data.get("fps", 25.0)))
+    k = _nearest_frame(data, f)
+    return jsonify(ok=True, f=k, M=data["frames"][str(k)])
 
 
 @app.route("/match/<mid>/colors")

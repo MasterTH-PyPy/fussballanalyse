@@ -77,6 +77,28 @@ def landmarks(L, W):
     }
 
 
+def _m(x):
+    return np.asarray(x, float).reshape(3, 3)
+
+
+def anchor_img2pitch(H_cal, M_cal):
+    """H0 = Bild(Referenzframe R0) -> Feld, aus der auf Frame t_cal gesetzten
+    Kalibrierung (H_cal: Frame t_cal -> Feld) und M_cal (Frame t_cal -> R0).
+    Gilt:  H0 · M_cal = H_cal  ->  H0 = H_cal · inv(M_cal)."""
+    return _m(H_cal) @ np.linalg.inv(_m(M_cal))
+
+
+def img2pitch_at(H0, M_t):
+    """Bild(Frame t) -> Feld für einen beliebigen Frame:  H_t = H0 · M_t."""
+    return _m(H0) @ _m(M_t)
+
+
+def pitch2img_at(H0, M_t):
+    """Feld -> Bild(Frame t): inv(H_t) = inv(M_t) · inv(H0).
+    Damit lässt sich das Feldmodell auf jeden Frame 'mitgezogen' zeichnen."""
+    return np.linalg.inv(_m(M_t)) @ np.linalg.inv(_m(H0))
+
+
 def build(image_points, pitch_points, L, W):
     """Homographien (Bild->Feld und Feld->Bild) + Fehler aus Punktpaaren."""
     H_i2p = homography(image_points, pitch_points)

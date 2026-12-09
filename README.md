@@ -173,6 +173,24 @@ Ballerkennung, kennt (noch) keine Teamzuordnung — Gegner-Ballgewinne zählen
 wie Pässe, Schüsse sind eine Heuristik. Als grobe Orientierung gedacht, nicht
 als exakte Statistik. Schwellen per `--poss-radius` / `--shot-speed` anpassbar.
 
+### Kamerabewegung ausgleichen — schwenkende Kamera
+
+```bash
+python motion.py spiel.mp4 spiel_analysis.jsonl spiel_motion.json
+```
+
+Eine Feldkalibrierung (`calib.py`) gilt immer nur für genau das Standbild, in
+dem die Punkte gesetzt wurden — eine Veo-Kamera schwenkt aber dem Ball hinterher.
+`motion.py` schätzt pro Frame per ORB-Merkmalen (RANSAC-Homographie) die
+Bildverschiebung gegenüber dem Referenzframe (`M_t`) und maskiert dabei die
+Spieler (aus den Fußpunkten der JSONL) sowie das Veo-Logo, damit nur der
+statische Hintergrund (Linien, Tribüne, fernes Feld) zählt. Zusammen mit der
+einmaligen Kalibrierung ergibt das für **jeden** Frame die richtige
+Bild→Feld-Abbildung (`H_t = H0 · M_t`, Komposition in `calib.py`). Im Web läuft
+der Ausgleich nachgelagert per Knopf auf der Kalibrierungsseite; „Kamera folgen"
+zeigt zur Kontrolle, dass das gelbe Feldmodell beim Schwenk auf den Linien
+haften bleibt.
+
 ### Pro Halbzeit aufteilen — zwei GPUs parallel
 
 Mit gesetzten Marken (`ht_start`/`ht_end`) lässt sich das Spiel an der Pause in

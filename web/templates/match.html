@@ -220,7 +220,7 @@
       <div class="row" style="justify-content:space-between;align-items:center;gap:.8rem">
         <div>
           <strong>Feldkalibrierung</strong>
-          <span class="hint">{% if m.calibration %}kalibriert (Fehler ≈ {{ m.calibration.error_m }} m){% else %}(für Draufsicht &amp; Meter — optional){% endif %}</span>
+          <span class="hint">{% if m.calibration %}kalibriert (Fehler ≈ {{ m.calibration.error_m }} m){% else %}(für Draufsicht &amp; Meter — optional){% endif %}{% if m.motion %} · Kamera-Ausgleich ✓{% endif %}</span>
         </div>
         <a href="/match/{{ m.id }}/calibration" class="markchip">📐 Feld kalibrieren →</a>
       </div>
