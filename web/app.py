@@ -353,6 +353,44 @@ def require(cond):
         abort(403)
 
 
+# Admin-Endpunkte, die auch ein Manager (für den eigenen Verein) nutzen darf:
+MANAGER_ADMIN_EPS = {"admin", "admin_add", "admin_role", "admin_delete",
+                     "admin_trainer", "admin_password"}
+
+
+def assignable_roles():
+    """Rollen, die der aktuelle Akteur vergeben darf (Manager kein Admin)."""
+    return ROLES if is_admin() else ("manager", "trainer", "spieler")
+
+
+def manageable_users():
+    """Nutzer, die der aktuelle Akteur verwalten darf (Admin: alle; Manager:
+    eigener Verein, ohne Admins)."""
+    u = load_users()
+    if is_admin():
+        return u
+    if is_manager():
+        mv = verein_of(cur())
+        return {n: r for n, r in u.items()
+                if r.get("verein") == mv and r.get("role") != "admin"}
+    return {}
+
+
+def can_manage_user(name):
+    if is_admin():
+        return True
+    if not is_manager():
+        return False
+    r = load_users().get(name) or {}
+    return r.get("verein") == verein_of(cur()) and r.get("role") != "admin"
+
+
+def trainers_in_verein(vid):
+    u = load_users()
+    return sorted(n for n, r in u.items()
+                  if r.get("role") in ("admin", "manager", "trainer") and r.get("verein") == vid)
+
+
 @app.before_request
 def gate():
     ep = request.endpoint or ""
@@ -362,8 +400,12 @@ def gate():
         return redirect(url_for("first_run"))
     if "user" not in session:
         return redirect(url_for("login"))
-    if ep.startswith("admin") and not is_admin():
-        abort(403, "Nur Admin darf Nutzer verwalten.")
+    if ep.startswith("admin") or ep.startswith("verein"):
+        if is_admin():
+            return
+        if is_manager() and ep in MANAGER_ADMIN_EPS:
+            return
+        abort(403, "Keine Berechtigung für die Verwaltung.")
 
 
 def video_meta(path):
@@ -865,9 +907,34 @@ def logout():
 # ── Admin ────────────────────────────────────────────────────────────────────
 @app.route("/admin")
 def admin():
-    return render_template("admin.html", users=load_users(), me=cur(), roles=ROLES,
-                           trainers=trainers(), presets=PRESETS, preset_keys=PRESET_KEYS,
+    mv = verein_of(cur())
+    trs = trainers() if is_admin() else trainers_in_verein(mv)
+    return render_template("admin.html", users=manageable_users(), me=cur(),
+                           roles=assignable_roles(), trainers=trs,
+                           vereine=load_vereine(), is_admin=is_admin(), my_verein=mv,
+                           presets=PRESETS, preset_keys=PRESET_KEYS,
                            preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS)
+
+
+@app.route("/verein/add", methods=["POST"])
+def verein_add():
+    name = (request.form.get("name") or "").strip()[:80]
+    if name:
+        v = load_vereine()
+        v[uuid.uuid4().hex[:12]] = {"name": name}
+        save_vereine(v)
+    return redirect(url_for("admin"))
+
+
+@app.route("/verein/rename", methods=["POST"])
+def verein_rename():
+    vid = request.form.get("id", "")
+    name = (request.form.get("name") or "").strip()[:80]
+    v = load_vereine()
+    if vid in v and name:
+        v[vid]["name"] = name
+        save_vereine(v)
+    return redirect(url_for("admin"))
 
 
 @app.route("/admin/presets", methods=["POST"])
@@ -2125,13 +2192,17 @@ def sketch_save(mid):
         abort(404)
     require(can_manage(m))      # Skizzen erstellen nur Trainer/Verwalter
     data = request.form.get("img", "")
-    if not data.startswith("data:image/png;base64,"):
-        abort(400, "Kein PNG.")
+    if data.startswith("data:image/jpeg;base64,"):
+        ext = "jpg"
+    elif data.startswith("data:image/png;base64,"):
+        ext = "png"
+    else:
+        abort(400, "Kein Bild.")
     try:
         raw = base64.b64decode(data.split(",", 1)[1])
     except Exception:
         abort(400, "Bild defekt.")
-    if len(raw) > 8 * 1024 * 1024:
+    if len(raw) > 16 * 1024 * 1024:
         abort(400, "Bild zu groß.")
     try:
         t = round(float(request.form.get("t", "0")), 2)
@@ -2152,9 +2223,23 @@ def sketch_save(mid):
         m.setdefault("sketches", {}).setdefault(me, []).append(
             {"id": sid, "t": t, "created": time.time()})
     SKETCH_DIR.mkdir(exist_ok=True)
-    (SKETCH_DIR / f"{mid}_{sid}.png").write_bytes(raw)
+    (SKETCH_DIR / f"{mid}_{sid}.{ext}").write_bytes(raw)
+    other = SKETCH_DIR / f"{mid}_{sid}.{'png' if ext == 'jpg' else 'jpg'}"
+    if other.exists():                 # altes Format beim Überschreiben entfernen
+        try:
+            other.unlink()
+        except OSError:
+            pass
     save_match_meta(m)
     return jsonify(ok=True, id=sid, sketches=_sketch_list(m))
+
+
+def _sketch_file(mid, sid):
+    for ext, mime in (("jpg", "image/jpeg"), ("png", "image/png")):
+        p = SKETCH_DIR / f"{mid}_{sid}.{ext}"
+        if p.exists():
+            return p, mime
+    return None, None
 
 
 @app.route("/match/<mid>/sketch/del", methods=["POST"])
@@ -2167,10 +2252,11 @@ def sketch_del(mid):
     owner = _sketch_owner(m, sid)
     if owner is not None and (owner == cur() or can_manage(m)):
         m["sketches"][owner] = [x for x in m["sketches"][owner] if x["id"] != sid]
-        try:
-            (SKETCH_DIR / f"{mid}_{sid}.png").unlink()
-        except OSError:
-            pass
+        for ext in ("jpg", "png"):
+            try:
+                (SKETCH_DIR / f"{mid}_{sid}.{ext}").unlink()
+            except OSError:
+                pass
         save_match_meta(m)
     return jsonify(ok=True, sketches=_sketch_list(m))
 
@@ -2183,10 +2269,10 @@ def sketch_png(mid, sid):
     require(can_view(m))
     if not re.fullmatch(r"[0-9a-f]{6,32}", sid):
         abort(404)
-    p = SKETCH_DIR / f"{mid}_{sid}.png"
-    if not p.exists():
+    p, mime = _sketch_file(mid, sid)
+    if not p:
         abort(404)
-    return send_file(str(p), mimetype="image/png", conditional=False)
+    return send_file(str(p), mimetype=mime, conditional=False)
 
 
 @app.route("/match/<mid>/draw")
