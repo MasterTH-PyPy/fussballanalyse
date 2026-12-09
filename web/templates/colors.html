@@ -70,16 +70,15 @@ function grabFrame(){
 async function pickColor(k, btn){
   var all=document.querySelectorAll(".pipette");
   for(var i=0;i<all.length;i++) all[i].classList.toggle("on", all[i]===btn);
-  if(window.EyeDropper){
-    hintC("Farbgreifer offen — klick auf einen "+KEYSC[k]+"-Spieler (Video oder Standbild).");
+  if(window.isSecureContext && window.EyeDropper){     // nur über HTTPS/localhost
+    hintC("Farbgreifer offen — klick auf einen "+KEYSC[k]+"-Spieler.");
     try{ var r=await new EyeDropper().open();
       document.getElementById("c_"+k).value=r.sRGBHex;
-      hintC(KEYSC[k]+" gesetzt: "+r.sRGBHex+" — nächstes Team oder speichern."); }
-    catch(e){ hintC("Abgebrochen."); }
-    return;
+      hintC(KEYSC[k]+" gesetzt: "+r.sRGBHex+" — nächstes Team oder speichern."); return; }
+    catch(e){ /* abgebrochen -> auf Standbild-Modus zurückfallen */ }
   }
-  activeC=k;
-  if(!haveFrameC){ grabFrame(); }
+  activeC=k;                                            // Standbild-Modus (auch über HTTP)
+  if(!haveFrameC){ grabFrame(); hintC("Pipette "+KEYSC[k]+" aktiv — kurz warten (Frame lädt), dann ins Standbild klicken."); }
   else hintC("Pipette "+KEYSC[k]+" aktiv — jetzt im Standbild auf einen Spieler klicken.");
 }
 function sampleColor(e){

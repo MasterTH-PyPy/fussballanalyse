@@ -19,7 +19,7 @@
   <ol class="hint" style="margin:.4rem 0 1rem 1.1rem;line-height:1.8">
     <li>Video an eine Stelle mit vielen sichtbaren Feldlinien spulen → „Frame laden".</li>
     <li>Feldmaße (Länge × Breite) grob eintragen.</li>
-    <li>Einen Referenzpunkt wählen (z. B. „Mittelpunkt") und dann im Bild genau dort klicken. Mindestens 4.</li>
+    <li>Einfach der Reihe nach ins Bild klicken: erst die Ecken, dann Mittellinie/Mittelpunkt (die Reihenfolge steht im Hinweis). Oder rechts gezielt einen Punkt wählen. Mindestens 4.</li>
     <li>„Kalibrierung speichern" — die Vorschau legt das Feldmodell über dein Bild.</li>
   </ol>
 
@@ -107,17 +107,22 @@ function grabFrame(){
   hintK("Frame wird geladen …");
   var img=new Image();
   img.onload=function(){ cv.width=img.naturalWidth; cv.height=img.naturalHeight; cv.style.display="block";
-    frameImg=img; previewH=null; redraw(); chips(); hintK("Frame geladen — Referenzpunkt wählen."); };
+    frameImg=img; previewH=null; redraw(); chips();
+    var nx=nextOpen(); hintK(nx ? ("Frame geladen — klick ins Bild auf: "+nx) : "Frame geladen."); };
   img.onerror=function(){ hintK("Frame konnte nicht geladen werden."); };
   img.src="/match/"+MIDk+"/frame?t="+t.toFixed(2)+"&_="+Date.now();
 }
+function nextOpen(){ for(var i=0;i<LM.length;i++){ if(!picks[LM[i][0]]) return LM[i][0]; } return null; }
 function clickFrame(e){
   if(!frameImg){ hintK("Erst Frame laden."); return; }
-  if(!active){ hintK("Erst rechts einen Referenzpunkt wählen."); return; }
+  if(!active){ active=nextOpen(); }          // keiner gewählt -> nächsten offenen nehmen
+  if(!active){ hintK("Alle Punkte gesetzt. Rechts einen anklicken, um ihn neu zu setzen."); return; }
   var cv=cvEl(), r=cv.getBoundingClientRect();
   var x=Math.round((e.clientX-r.left)/r.width*cv.width), y=Math.round((e.clientY-r.top)/r.height*cv.height);
-  picks[active]=[x,y]; hintK(active+" gesetzt. Weiter oder speichern.");
+  picks[active]=[x,y];
   active=null; redraw(); chips();
+  var nx=nextOpen();
+  hintK(nx ? ("Gesetzt. Nächster Punkt: "+nx+" — ins Bild klicken.") : "Alle Punkte gesetzt — jetzt speichern.");
 }
 async function saveCalib(){
   var ip=[], pp=[];
