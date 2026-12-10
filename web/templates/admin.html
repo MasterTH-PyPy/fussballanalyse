@@ -134,7 +134,7 @@
   </section>
 
   <!-- ── Vereine / Manager ────────────────────────────────────────────────── -->
-  {% macro brand_editor(vid, v) %}
+  {% macro brand_editor(vid, v, bd) %}
     <form method="post" action="/verein/logo" enctype="multipart/form-data" class="row" style="gap:.5rem;align-items:center;flex-wrap:wrap">
       <input type="hidden" name="id" value="{{ vid }}">
       {% if v.logo %}<img src="/branding/logo/{{ vid }}?v={{ v.logo }}" alt="Logo" style="height:34px;border-radius:5px;background:#ffffff14;padding:3px">{% endif %}
@@ -145,6 +145,7 @@
 
       <label class="f">Subdomain <span class="hint">(leer = automatisch aus dem Namen)</span></label>
       <input name="subdomain" value="{{ v.subdomain or '' }}" placeholder="z. B. skv-buettelborn" autocomplete="off" style="max-width:320px">
+      <p class="hint" style="margin:.2rem 0 0">→ <b>{{ v.subdomain or '<Name>' }}.{{ bd or 'deine-domain.de' }}</b></p>
 
       <label class="f" style="margin-top:.7rem">Vereinsfarben</label>
       <div class="row" style="gap:1rem;align-items:center;flex-wrap:wrap">
@@ -182,7 +183,7 @@
         <input type="hidden" name="id" value="{{ vid }}">
         <input name="name" value="{{ v.name }}" style="flex:1"><button type="submit">umbenennen</button>
       </form>
-      {{ brand_editor(vid, v) }}
+      {{ brand_editor(vid, v, base_domain) }}
     </details>
     {% endfor %}
     <p id="vnone" class="hint" style="display:none">Keine Treffer.</p>
@@ -192,13 +193,23 @@
     </form>
     <p class="hint">Manager werden als Benutzer mit der Rolle „manager" angelegt (Reiter Benutzer) und dort einem Verein zugeordnet.</p>
   {% else %}
-    <div class="box">{{ brand_editor(my_verein, my_v) }}</div>
+    <div class="box">{{ brand_editor(my_verein, my_v, base_domain) }}</div>
   {% endif %}
   </section>
 
   <!-- ── Einstellungen (nur Admin) ────────────────────────────────────────── -->
   {% if is_admin %}
   <section class="apane" data-pane="einstellungen">
+    <details class="sec" open><summary>Basis-Domain</summary>
+    <p class="hint">Die Domain, unter der die Plattform läuft. Daraus wird je Verein die Subdomain
+      gebildet (z. B. <b>skv-buettelborn.{{ base_domain or 'deine-domain.de' }}</b>) und beim Aufruf
+      automatisch das passende Vereins-Branding geladen. Wildcard-DNS <b>*.{{ base_domain or 'deine-domain.de' }}</b>
+      muss auf den Server zeigen.</p>
+    <form class="box" method="post" action="/admin/settings">
+      <label class="f">Basis-Domain (ohne http://, ohne Subdomain)</label>
+      <div class="row" style="gap:.5rem"><input name="base_domain" value="{{ base_domain }}" placeholder="fussballanalyse.de" autocomplete="off" style="flex:1"><button type="submit">speichern</button></div>
+    </form></details>
+
     <details class="sec"><summary>Qualitätsstufen / YOLO-Modelle</summary>
     <p class="hint">Bestimmt, welches Modell, welche Inferenzauflösung und welchen Frame-Abstand
       die Auswahl „schnell/normal/gründlich" beim Analysieren verwendet. Modell aus der Liste wählen

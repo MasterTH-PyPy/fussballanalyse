@@ -91,6 +91,25 @@ def save_presets(pr):
     PRESETS_FILE.write_text(json.dumps(pr, indent=2), encoding="utf-8")
 
 
+SETTINGS_FILE = DATA / "settings.json"
+
+
+def load_settings():
+    try:
+        return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_settings(s):
+    SETTINGS_FILE.write_text(json.dumps(s, indent=2), encoding="utf-8")
+
+
+def base_domain():
+    """Basis-Domain fürs Subdomain-Matching (z. B. fussballanalyse.de)."""
+    return (load_settings().get("base_domain") or os.environ.get("BASE_DOMAIN", "")).strip().lower()
+
+
 PRESETS = load_presets()
 NUM_GPUS = max(1, int(os.environ.get("NUM_GPUS", "2")))        # vorhandene GPUs
 SLOTS_PER_GPU = max(1, int(os.environ.get("SLOTS_PER_GPU", "2")))  # Streams je GPU
@@ -216,12 +235,20 @@ def verein_subdomain(v):
 
 
 def subdomain_vid():
-    """Verein aus der aufgerufenen Subdomain (skv-buettelborn.fussballanalyse.de)."""
+    """Verein aus der aufgerufenen Subdomain (skv-buettelborn.fussballanalyse.de).
+    Mit gesetzter Basis-Domain wird das Label davor genommen, sonst das erste Label."""
     host = (request.host or "").split(":")[0].lower()
-    parts = host.split(".")
-    if len(parts) < 3 or parts[0] in ("www",):
+    bd = base_domain()
+    if bd:
+        if host != bd and not host.endswith("." + bd):
+            return None
+        rest = host[:-(len(bd) + 1)] if host.endswith("." + bd) else ""
+        sub = rest.split(".")[-1] if rest else ""
+    else:
+        parts = host.split(".")
+        sub = parts[0] if len(parts) >= 3 else ""
+    if not sub or sub == "www":
         return None
-    sub = parts[0]
     for vid, v in load_vereine().items():
         if verein_subdomain(v) == sub:
             return vid
@@ -1015,7 +1042,8 @@ def admin():
                            my_verein=mv, my_v=(allv.get(mv) or {}),
                            is_admin=is_admin(),
                            presets=PRESETS, preset_keys=PRESET_KEYS,
-                           preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS)
+                           preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS,
+                           base_domain=base_domain())
 
 
 # ── Admin: Detektions-Qualität (Basis für den späteren Ball-Labeling-Loop) ─────
@@ -1483,6 +1511,16 @@ def admin_presets():
             pass
     save_presets(pr)
     PRESETS = pr
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/settings", methods=["POST"])
+def admin_settings():
+    """Globale Einstellungen (nur Admin): aktuell die Basis-Domain fürs Subdomain-Matching."""
+    s = load_settings()
+    bd = (request.form.get("base_domain") or "").strip().lower().lstrip(".")
+    s["base_domain"] = re.sub(r"[^a-z0-9.\-]", "", bd)
+    save_settings(s)
     return redirect(url_for("admin"))
 
 
