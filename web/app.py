@@ -2283,10 +2283,11 @@ def build_report(m):
             markers.append({"t": h["t"], "type": h["type"], "user": user,
                             "team": goal_team(m, h["t"], h["type"])})
     markers.sort(key=lambda x: x["t"])
-    counts = {k: 0 for k in REPORT_MARKERS}
+    sp_key = sport_of_match(m)
+    marker_order = list(sport_cfg(sp_key)["hl"])
+    counts = {k: 0 for k in marker_order}
     for mk in markers:
-        if mk["type"] in counts:
-            counts[mk["type"]] += 1
+        counts[mk["type"]] = counts.get(mk["type"], 0) + 1
     goals = [g for g in markers if g["type"] in ("linkes Tor", "rechtes Tor")]
     tore_home = sum(1 for g in goals if g["team"] == m.get("home"))
     tore_away = sum(1 for g in goals if g["team"] == m.get("away"))
@@ -2341,7 +2342,14 @@ def build_report(m):
         "mom_halves": mom_halves, "home_col": home_col, "away_col": away_col,
         "has_momentum": bool(mom_halves), "heat": heat, "pheat": pheat,
         "home_name": m.get("home") or "Heim", "away_name": m.get("away") or "Gast",
-        "counts": counts, "marker_order": REPORT_MARKERS,
+        "counts": counts, "marker_order": marker_order,
+        "sport": sp_key, "show_circle": sp_key != "handball",
+        "sec_tiles": ([("Paraden", counts.get("Parade", 0)),
+                       ("Zeitstrafen", counts.get("Zeitstrafe", 0)),
+                       ("7-Meter", counts.get("7-Meter", 0))] if sp_key == "handball"
+                      else [("Paraden", counts.get("Parade", 0)),
+                            ("Fouls", counts.get("Foul", 0)),
+                            ("Ecken", counts.get("Ecke", 0))]),
         "tore": len(goals), "tore_home": tore_home, "tore_away": tore_away,
         "chancen": counts.get("Chance", 0), "ecken": counts.get("Ecke", 0),
         "fouls": counts.get("Foul", 0), "paraden": counts.get("Parade", 0),

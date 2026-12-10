@@ -92,7 +92,7 @@
           <line x1="{{ s.x1 }}" y1="{{ s.y1 }}" x2="{{ s.x2 }}" y2="{{ s.y2 }}"
                 stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
           {% endfor %}
-          {% if hz.circle %}<polyline points="{{ hz.circle }}" fill="none"
+          {% if hz.circle and r.show_circle %}<polyline points="{{ hz.circle }}" fill="none"
                 stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>{% endif %}
         </svg>
       </div>
@@ -125,7 +125,7 @@
           {% for c in hz.away %}<rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.w }}" height="{{ c.h }}" fill="{{ r.away_col }}" opacity="{{ (c.v * 0.75)|round(3) }}"/>{% endfor %}
           {% for s in hz.segs %}<line x1="{{ s.x1 }}" y1="{{ s.y1 }}" x2="{{ s.x2 }}" y2="{{ s.y2 }}"
                 stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>{% endfor %}
-          {% if hz.circle %}<polyline points="{{ hz.circle }}" fill="none" stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>{% endif %}
+          {% if hz.circle and r.show_circle %}<polyline points="{{ hz.circle }}" fill="none" stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>{% endif %}
         </svg>
       </div>
       {% endfor %}
@@ -201,9 +201,9 @@
   <div class="box">
     <strong style="color:#eab308">Verteidigung</strong>
     <div class="tiles" style="margin-top:.5rem">
-      <div class="tile"><div class="n" style="color:#eab308">{{ r.paraden }}</div><div>Paraden</div></div>
-      <div class="tile"><div class="n" style="color:#eab308">{{ r.fouls }}</div><div>Fouls</div></div>
-      <div class="tile"><div class="n" style="color:#eab308">{{ r.ecken }}</div><div>Ecken</div></div>
+      {% for label, val in r.sec_tiles %}
+      <div class="tile"><div class="n" style="color:#eab308">{{ val }}</div><div>{{ label }}</div></div>
+      {% endfor %}
     </div>
   </div>
 
@@ -226,8 +226,8 @@
 
   <p class="legend">
     Quellen: Zählungen aus den im Spiel gesetzten Markern (aller Nutzer); Schüsse/Pässe aus der jüngsten Analyse
-    (Heuristik). Team-Zuordnung der Tore über „Heim verteidigt links/rechts" + Halbzeit. Paraden, Fouls, Ecken,
-    Vorlagen beruhen auf manuell gesetzten Markern — nichts davon ist erfunden. Für belastbare Zahlen Marker
+    (Heuristik). Team-Zuordnung der Tore über „Heim verteidigt links/rechts" + Halbzeit. Die übrigen Zählungen
+    beruhen auf manuell gesetzten Markern — nichts davon ist erfunden. Für belastbare Zahlen Marker
     vollständig setzen.
   </p>
 </div>
