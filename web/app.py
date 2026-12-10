@@ -684,7 +684,8 @@ def save_match_meta(m):
     keys = ("id", "home", "away", "score", "date", "time", "note", "players_per_team",
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
             "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
-            "calibration", "motion", "sketches", "verein")
+            "calibration", "motion", "sketches", "verein",
+            "show_analyses", "show_report")
     (DATA / f"{m['id']}_match.json").write_text(
         json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
 
@@ -1626,9 +1627,15 @@ def match_page(mid):
         share_groups.append({
             "val": o + GSEP + gn, "label": gn if o == share_as else f"{o}: {gn}",
             "count": len(gmembers.get(o, {}).get(gn, [])), "checked": (o, gn) in shared_set})
+    # Sichtbarkeit für Spieler: Staff (Trainer/Manager/Admin) sieht immer;
+    # Spieler nur, wenn der Trainer es je Spiel freigegeben hat
+    staff = can_analyze()
+    see_analyses = staff or bool(m.get("show_analyses"))
+    see_report = staff or bool(m.get("show_report"))
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
                            server_videos=(_importable_videos() if is_admin() else []),
                            can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
+                           see_analyses=see_analyses, see_report=see_report,
                            forms=FORMS, teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
                            hl_types=HIGHLIGHT_TYPES, start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
@@ -2082,7 +2089,24 @@ def match_report(mid):
     if not m:
         abort(404)
     require(can_view(m))
+    # Spieler nur, wenn der Trainer den Bericht freigegeben hat
+    require(can_analyze() or m.get("show_report"))
     return render_template("report.html", m=m, r=build_report(m))
+
+
+@app.route("/match/<mid>/visibility", methods=["POST"])
+def match_visibility(mid):
+    """Trainer/Owner/Manager/Admin schaltet je Spiel frei, ob Spieler die Analysen
+    bzw. den Technischen Bericht sehen dürfen."""
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_manage(m))
+    which = request.form.get("which")
+    if which in ("analyses", "report"):
+        m["show_" + which] = bool(request.form.get("on"))
+        save_match_meta(m)
+    return redirect(url_for("match_page", mid=mid))
 
 
 @app.route("/match/<mid>/video")
@@ -2909,8 +2933,10 @@ def job_page(jid):
     if not job:
         abort(404)
     require(can_view(job))
-    can_rc = is_admin() or cur() == job.get("owner") or cur() == job.get("started_by")
     mm = matches.get(job.get("match_id"))
+    # Spieler dürfen die Analyse nur öffnen, wenn der Trainer die Analysen freigegeben hat
+    require(can_analyze() or (mm and mm.get("show_analyses")))
+    can_rc = is_admin() or cur() == job.get("owner") or cur() == job.get("started_by")
     return render_template("job.html", job=job, match=mm,
                            hl_types=HIGHLIGHT_TYPES, can_recompute=can_rc,
                            can_manage=(can_manage(mm) if mm else False))

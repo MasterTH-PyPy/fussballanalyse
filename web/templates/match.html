@@ -139,6 +139,10 @@
           <div class="quickhl" style="display:flex;flex-wrap:wrap;gap:.4rem">
             {% for t in hl_types %}<button type="button" class="qh" data-type="{{ t }}">{{ t }}</button>{% endfor %}
           </div>
+          <div id="noteRow" style="display:none;margin-top:.5rem">
+            <input id="noteInput" placeholder="Notiz für Sonstiges…" autocomplete="off" style="width:100%">
+            <button type="button" id="noteAdd" style="margin-top:.35rem">Sonstiges setzen</button>
+          </div>
           <strong style="display:block;margin-top:.7rem">Meine Marker</strong>
           <ul id="myhl" class="hllist" style="list-style:none;padding:0;margin:.3rem 0 0;max-height:60vh;overflow-y:auto"></ul>
           <p id="myhl_empty" class="hint" style="margin:.3rem 0 0">Noch keine Marker.</p>
@@ -151,8 +155,15 @@
 
     <div class="layout">
      <div style="flex:2 1 360px; min-width:300px">
+       {% if see_analyses %}
        <div class="box">
          <strong>Analysen</strong>
+         {% if can_manage %}
+         <form method="post" action="/match/{{ m.id }}/visibility" style="margin:.3rem 0 .2rem">
+           <input type="hidden" name="which" value="analyses">
+           <label class="ck"><input type="checkbox" name="on" value="1" {{ 'checked' if m.show_analyses }} onchange="this.form.submit()"> Spieler dürfen die Analysen sehen</label>
+         </form>
+         {% endif %}
          {% if analyses %}
          <div style="margin-top:.3rem">
            {% for j in analyses %}
@@ -166,6 +177,7 @@
          </div>
          {% else %}<p class="hint">Noch keine Analysen.</p>{% endif %}
        </div>
+       {% endif %}
        {% if can_manage %}
        <div class="box">
          <strong>Neue Analyse</strong>
@@ -183,9 +195,15 @@
        {% endif %}
      </div>
      <div style="flex:1 1 260px; min-width:240px">
-       {% if m.video %}
+       {% if m.video and see_report %}
        <div class="box">
          <strong>Technischer Bericht</strong>
+         {% if can_manage %}
+         <form method="post" action="/match/{{ m.id }}/visibility" style="margin:.3rem 0 .2rem">
+           <input type="hidden" name="which" value="report">
+           <label class="ck"><input type="checkbox" name="on" value="1" {{ 'checked' if m.show_report }} onchange="this.form.submit()"> Spieler dürfen den Bericht sehen</label>
+         </form>
+         {% endif %}
          <p style="margin:.5rem 0 0"><a href="/match/{{ m.id }}/report" class="markchip">📊 Bericht öffnen</a></p>
          <p class="hint" style="margin-top:.4rem">Das Spiel auf einen Blick: Tore, Chancen und Marker, dazu Momentum und Heatmaps.</p>
        </div>
@@ -298,9 +316,14 @@
     ul.innerHTML=""; empty.style.display = myHl.length ? "none" : "block";
     myHl.forEach(h=>{
       const li=document.createElement("li"); li.dataset.t=h.t;
+      li.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:.5rem;"
+        +"border:1px solid var(--border);border-radius:8px;padding:.45rem .6rem;margin:.35rem 0;"
+        +"background:var(--surface);cursor:pointer";
       const team=h.team?` — ${h.team}`:"";
       const clip=`<a class="clip" href="/match/{{ m.id }}/clip?t=${encodeURIComponent(h.t.toFixed(2))}&label=${encodeURIComponent(h.type)}" download title="Clip herunterladen" onclick="event.stopPropagation()">⬇</a>`;
-      li.innerHTML=`<span>${h.type}${team}</span><span><span class="t">${mmss(h.t)}</span>${clip}`
+      const esc=s=>(s||"").replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]));
+      const note=h.note?` <span class="hint">— ${esc(h.note)}</span>`:"";
+      li.innerHTML=`<span>${h.type}${team}${note}</span><span style="white-space:nowrap"><span class="t">${mmss(h.t)}</span>${clip}`
         +`<button class="del" data-del="1" style="margin-left:.6rem">×</button></span>`;
       li.querySelector("[data-del]").addEventListener("click",(e)=>{ e.stopPropagation(); delHl(h); });
       ul.appendChild(li);
@@ -311,17 +334,30 @@
     const r=await fetch(HLDEL,{method:"POST",body:fd});
     if(r.ok){ myHl=(await r.json()).hl; renderMyHl(); }
   }
-  async function addHl(type, btn){                 // Ein-Klick: am aktuellen Zeitpunkt setzen
+  async function addHl(type, btn, note){           // Ein-Klick: am aktuellen Zeitpunkt setzen
     if(!player) return;
     let t=player.currentTime;
     if(WIN[1]>WIN[0]) t=Math.min(Math.max(t,WIN[0]),WIN[1]);
     const fd=new FormData(); fd.append("type",type); fd.append("t",t.toFixed(2)); fd.append("ajax","1");
+    if(note&&note.trim()) fd.append("note",note.trim());
     if(btn){ btn.classList.add("ok"); setTimeout(()=>btn.classList.remove("ok"),450); }
     const r=await fetch(HLADD,{method:"POST",body:fd});
     if(r.ok){ myHl=(await r.json()).hl; renderMyHl();
       const ul=document.getElementById("myhl"); if(ul) ul.scrollTop=ul.scrollHeight; }
   }
-  document.querySelectorAll(".quickhl .qh").forEach(b=>b.addEventListener("click",()=>addHl(b.dataset.type,b)));
+  const noteRow=document.getElementById("noteRow"), noteInput=document.getElementById("noteInput");
+  const noteAdd=document.getElementById("noteAdd");
+  document.querySelectorAll(".quickhl .qh").forEach(b=>b.addEventListener("click",()=>{
+    if(b.dataset.type==="Sonstiges" && noteRow){
+      const show=noteRow.style.display==="none"; noteRow.style.display=show?"block":"none";
+      if(show&&noteInput) noteInput.focus();
+    } else addHl(b.dataset.type,b);
+  }));
+  if(noteAdd) noteAdd.addEventListener("click",()=>{
+    addHl("Sonstiges",noteAdd,noteInput.value);
+    noteInput.value=""; noteRow.style.display="none";
+  });
+  if(noteInput) noteInput.addEventListener("keydown",(e)=>{ if(e.key==="Enter"){ e.preventDefault(); noteAdd.click(); }});
   const hladd=document.getElementById("hladd");
   if(hladd) hladd.addEventListener("click",()=>addHl(document.getElementById("hltype").value,hladd));
   renderMyHl();
