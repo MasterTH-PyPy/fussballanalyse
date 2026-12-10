@@ -18,6 +18,7 @@ import queue
 import re
 import signal
 import shutil
+import statistics
 import subprocess
 import sys
 import threading
@@ -36,6 +37,8 @@ sys.path.insert(0, str(ROOT))          # für events/actions-Import (liegen im P
 import events as events_mod             # noqa: E402  (Intensitätskurve für den Bericht)
 import calib as calib_mod               # noqa: E402  (Feldkalibrierung)
 import motion as motion_mod             # noqa: E402  (Kamerabewegung ausgleichen)
+import measure as measure_mod           # noqa: E402  (Detektions-Qualität auswerten)
+import teams as teams_mod               # noqa: E402  (Team-/unklar-Quote)
 DATA = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
 
@@ -936,6 +939,94 @@ def admin():
                            is_admin=is_admin(),
                            presets=PRESETS, preset_keys=PRESET_KEYS,
                            preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS)
+
+
+# ── Admin: Detektions-Qualität (Basis für den späteren Ball-Labeling-Loop) ─────
+def _analysis_files(job):
+    """JSONL-Dateien einer Analyse (eine, oder h1/h2 bei geteilten Halbzeiten)."""
+    stem = str(Path(job["video"]).with_suffix(""))
+    files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
+             if job.get("split") and job.get("has_ht") else [stem + "_analysis.jsonl"])
+    return stem, [f for f in files if Path(f).exists()]
+
+
+@app.route("/admin/detection")
+def admin_detection():
+    """Liste aller Analysen mit Tracking-Daten (billig, nur Datei-Existenz)."""
+    rows = []
+    for mid, m in matches.items():
+        for job in match_analyses(mid):
+            _, files = _analysis_files(job)
+            if not files:
+                continue
+            rows.append({
+                "jid": job["id"], "mid": mid,
+                "match": f"{m.get('home', '?')} vs {m.get('away', '?')}",
+                "analysis": job_label(job),
+                "preset": job.get("preset", ""), "halves": len(files),
+            })
+    return jsonify(rows=rows)
+
+
+@app.route("/admin/detection/<jid>")
+def admin_detection_run(jid):
+    """Eine Analyse scannen und Detektions-Kennzahlen liefern. Schreibt zugleich
+    die Frame-Nummern ohne Ball nach <stem>_ballmiss.txt — das ist perspektivisch
+    der Kandidaten-Pool fürs reCAPTCHA-Labeling (Active Learning)."""
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    m = matches.get(job.get("match_id")) or {}
+    stem, files = _analysis_files(job)
+    if not files:
+        abort(404, "Keine Tracking-Daten.")
+    ppt = job.get("players_per_team") or 0
+    expect = (ppt * 2) if ppt else 22
+    ref = (m.get("team_colors") or {})
+
+    halves, miss_all = [], []
+    tot_n = tot_ball = 0
+    for fp in files:
+        meta, frames = measure_mod.load(fp)
+        if not frames:
+            continue
+        n = len(frames)
+        with_ball = sum(1 for fr in frames if fr.get("b"))
+        counts = [len(fr.get("p") or []) for fr in frames]
+        thin = sum(1 for c in counts if c < expect * 0.6)
+        fps = (meta or {}).get("fps") or 0
+        gap = measure_mod.longest_gap(frames)
+        miss_all += [fr["f"] for fr in frames if not fr.get("b")]
+        tot_n += n
+        tot_ball += with_ball
+        half = {
+            "file": Path(fp).name, "frames": n, "fps": round(fps, 1),
+            "ball_pct": round(100 * with_ball / n, 1),
+            "gap_frames": gap, "gap_s": round(gap / fps, 1) if fps else None,
+            "p_median": int(statistics.median(counts)),
+            "p_p10": measure_mod.pct(counts, 10), "p_max": max(counts),
+            "thin_pct": round(100 * thin / n, 1),
+        }
+        if ref.get("home") and ref.get("away"):
+            res = teams_mod.build(frames, ref)
+            c = res["counts"]
+            tsum = sum(c.values()) or 1
+            half["team_counts"] = c
+            half["unknown_pct"] = round(100 * c.get("unknown", 0) / tsum, 1)
+        halves.append(half)
+
+    # Kandidaten-Pool fürs Labeling festhalten
+    try:
+        Path(stem + "_ballmiss.txt").write_text(
+            "\n".join(str(x) for x in miss_all), encoding="utf-8")
+    except OSError:
+        pass
+
+    return jsonify(
+        match=f"{m.get('home', '?')} vs {m.get('away', '?')}",
+        analysis=job_label(job), expect=expect,
+        ball_pct=round(100 * tot_ball / tot_n, 1) if tot_n else None,
+        miss_frames=len(miss_all), halves=halves)
 
 
 @app.route("/verein/add", methods=["POST"])

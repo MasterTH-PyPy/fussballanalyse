@@ -7,11 +7,21 @@
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/branding.css">
 <style>
+  .atabs{display:flex;gap:.4rem;flex-wrap:wrap;margin:.6rem 0 1rem;border-bottom:1px solid var(--border)}
+  .atab{padding:.55rem .9rem;border:1px solid var(--border);border-bottom:none;
+        border-radius:9px 9px 0 0;background:var(--surface);cursor:pointer;font-weight:600}
+  .atab.on{background:var(--accent2);color:#fff;border-color:var(--accent2)}
+  .apane{display:none}
+  .apane.on{display:block}
   details.sec{border:1px solid var(--border);border-radius:10px;margin:.7rem 0;padding:.2rem .9rem;background:var(--surface)}
-  details.sec>summary{cursor:pointer;font-size:1.1rem;font-weight:700;padding:.6rem 0;list-style:none}
+  details.sec>summary{cursor:pointer;font-size:1.05rem;font-weight:700;padding:.6rem 0;list-style:none}
   details.sec>summary::-webkit-details-marker{display:none}
   details.sec>summary::before{content:"▸ ";color:var(--accent2)}
   details.sec[open]>summary::before{content:"▾ "}
+  #detList li{cursor:pointer}
+  .metric{display:inline-block;min-width:7rem;margin:.2rem .8rem .2rem 0}
+  .metric b{font-size:1.15rem}
+  .warn{color:#e0a000}.bad{color:#e05555}.good{color:#30d158}
 </style>
 </head>
 <body>
@@ -20,63 +30,91 @@
   <div class="right"><a href="/">← Spiele</a></div>
 </div>
 
-<div class="wrap" style="max-width:620px">
-  <h1>Benutzerverwaltung</h1>
+<div class="wrap" style="max-width:640px">
+  <h1>Verwaltung</h1>
   <p class="hint">angemeldet als {{ me }}</p>
 
-  <div class="utabs">
-    <button class="ut on" data-role="">Alle ({{ users|length }})</button>
-    {% if is_admin %}<button class="ut" data-role="admin">Admins ({{ users.values()|selectattr('role','equalto','admin')|list|length }})</button>{% endif %}
-    <button class="ut" data-role="manager">Manager ({{ users.values()|selectattr('role','equalto','manager')|list|length }})</button>
-    <button class="ut" data-role="trainer">Trainer ({{ users.values()|selectattr('role','equalto','trainer')|list|length }})</button>
-    <button class="ut" data-role="spieler">Spieler ({{ users.values()|selectattr('role','equalto','spieler')|list|length }})</button>
+  <div class="atabs">
+    <button class="atab on" data-pane="benutzer">Benutzer</button>
+    <button class="atab" data-pane="vereine">{% if is_admin %}Vereine/Manager{% else %}Mein Verein{% endif %}</button>
+    {% if is_admin %}<button class="atab" data-pane="einstellungen">Einstellungen</button>{% endif %}
+    <button class="atab" data-pane="profil">Eigenes Profil</button>
   </div>
-  <input id="ufilter" placeholder="Nach Name filtern…" autocomplete="off" style="margin:.4rem 0 .8rem">
 
-  <table id="utable">
-    <tr><th>Benutzer</th><th>Rolle</th>{% if is_admin %}<th>Verein</th>{% endif %}<th>Trainer</th><th></th></tr>
-    {% for u, rec in users.items() %}
-    <tr data-role="{{ rec.role }}" data-name="{{ u|lower }}">
-      <td>{{ u }}{% if u == me %} <span class="hint">(du)</span>{% endif %}</td>
-      <td>
-        <form method="post" action="/admin/role" style="margin:0">
-          <input type="hidden" name="username" value="{{ u }}">
-          <select name="role" style="width:auto;padding:.35rem" onchange="this.form.submit()">
-            {% for r in roles %}<option value="{{ r }}" {{ 'selected' if rec.role==r }}>{{ r }}</option>{% endfor %}
-          </select>
-        </form>
-      </td>
-      {% if is_admin %}<td class="hint">{{ vereine.get(rec.verein, {}).get('name', '—') }}</td>{% endif %}
-      <td>
-        {% if rec.role == 'spieler' %}
-        {% set rtr = rec.get('trainers') or ([rec.get('trainer')] if rec.get('trainer') else []) %}
-        <details class="trsel">
-          <summary>{{ rtr|join(', ') if rtr else '—' }}</summary>
-          <form method="post" action="/admin/trainer" style="margin:.3rem 0 0">
+  <!-- ── Benutzer ─────────────────────────────────────────────────────────── -->
+  <section class="apane on" data-pane="benutzer">
+    <div class="utabs">
+      <button class="ut on" data-role="">Alle ({{ users|length }})</button>
+      {% if is_admin %}<button class="ut" data-role="admin">Admins ({{ users.values()|selectattr('role','equalto','admin')|list|length }})</button>{% endif %}
+      <button class="ut" data-role="manager">Manager ({{ users.values()|selectattr('role','equalto','manager')|list|length }})</button>
+      <button class="ut" data-role="trainer">Trainer ({{ users.values()|selectattr('role','equalto','trainer')|list|length }})</button>
+      <button class="ut" data-role="spieler">Spieler ({{ users.values()|selectattr('role','equalto','spieler')|list|length }})</button>
+    </div>
+    <input id="ufilter" placeholder="Nach Name filtern…" autocomplete="off" style="margin:.4rem 0 .8rem">
+
+    <table id="utable">
+      <tr><th>Benutzer</th><th>Rolle</th>{% if is_admin %}<th>Verein</th>{% endif %}<th>Trainer</th><th></th></tr>
+      {% for u, rec in users.items() %}
+      <tr data-role="{{ rec.role }}" data-name="{{ u|lower }}">
+        <td>{{ u }}{% if u == me %} <span class="hint">(du)</span>{% endif %}</td>
+        <td>
+          <form method="post" action="/admin/role" style="margin:0">
             <input type="hidden" name="username" value="{{ u }}">
-            <div class="row">
-              {% for t in trainers %}<label class="ck"><input type="checkbox" name="trainers" value="{{ t }}" {{ 'checked' if t in rtr }}> {{ t }}</label>{% endfor %}
-            </div>
-            <button type="submit" style="margin-top:.4rem">speichern</button>
+            <select name="role" style="width:auto;padding:.35rem" onchange="this.form.submit()">
+              {% for r in roles %}<option value="{{ r }}" {{ 'selected' if rec.role==r }}>{{ r }}</option>{% endfor %}
+            </select>
           </form>
-        </details>
-        {% else %}<span class="hint">—</span>{% endif %}
-      </td>
-      <td style="text-align:right">
-        {% if users|length > 1 %}
-        <form method="post" action="/admin/delete" style="margin:0;display:inline"
-              onsubmit="return confirm('Benutzer {{ u }} löschen?')">
-          <input type="hidden" name="username" value="{{ u }}">
-          <button class="del">löschen</button>
-        </form>
-        {% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-    <tr id="unone" style="display:none"><td colspan="5" class="hint">Keine Treffer.</td></tr>
-  </table>
-  <p class="legend">admin = global, alles · manager = Vereins-Verwaltung (Nutzer/Spiele im eigenen Verein) · trainer = Spiele anlegen/analysieren, eigene + freigegebene · spieler = freigegebene Spiele ansehen + eigene Highlights/Skizzen</p>
+        </td>
+        {% if is_admin %}<td class="hint">{{ vereine.get(rec.verein, {}).get('name', '—') }}</td>{% endif %}
+        <td>
+          {% if rec.role == 'spieler' %}
+          {% set rtr = rec.get('trainers') or ([rec.get('trainer')] if rec.get('trainer') else []) %}
+          <details class="trsel">
+            <summary>{{ rtr|join(', ') if rtr else '—' }}</summary>
+            <form method="post" action="/admin/trainer" style="margin:.3rem 0 0">
+              <input type="hidden" name="username" value="{{ u }}">
+              <div class="row">
+                {% for t in trainers %}<label class="ck"><input type="checkbox" name="trainers" value="{{ t }}" {{ 'checked' if t in rtr }}> {{ t }}</label>{% endfor %}
+              </div>
+              <button type="submit" style="margin-top:.4rem">speichern</button>
+            </form>
+          </details>
+          {% else %}<span class="hint">—</span>{% endif %}
+        </td>
+        <td style="text-align:right">
+          {% if users|length > 1 %}
+          <form method="post" action="/admin/delete" style="margin:0;display:inline"
+                onsubmit="return confirm('Benutzer {{ u }} löschen?')">
+            <input type="hidden" name="username" value="{{ u }}">
+            <button class="del">löschen</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      <tr id="unone" style="display:none"><td colspan="5" class="hint">Keine Treffer.</td></tr>
+    </table>
+    <p class="legend">admin = global, alles · manager = Vereins-Verwaltung (Nutzer/Spiele im eigenen Verein) · trainer = Spiele anlegen/analysieren, eigene + freigegebene · spieler = freigegebene Spiele ansehen + eigene Highlights/Skizzen</p>
 
+    <details class="sec"><summary>Neuen Benutzer anlegen</summary>
+    <form class="box" method="post" action="/admin/add">
+      <label class="f">Benutzername</label>
+      <input name="username" required autocomplete="off">
+      <label class="f" style="margin-top:.6rem">Passwort (mind. 6 Zeichen)</label>
+      <input type="password" name="password" required autocomplete="new-password">
+      <label class="f" style="margin-top:.6rem">Rolle</label>
+      <select name="role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r=='spieler' }}>{{ r }}</option>{% endfor %}</select>
+      {% if is_admin %}
+      <label class="f" style="margin-top:.6rem">Verein</label>
+      <select name="verein">{% for vid, v in vereine.items() %}<option value="{{ vid }}" {{ 'selected' if vid==my_verein }}>{{ v.name }}</option>{% endfor %}</select>
+      {% endif %}
+      <label class="f" style="margin-top:.6rem">Trainer (nur für Rolle „spieler", mehrere möglich)</label>
+      <div class="row">{% for t in trainers %}<label class="ck"><input type="checkbox" name="trainers" value="{{ t }}"> {{ t }}</label>{% endfor %}</div>
+      <button type="submit" style="margin-top:.9rem">Anlegen</button>
+    </form></details>
+  </section>
+
+  <!-- ── Vereine / Manager ────────────────────────────────────────────────── -->
   {% macro brand_editor(vid, v) %}
     <form method="post" action="/verein/logo" enctype="multipart/form-data" class="row" style="gap:.5rem;align-items:center;flex-wrap:wrap">
       <input type="hidden" name="id" value="{{ vid }}">
@@ -92,91 +130,143 @@
     </form>
   {% endmacro %}
 
-  <details class="sec"><summary>{% if is_admin %}Vereine{% else %}Mein Verein — {{ my_v.get('name', '—') }}{% endif %}</summary>
+  <section class="apane" data-pane="vereine">
   {% if is_admin %}
-  {% for vid, v in vereine.items() %}
-  <div class="box" style="margin-bottom:.8rem">
-    <form method="post" action="/verein/rename" class="row" style="margin:0 0 .3rem;gap:.4rem">
-      <input type="hidden" name="id" value="{{ vid }}">
-      <input name="name" value="{{ v.name }}" style="flex:1"><button type="submit">umbenennen</button>
+    {% for vid, v in vereine.items() %}
+    <div class="box" style="margin-bottom:.8rem">
+      <form method="post" action="/verein/rename" class="row" style="margin:0 0 .3rem;gap:.4rem">
+        <input type="hidden" name="id" value="{{ vid }}">
+        <input name="name" value="{{ v.name }}" style="flex:1"><button type="submit">umbenennen</button>
+      </form>
+      {{ brand_editor(vid, v) }}
+    </div>
+    {% endfor %}
+    <form class="box" method="post" action="/verein/add">
+      <label class="f">Neuen Verein anlegen</label>
+      <div class="row" style="gap:.5rem"><input name="name" required placeholder="Vereinsname" style="flex:1"><button type="submit">anlegen</button></div>
     </form>
-    {{ brand_editor(vid, v) }}
-  </div>
-  {% endfor %}
-  <form class="box" method="post" action="/verein/add">
-    <label class="f">Neuen Verein anlegen</label>
-    <div class="row" style="gap:.5rem"><input name="name" required placeholder="Vereinsname" style="flex:1"><button type="submit">anlegen</button></div>
-  </form>
+    <p class="hint">Manager werden als Benutzer mit der Rolle „manager" angelegt (Reiter Benutzer) und dort einem Verein zugeordnet.</p>
   {% else %}
-  <div class="box">{{ brand_editor(my_verein, my_v) }}</div>
+    <div class="box">{{ brand_editor(my_verein, my_v) }}</div>
   {% endif %}
-  </details>
+  </section>
 
-  <script>
-    (function(){
-      const rows=[...document.querySelectorAll("#utable tr[data-role]")];
-      const tabs=[...document.querySelectorAll(".ut")], none=document.getElementById("unone");
-      const fin=document.getElementById("ufilter");
-      let role="";
-      function apply(){
-        const q=(fin.value||"").trim().toLowerCase(); let shown=0;
-        rows.forEach(r=>{
-          const ok=(!role||r.dataset.role===role)&&(!q||r.dataset.name.includes(q));
-          r.style.display=ok?"":"none"; if(ok) shown++;
-        });
-        none.style.display=shown?"none":"";
-      }
-      tabs.forEach(b=>b.onclick=()=>{ role=b.dataset.role;
-        tabs.forEach(x=>x.classList.toggle("on",x===b)); apply(); });
-      fin.addEventListener("input",apply);
-    })();
-  </script>
-
-  <details class="sec"><summary>Neuen Benutzer anlegen</summary>
-  <form class="box" method="post" action="/admin/add">
-    <label class="f">Benutzername</label>
-    <input name="username" required autocomplete="off">
-    <label class="f" style="margin-top:.6rem">Passwort (mind. 6 Zeichen)</label>
-    <input type="password" name="password" required autocomplete="new-password">
-    <label class="f" style="margin-top:.6rem">Rolle</label>
-    <select name="role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r=='spieler' }}>{{ r }}</option>{% endfor %}</select>
-    {% if is_admin %}
-    <label class="f" style="margin-top:.6rem">Verein</label>
-    <select name="verein">{% for vid, v in vereine.items() %}<option value="{{ vid }}" {{ 'selected' if vid==my_verein }}>{{ v.name }}</option>{% endfor %}</select>
-    {% endif %}
-    <label class="f" style="margin-top:.6rem">Trainer (nur für Rolle „spieler", mehrere möglich)</label>
-    <div class="row">{% for t in trainers %}<label class="ck"><input type="checkbox" name="trainers" value="{{ t }}"> {{ t }}</label>{% endfor %}</div>
-    <button type="submit" style="margin-top:.9rem">Anlegen</button>
-  </form></details>
-
+  <!-- ── Einstellungen (nur Admin) ────────────────────────────────────────── -->
   {% if is_admin %}
-  <details class="sec"><summary>Qualitätsstufen / YOLO-Modelle</summary>
-  <p class="hint">Bestimmt, welches Modell, welche Inferenzauflösung und welchen Frame-Abstand
-    die Auswahl „schnell/normal/gründlich" beim Analysieren verwendet. Modell aus der Liste wählen
-    oder einen eigenen Pfad im Container eintragen.</p>
-  <datalist id="yolo_models">{% for mdl in yolo_models %}<option value="{{ mdl }}">{% endfor %}</datalist>
-  <form class="box" method="post" action="/admin/presets">
-    <table>
-      <tr><th>Stufe</th><th>Modell</th><th>Auflösung</th><th>jeder N-te Frame</th></tr>
-      {% for k in preset_keys %}
-      <tr>
-        <td><b>{{ preset_labels[k] }}</b></td>
-        <td><input name="{{ k }}_model" value="{{ presets[k].model }}" list="yolo_models" autocomplete="off" style="width:100%"></td>
-        <td><input type="number" name="{{ k }}_imgsz" value="{{ presets[k].imgsz }}" min="320" step="32" style="width:6rem"></td>
-        <td><input type="number" name="{{ k }}_fps_step" value="{{ presets[k].fps_step }}" min="1" style="width:5rem"></td>
-      </tr>
-      {% endfor %}
-    </table>
-    <button type="submit" style="margin-top:.9rem">Speichern</button>
-  </form></details>
+  <section class="apane" data-pane="einstellungen">
+    <details class="sec"><summary>Qualitätsstufen / YOLO-Modelle</summary>
+    <p class="hint">Bestimmt, welches Modell, welche Inferenzauflösung und welchen Frame-Abstand
+      die Auswahl „schnell/normal/gründlich" beim Analysieren verwendet. Modell aus der Liste wählen
+      oder einen eigenen Pfad im Container eintragen.</p>
+    <datalist id="yolo_models">{% for mdl in yolo_models %}<option value="{{ mdl }}">{% endfor %}</datalist>
+    <form class="box" method="post" action="/admin/presets">
+      <table>
+        <tr><th>Stufe</th><th>Modell</th><th>Auflösung</th><th>jeder N-te Frame</th></tr>
+        {% for k in preset_keys %}
+        <tr>
+          <td><b>{{ preset_labels[k] }}</b></td>
+          <td><input name="{{ k }}_model" value="{{ presets[k].model }}" list="yolo_models" autocomplete="off" style="width:100%"></td>
+          <td><input type="number" name="{{ k }}_imgsz" value="{{ presets[k].imgsz }}" min="320" step="32" style="width:6rem"></td>
+          <td><input type="number" name="{{ k }}_fps_step" value="{{ presets[k].fps_step }}" min="1" style="width:5rem"></td>
+        </tr>
+        {% endfor %}
+      </table>
+      <button type="submit" style="margin-top:.9rem">Speichern</button>
+    </form></details>
+
+    <details class="sec"><summary>Detektions-Qualität</summary>
+    <p class="hint">Wie gut Ball und Spieler je Analyse gefunden wurden — Grundlage für die
+      Entscheidung, ob ein YOLO-Fine-Tuning bzw. ein Ball-Labeling-Loop lohnt. Eine Analyse
+      wählen, dann wird sie durchgerechnet (kann je nach Länge ein paar Sekunden dauern).</p>
+    <ul id="detList" class="hint" style="list-style:none;padding:0">lädt…</ul>
+    <div id="detOut"></div>
+    </details>
+  </section>
   {% endif %}
 
-  <details class="sec"><summary>Eigenes Passwort ändern</summary>
-  <form class="box" method="post" action="/admin/password">
-    <label class="f">Neues Passwort (mind. 6 Zeichen)</label>
-    <input type="password" name="password" required autocomplete="new-password">
-    <button type="submit" style="margin-top:.9rem">Passwort ändern</button>
-  </form></details>
+  <!-- ── Eigenes Profil ───────────────────────────────────────────────────── -->
+  <section class="apane" data-pane="profil">
+    <form class="box" method="post" action="/admin/password">
+      <label class="f">Neues Passwort (mind. 6 Zeichen)</label>
+      <input type="password" name="password" required autocomplete="new-password">
+      <button type="submit" style="margin-top:.9rem">Passwort ändern</button>
+    </form>
+  </section>
 </div>
+
+<script>
+  // Haupt-Reiter
+  (function(){
+    const tabs=[...document.querySelectorAll(".atab")], panes=[...document.querySelectorAll(".apane")];
+    let detLoaded=false;
+    tabs.forEach(b=>b.onclick=()=>{
+      const p=b.dataset.pane;
+      tabs.forEach(x=>x.classList.toggle("on",x===b));
+      panes.forEach(x=>x.classList.toggle("on",x.dataset.pane===p));
+      if(p==="einstellungen" && !detLoaded){ detLoaded=true; loadDet(); }
+    });
+  })();
+
+  // Benutzer-Filter
+  (function(){
+    const rows=[...document.querySelectorAll("#utable tr[data-role]")];
+    const tabs=[...document.querySelectorAll(".ut")], none=document.getElementById("unone");
+    const fin=document.getElementById("ufilter");
+    let role="";
+    function apply(){
+      const q=(fin.value||"").trim().toLowerCase(); let shown=0;
+      rows.forEach(r=>{
+        const ok=(!role||r.dataset.role===role)&&(!q||r.dataset.name.includes(q));
+        r.style.display=ok?"":"none"; if(ok) shown++;
+      });
+      none.style.display=shown?"none":"";
+    }
+    tabs.forEach(b=>b.onclick=()=>{ role=b.dataset.role;
+      tabs.forEach(x=>x.classList.toggle("on",x===b)); apply(); });
+    fin.addEventListener("input",apply);
+  })();
+
+  // Detektions-Qualität (lazy)
+  function cls(v,good,warn){ return v>=good?"good":(v>=warn?"warn":"bad"); }
+  async function loadDet(){
+    const list=document.getElementById("detList"); if(!list) return;
+    try{
+      const d=await (await fetch("/admin/detection")).json();
+      if(!d.rows.length){ list.innerHTML="<li>Keine Analysen mit Tracking-Daten gefunden.</li>"; return; }
+      list.innerHTML="";
+      d.rows.forEach(r=>{
+        const li=document.createElement("li");
+        li.style.padding=".4rem .2rem"; li.style.borderBottom="1px solid var(--border)";
+        li.innerHTML="<b>"+r.match+"</b> — "+r.analysis+" <span class='hint'>("+r.preset+", "
+          +r.halves+" Datei"+(r.halves>1?"en":"")+")</span>";
+        li.onclick=()=>runDet(r.jid,li);
+        list.appendChild(li);
+      });
+    }catch(e){ list.innerHTML="<li class='bad'>Fehler beim Laden.</li>"; }
+  }
+  async function runDet(jid,li){
+    const out=document.getElementById("detOut");
+    out.innerHTML="<p class='hint'>rechne…</p>";
+    try{
+      const d=await (await fetch("/admin/detection/"+jid)).json();
+      let h="<div class='box'><h3 style='margin:.2rem 0'>"+d.match+" — "+d.analysis+"</h3>";
+      h+="<div><span class='metric'>Ball gesamt<br><b class='"+cls(d.ball_pct,90,75)+"'>"+d.ball_pct+" %</b></span>";
+      h+="<span class='metric'>erwartete Spieler<br><b>~"+d.expect+"</b></span>";
+      h+="<span class='metric'>Ball-Auslassungen<br><b>"+d.miss_frames+"</b> Frames</span></div>";
+      h+="<p class='hint'>Die "+d.miss_frames+" ballfreien Frames sind als Kandidaten-Pool fürs spätere "
+        +"reCAPTCHA-Labeling gespeichert (…_ballmiss.txt).</p>";
+      h+="<table><tr><th>Datei</th><th>Ball %</th><th>längste Lücke</th><th>Spieler Med/10%/Max</th>"
+        +"<th>dünne Frames</th><th>unklar</th></tr>";
+      d.halves.forEach(x=>{
+        const gap=x.gap_frames+(x.gap_s!=null?" ("+x.gap_s+"s)":"");
+        const unk=(x.unknown_pct!=null)?x.unknown_pct+" %":"—";
+        h+="<tr><td>"+x.file+"</td><td class='"+cls(x.ball_pct,90,75)+"'>"+x.ball_pct+"</td><td>"+gap
+          +"</td><td>"+x.p_median+" / "+x.p_p10+" / "+x.p_max+"</td><td>"+x.thin_pct+" %</td><td>"+unk+"</td></tr>";
+      });
+      h+="</table></div>";
+      out.innerHTML=h;
+    }catch(e){ out.innerHTML="<p class='bad'>Fehler bei der Auswertung.</p>"; }
+  }
+</script>
 </body>
 </html>
