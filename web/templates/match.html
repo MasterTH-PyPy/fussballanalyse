@@ -310,11 +310,19 @@
   const HLADD="/match/{{ m.id }}/hl/add", HLDEL="/match/{{ m.id }}/hl/del";
   let myHl={{ my_hl | tojson }};
 
+  let recent=[];                                   // in dieser Sitzung gesetzte Marker, neueste zuerst
+  const keyOf=h=>h.type+"@"+(+h.t).toFixed(2);
   function renderMyHl(){
     const ul=document.getElementById("myhl"), empty=document.getElementById("myhl_empty");
     if(!ul) return;
+    // Standard: nach Zeit (Start->Ende). Frisch gesetzte dieser Sitzung aber oben, neueste zuerst.
+    const list=myHl.slice().sort((a,b)=>{
+      const ia=recent.indexOf(keyOf(a)), ib=recent.indexOf(keyOf(b));
+      if(ia!==-1||ib!==-1){ if(ia===-1)return 1; if(ib===-1)return -1; return ia-ib; }
+      return a.t-b.t;
+    });
     ul.innerHTML=""; empty.style.display = myHl.length ? "none" : "block";
-    myHl.forEach(h=>{
+    list.forEach(h=>{
       const li=document.createElement("li"); li.dataset.t=h.t;
       li.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:.5rem;"
         +"border:1px solid var(--border);border-radius:8px;padding:.45rem .6rem;margin:.35rem 0;"
@@ -341,9 +349,12 @@
     const fd=new FormData(); fd.append("type",type); fd.append("t",t.toFixed(2)); fd.append("ajax","1");
     if(note&&note.trim()) fd.append("note",note.trim());
     if(btn){ btn.classList.add("ok"); setTimeout(()=>btn.classList.remove("ok"),450); }
+    const addedKey=type+"@"+t.toFixed(2);
     const r=await fetch(HLADD,{method:"POST",body:fd});
-    if(r.ok){ myHl=(await r.json()).hl; renderMyHl();
-      const ul=document.getElementById("myhl"); if(ul) ul.scrollTop=ul.scrollHeight; }
+    if(r.ok){ myHl=(await r.json()).hl;
+      recent=recent.filter(k=>k!==addedKey); recent.unshift(addedKey);   // neueste nach oben
+      renderMyHl();
+      const ul=document.getElementById("myhl"); if(ul) ul.scrollTop=0; } // neueste ist oben
   }
   const noteRow=document.getElementById("noteRow"), noteInput=document.getElementById("noteInput");
   const noteAdd=document.getElementById("noteAdd");
