@@ -39,7 +39,7 @@
     <button type="button" id="clear">leeren</button>
     <button type="button" id="save">speichern</button>
     {% endif %}
-    <a class="btn" href="{{ ('/job/' ~ job) if job else ('/match/' ~ m.id) }}">{{ 'fertig' if can_edit else 'zurück' }}</a>
+    <a class="btn" href="{{ ('/job/' ~ job) if job else ('/match/' ~ m.id) }}?tab=skizzen{% if sid %}&sk={{ sid|urlencode }}{% endif %}&t={{ '%.2f'|format(t) }}">{{ 'fertig' if can_edit else 'zurück' }}</a>
     <span class="hint" id="hint" style="margin-left:auto">
       {% if can_edit %}Bei {{ '%02d:%02d'|format((t//60)|int, (t%60)|int) }} — malen und speichern.{% else %}Skizze ansehen{% endif %}
     </span>
