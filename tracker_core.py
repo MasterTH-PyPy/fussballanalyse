@@ -74,6 +74,13 @@ class Config:
     precision: str = "fp16"          # fp16 | int8 | fp32  (betrifft nur den OpenVINO-Export)
     tracker: str = "bytetrack.yaml"  # oder botsort.yaml (BoT-SORT, stabiler bei Verdeckung)
 
+    # Optionales Ball-Spezialmodell: zweiter Inferenz-Pass NUR für den Ball.
+    # Leer = aus (altes Verhalten, Ball kommt aus dem Hauptmodell). Pfad zu einem
+    # .pt oder OpenVINO-Verzeichnis. Per Env BALL_MODEL setzbar, damit die Web-App
+    # es ohne Code-Änderung übernimmt.
+    ball_model: str = os.environ.get("BALL_MODEL", "")
+    ball_conf: float = float(os.environ.get("BALL_CONF", "0.15"))  # Ball ist schwer -> niedriger
+
     # Ablauf
     fps_step: int = 1                # jeden N-ten Frame verarbeiten
     warmup: int = 10                 # Aufwärmframes, zählen nicht in den Benchmark
@@ -389,6 +396,12 @@ def run(video: str, model_pt: str, cfg: Config,
 
     model = load_tracker_model(model_pt, cfg)
 
+    # Optionales Ball-Spezialmodell (zweiter Pass nur für den Ball)
+    ball_model = None
+    if cfg.ball_model:
+        print(f"[Modell] Ball-Spezialmodell aktiv: {cfg.ball_model} (conf {cfg.ball_conf})")
+        ball_model = load_tracker_model(cfg.ball_model, cfg)
+
     cap = open_capture(video, decode_backend)
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -464,6 +477,11 @@ def run(video: str, model_pt: str, cfg: Config,
     if cfg.backend == "cuda" and cfg.precision == "fp16":
         track_kwargs["half"] = True
 
+    ball_kwargs = dict(device=cfg.device, imgsz=cfg.imgsz,
+                       conf=cfg.ball_conf, iou=cfg.iou, verbose=False)
+    if cfg.backend == "cuda" and cfg.precision == "fp16":
+        ball_kwargs["half"] = True
+
     while frame_no <= end_f:
         if max_frames and n_proc >= max_frames + cfg.warmup:
             break
@@ -506,6 +524,17 @@ def run(video: str, model_pt: str, cfg: Config,
                     persons.append((x1, y1, x2, y2, int(tid), float(cf)))
                 elif cl == cfg.ball_class and (ball is None or cf > ball[4]):
                     ball = (x1, y1, x2, y2, float(cf))
+
+        # Ball vom Spezialmodell holen: überschreibt den Ball des Hauptmodells, wenn es
+        # einen findet; findet es nichts, bleibt der Ball des Hauptmodells als Fallback.
+        if ball_model is not None:
+            bres = ball_model.predict(frame, **ball_kwargs)[0]
+            if bres.boxes is not None and len(bres.boxes) > 0:
+                bx = bres.boxes.xyxy.cpu().numpy().astype(int)
+                bcf = bres.boxes.conf.cpu().numpy()
+                j = int(bcf.argmax())
+                x1b, y1b, x2b, y2b = bx[j]
+                ball = (int(x1b), int(y1b), int(x2b), int(y2b), float(bcf[j]))
 
         # Analyse-Zeile schreiben: Ballmittelpunkt + Spieler (ID, Fußpunkt) + Trikotfarbe
         if out_f is not None:
@@ -599,6 +628,10 @@ def build_parser():
     p.add_argument("--precision", default="fp16", choices=["fp16", "int8", "fp32"])
     p.add_argument("--imgsz", type=int, default=1280)
     p.add_argument("--conf", type=float, default=0.30)
+    p.add_argument("--ball-model", default=None,
+                   help="optionales Ball-Spezialmodell (.pt oder OpenVINO-Verzeichnis); leer = aus")
+    p.add_argument("--ball-conf", type=float, default=None,
+                   help="Konfidenzschwelle fuers Ball-Spezialmodell (Default 0.15)")
     p.add_argument("--tracker", default="bytetrack.yaml",
                    help="bytetrack.yaml | botsort.yaml")
     p.add_argument("--fps-step", type=int, default=1, help="jeden N-ten Frame")
@@ -636,6 +669,10 @@ def main():
         conf=args.conf, imgsz=args.imgsz,
         precision=args.precision, tracker=args.tracker, fps_step=max(1, args.fps_step),
     )
+    if args.ball_model is not None:
+        cfg.ball_model = args.ball_model
+    if args.ball_conf is not None:
+        cfg.ball_conf = args.ball_conf
     # Multi-GPU-Pinning für OpenVINO: nur die gewählte Intel-GPU für diesen Prozess sichtbar machen
     if cfg.backend == "openvino" and cfg.gpu_id and not cfg.device:
         os.environ["ONEAPI_DEVICE_SELECTOR"] = f"level_zero:{cfg.gpu_id}"
