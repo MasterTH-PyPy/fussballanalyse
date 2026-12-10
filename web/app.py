@@ -2920,7 +2920,8 @@ def api_job(jid):
     # manuell gesetzte Marker des Spiels (eigene + ggf. fremde) mit in die Analyse ziehen
     mm = matches.get(job.get("match_id")) or {}
     me, owner = cur(), mm.get("owner")
-    can_e = is_admin() or me == owner
+    # Trainer/Manager/Admin sehen alle Marker; Spieler nur die eigenen
+    can_e = can_analyze() or me == owner
     user_hl = []
     for u, lst in (mm.get("user_highlights") or {}).items():
         if u != me and not can_e:
