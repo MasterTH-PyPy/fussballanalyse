@@ -2,6 +2,7 @@
 :root{
   --bg:#0e1116; --surface:#161b22; --surface2:#1c232c; --border:#2a313b;
   --text:#e6e9ed; --muted:#8b94a0; --accent:#22c55e; --accent2:#16a34a;
+  --btn-off-text:#fff; --btn-on-text:#06240f;   /* Schrift auf normalen / aktiven Buttons */
   --blue:#5aa9ff; --danger:#ef4444; --radius:12px;
   color-scheme:dark;
 }
@@ -43,7 +44,7 @@ input[type=number]{width:5rem}
 
 /* Buttons */
 button{font:inherit;cursor:pointer;border:0;border-radius:9px;padding:.62rem 1.15rem;font-weight:600;
-  background:var(--accent2);color:#fff;transition:background .15s,transform .05s}
+  background:var(--accent2);color:var(--btn-off-text);transition:background .15s,transform .05s}
 button:hover{background:var(--accent)} button:active{transform:translateY(1px)}
 button:disabled{opacity:.5;cursor:default}
 .del{background:transparent;color:#ff9a9a;border:1px solid #5a2a2a;padding:.32rem .6rem;font-weight:500}
@@ -146,17 +147,17 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 /* Reiter (Admin-User, Highlight-Filter) */
 .utabs{display:flex;flex-wrap:wrap;gap:.4rem;margin:.4rem 0}
 .ut{padding:.4rem .75rem}
-.ut.on{background:var(--accent);color:#06240f;border-color:var(--accent);font-weight:700}
+.ut.on{background:var(--accent);color:var(--btn-on-text);border-color:var(--accent);font-weight:700}
 .htabs{display:flex;gap:.3rem;margin-bottom:.6rem}
 .htab{flex:1;padding:.45rem .3rem;font-size:.92rem}
-.htab.on{background:var(--accent);color:#06240f;border-color:var(--accent);font-weight:700}
+.htab.on{background:var(--accent);color:var(--btn-on-text);border-color:var(--accent);font-weight:700}
 .trsel summary{cursor:pointer;padding:.25rem .4rem;border:1px solid var(--border);border-radius:7px;display:inline-block}
 .trsel[open] summary{margin-bottom:.3rem}
 .teamrows{display:flex;flex-direction:column;gap:.5rem;margin:.5rem 0}
 .trow{display:flex;align-items:center;gap:.7rem}
 .trow input[type=color]{width:48px;height:34px;padding:0;border:1px solid var(--border);border-radius:8px;background:none;cursor:pointer}
 .pipette{padding:.4rem .7rem}
-.pipette.on{background:var(--accent);color:#06240f;border-color:var(--accent);font-weight:700}
+.pipette.on{background:var(--accent);color:var(--btn-on-text);border-color:var(--accent);font-weight:700}
 #pickcanvas{display:none;max-width:100%;max-height:60vh;width:auto;height:auto;border-radius:10px;
   cursor:crosshair;border:1px solid var(--border);margin-top:.3rem}
 .cswatch{width:26px;height:18px;border-radius:5px;border:1px solid var(--border);display:inline-block}
@@ -166,13 +167,13 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 /* Schnell-Buttons zum Markieren */
 .quickhl{display:flex;flex-wrap:wrap;gap:.5rem;margin:.4rem 0}
 .quickhl .qh{padding:.55rem .8rem;font-size:.95rem;border-radius:9px;cursor:pointer}
-.quickhl .qh.goal{font-weight:700;background:var(--accent);color:#06240f;border-color:var(--accent)}
+.quickhl .qh.goal{font-weight:700;background:var(--accent);color:var(--btn-on-text);border-color:var(--accent)}
 .quickhl .qh.ok{outline:2px solid var(--accent);transform:scale(.97)}
 
 /* Playback-Tempo */
 .speed{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin:.4rem 0}
 .speed button{padding:.35rem .65rem}
-.speed button.on{background:var(--accent);color:#06240f;border-color:var(--accent);font-weight:700}
+.speed button.on{background:var(--accent);color:var(--btn-on-text);border-color:var(--accent);font-weight:700}
 .err{color:#ffb4b4;background:#2a1414;border:1px solid #5a2a2a;padding:.8rem;border-radius:9px}
 
 /* Match-Viewer: normal gestapelt (Video oben, Highlight-Editor darunter) */

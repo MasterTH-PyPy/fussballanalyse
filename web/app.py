@@ -1464,6 +1464,8 @@ def verein_style():
         v[vid]["accent"] = _hexval(request.form.get("accent"))
         v[vid]["accent2"] = _hexval(request.form.get("accent2"))
         v[vid]["text"] = _hexval(request.form.get("text"))
+        v[vid]["btn_on"] = _hexval(request.form.get("btn_on"))
+        v[vid]["btn_off"] = _hexval(request.form.get("btn_off"))
         sp = request.form.get("sport", "")
         if sp in SPORTS:
             v[vid]["sport"] = sp
@@ -1585,7 +1587,8 @@ def branding_css():
     v = load_vereine().get(active_vid()) or {}
     out = []
     a, a2, tx = v.get("accent"), v.get("accent2"), v.get("text")
-    if a or a2 or tx:
+    bon, boff = v.get("btn_on"), v.get("btn_off")
+    if a or a2 or tx or bon or boff:
         decl = []
         if a:
             decl.append(f"--accent:{a}")
@@ -1593,6 +1596,10 @@ def branding_css():
             decl.append(f"--accent2:{a2}")
         if tx:
             decl.append(f"--text:{tx}")
+        if bon:
+            decl.append(f"--btn-on-text:{bon}")
+        if boff:
+            decl.append(f"--btn-off-text:{boff}")
         out.append(":root{ " + "; ".join(decl) + "; }")
     if v.get("css"):
         out.append(v["css"])

@@ -159,7 +159,15 @@
         <label class="row" style="gap:.4rem;align-items:center;margin:0">Schrift
           <input type="color" name="text" id="txt_{{ vid }}" value="{{ v.text or '#e6e9ed' }}" style="width:46px;height:34px;padding:2px">
         </label>
+        <label class="row" style="gap:.4rem;align-items:center;margin:0">Button-Schrift aktiv
+          <input type="color" name="btn_on" id="bon_{{ vid }}" value="{{ v.btn_on or '#06240f' }}" style="width:46px;height:34px;padding:2px">
+        </label>
+        <label class="row" style="gap:.4rem;align-items:center;margin:0">Button-Schrift inaktiv
+          <input type="color" name="btn_off" id="boff_{{ vid }}" value="{{ v.btn_off or '#ffffff' }}" style="width:46px;height:34px;padding:2px">
+        </label>
         <span id="prev_{{ vid }}" style="padding:.35rem .9rem;border-radius:8px;background:{{ v.accent or '#22c55e' }};color:{{ v.text or '#ffffff' }}">Beispiel</span>
+        <span id="bonp_{{ vid }}" style="padding:.35rem .9rem;border-radius:8px;font-weight:700;background:{{ v.accent or '#22c55e' }};color:{{ v.btn_on or '#06240f' }}">Aktiv</span>
+        <span id="boffp_{{ vid }}" style="padding:.35rem .9rem;border-radius:8px;font-weight:600;background:{{ v.accent2 or '#16a34a' }};color:{{ v.btn_off or '#ffffff' }}">Inaktiv</span>
       </div>
 
       <div class="row" style="gap:.5rem;align-items:center;margin-top:.6rem;flex-wrap:wrap">
@@ -390,12 +398,15 @@
   })();
 
   // Farb-Picker: Vorschau + Vorschlag aus Vereins-URL
-  function updatePrev(vid){ const p=document.getElementById("prev_"+vid),
-    a=document.getElementById("acc_"+vid), t=document.getElementById("txt_"+vid);
-    if(p&&a){ p.style.background=a.value; if(t) p.style.color=t.value; } }
+  function updatePrev(vid){ const g=id=>document.getElementById(id+"_"+vid),
+    p=g("prev"), a=g("acc"), a2=g("acc2"), t=g("txt"),
+    bon=g("bon"), boff=g("boff"), bonp=g("bonp"), boffp=g("boffp");
+    if(p&&a){ p.style.background=a.value; if(t) p.style.color=t.value; }
+    if(bonp&&a){ bonp.style.background=a.value; if(bon) bonp.style.color=bon.value; }
+    if(boffp){ if(a2) boffp.style.background=a2.value; if(boff) boffp.style.color=boff.value; } }
   document.addEventListener("input",(e)=>{ const id=e.target&&e.target.id||"";
-    if(id.indexOf("acc_")===0) updatePrev(id.slice(4));
-    else if(id.indexOf("txt_")===0) updatePrev(id.slice(4)); });
+    const pre=["acc_","acc2_","txt_","bon_","boff_"].find(x=>id.indexOf(x)===0);
+    if(pre) updatePrev(id.slice(pre.length)); });
   function setAccent(vid,a,a2,tx){ const e1=document.getElementById("acc_"+vid),
     e2=document.getElementById("acc2_"+vid), e3=document.getElementById("txt_"+vid);
     if(e1&&a) e1.value=a; if(e2&&a2) e2.value=a2; if(e3&&tx) e3.value=tx; updatePrev(vid); }
