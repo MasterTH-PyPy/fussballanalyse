@@ -340,7 +340,7 @@ def _migrate_old_groups(old):
     # lose Spieler->Trainer-Zuordnungen (altes 'trainers'/'trainer'-Feld) -> Auto-Gruppen
     auto = {}
     for pname, rec in load_users().items():
-        if rec.get("role") != "spieler":
+        if not _rec_has(rec, "spieler"):
             continue
         tf = rec.get("trainers")
         trs = tf if isinstance(tf, list) else ([rec["trainer"]] if rec.get("trainer") else [])
@@ -389,8 +389,9 @@ def my_groups():
     if is_manager():
         vv = verein_of(u)
         return {k: x for k, x in g.items() if x.get("verein") == vv}
-    key = "trainers" if role_of(u) in ("trainer", "analyst") else "players"
-    return {k: x for k, x in g.items() if u in (x.get(key) or [])}
+    # Trainer UND Spieler möglich: Gruppen, in denen man Trainer- oder Spieler-Mitglied ist
+    return {k: x for k, x in g.items()
+            if u in (x.get("trainers") or []) or u in (x.get("players") or [])}
 
 
 def group_can_manage(g):
@@ -433,28 +434,50 @@ def controllable_players(user):
 
 def all_players():
     u = load_users()
-    return sorted(n for n, rec in u.items() if rec.get("role") == "spieler")
+    return sorted(n for n, rec in u.items() if _rec_has(rec, "spieler"))
 
 
 def trainers():
     u = load_users()
-    return sorted(n for n, rec in u.items() if rec.get("role") in ("admin", "trainer"))
+    return sorted(n for n, rec in u.items() if _rec_has(rec, "admin") or _rec_has(rec, "trainer"))
 
 
 def cur():
     return session.get("user")
 
 
+def _rec_roles(rec):
+    """Rollen eines Nutzer-Datensatzes als Liste (Alt-Feld 'role' = eine Rolle)."""
+    r = rec.get("roles")
+    if isinstance(r, list) and r:
+        return r
+    return [rec["role"]] if rec.get("role") else []
+
+
+def _rec_has(rec, role):
+    return role in _rec_roles(rec)
+
+
+def roles_of(name):
+    return _rec_roles(load_users().get(name) or {}) or ["viewer"]
+
+
+def has_role(name, role):
+    return role in roles_of(name)
+
+
 def role_of(name):
-    return (load_users().get(name) or {}).get("role", "viewer")
+    """Primäre (erste) Rolle – für Anzeige/Abwärtskompatibilität."""
+    r = roles_of(name)
+    return r[0] if r else "viewer"
 
 
 def is_admin():
-    return role_of(cur()) == "admin"
+    return "admin" in roles_of(cur())
 
 
 def is_manager():
-    return role_of(cur()) == "manager"
+    return "manager" in roles_of(cur())
 
 
 def same_verein(obj):
@@ -465,7 +488,7 @@ def same_verein(obj):
 
 
 def can_analyze():
-    return role_of(cur()) in ("admin", "manager", "trainer", "analyst")  # analyst = Alt-Rolle
+    return bool({"admin", "manager", "trainer", "analyst"} & set(roles_of(cur())))
 
 
 def _in_shared_group(obj, user):
@@ -493,7 +516,7 @@ def can_manage(m):
     Gruppe) freigegeben wurde."""
     return (is_admin() or (is_manager() and same_verein(m))
             or cur() == m.get("owner")
-            or (role_of(cur()) in ("trainer",)
+            or (has_role(cur(), "trainer")
                 and (cur() in (m.get("shared") or []) or _in_shared_group(m, cur()))))
 
 
@@ -528,7 +551,7 @@ def manageable_users():
     if is_manager():
         mv = verein_of(cur())
         return {n: r for n, r in u.items()
-                if r.get("verein") == mv and r.get("role") != "admin"}
+                if r.get("verein") == mv and not _rec_has(r, "admin")}
     return {}
 
 
@@ -538,25 +561,25 @@ def can_manage_user(name):
     if not is_manager():
         return False
     r = load_users().get(name) or {}
-    return r.get("verein") == verein_of(cur()) and r.get("role") != "admin"
+    return r.get("verein") == verein_of(cur()) and not _rec_has(r, "admin")
 
 
 def trainers_in_verein(vid):
     u = load_users()
     return sorted(n for n, r in u.items()
-                  if r.get("role") in ("admin", "manager", "trainer") and r.get("verein") == vid)
+                  if (_rec_has(r, "admin") or _rec_has(r, "manager") or _rec_has(r, "trainer")) and r.get("verein") == vid)
 
 
 def players_in_verein(vid):
     u = load_users()
     return sorted(n for n, r in u.items()
-                  if r.get("role") == "spieler" and r.get("verein") == vid)
+                  if _rec_has(r, "spieler") and r.get("verein") == vid)
 
 
 def coaches_in_verein(vid):
     u = load_users()
     return sorted(n for n, r in u.items()
-                  if r.get("role") in ("manager", "trainer") and r.get("verein") == vid)
+                  if (_rec_has(r, "manager") or _rec_has(r, "trainer")) and r.get("verein") == vid)
 
 
 # ── Live-Aktivität (in-process; wer ist wo) ───────────────────────────────────
@@ -1119,9 +1142,12 @@ def admin():
     trs = trainers() if is_admin() else trainers_in_verein(mv)
     allv = load_vereine()
     mu = manageable_users()
-    player_groups = {u: groups_of_player(u) for u, r in mu.items() if r.get("role") == "spieler"}
+    user_roles = {u: _rec_roles(r) for u, r in mu.items()}
+    role_counts = {r: sum(1 for rl in user_roles.values() if r in rl) for r in ROLES}
+    player_groups = {u: groups_of_player(u) for u, r in mu.items() if _rec_has(r, "spieler")}
     return render_template("admin.html", users=mu, me=cur(),
                            roles=assignable_roles(), trainers=trs, player_groups=player_groups,
+                           user_roles=user_roles, role_counts=role_counts,
                            vereine=(allv if is_admin() else {}),
                            my_verein=mv, my_v=(allv.get(mv) or {}),
                            is_admin=is_admin(),
@@ -1625,8 +1651,12 @@ def admin_settings():
 @app.route("/admin/add", methods=["POST"])
 def admin_add():
     u, p = request.form.get("username", "").strip(), request.form.get("password", "")
-    role = request.form.get("role", "trainer")
-    if role not in assignable_roles():
+    allowed = set(assignable_roles())
+    roles = [r for r in request.form.getlist("roles") if r in allowed]
+    if not roles:                       # Rückfall: Einzel-Feld 'role'
+        r = request.form.get("role", "trainer")
+        roles = [r] if r in allowed else []
+    if not roles:
         abort(403)
     if is_admin():
         vereine = load_vereine()
@@ -1636,13 +1666,9 @@ def admin_add():
     else:
         vid = verein_of(cur())      # Manager: immer eigener Verein
     users = load_users()
-    if u and len(p) >= 6 and u not in users and role in ROLES and vid:
-        rec = {"hash": generate_password_hash(p), "role": role, "verein": vid}
-        valid_tr = set(trainers_in_verein(vid))
-        trs = [t for t in request.form.getlist("trainers") if t in valid_tr]
-        if role == "spieler" and trs:
-            rec["trainers"] = sorted(trs)
-        users[u] = rec
+    if u and len(p) >= 6 and u not in users and vid:
+        users[u] = {"hash": generate_password_hash(p),
+                    "roles": sorted(set(roles), key=ROLES.index), "verein": vid}
         save_users(users)
     return redirect(url_for("admin"))
 
@@ -1654,7 +1680,7 @@ def admin_trainer():
     if not can_manage_user(u):
         abort(403)
     users = load_users()
-    if u in users and users[u].get("role") == "spieler":
+    if u in users and _rec_has(users[u], "spieler"):
         valid_tr = set(trainers_in_verein(users[u].get("verein")))
         trs = sorted(t for t in request.form.getlist("trainers") if t in valid_tr)
         if trs:
@@ -1668,12 +1694,15 @@ def admin_trainer():
 
 @app.route("/admin/role", methods=["POST"])
 def admin_role():
-    u, role = request.form.get("username", ""), request.form.get("role", "")
-    if not can_manage_user(u) or role not in assignable_roles():
+    u = request.form.get("username", "")
+    if not can_manage_user(u):
         abort(403)
+    allowed = set(assignable_roles())
+    roles = sorted({r for r in request.form.getlist("roles") if r in allowed}, key=ROLES.index)
     users = load_users()
-    if u in users and role in ROLES:
-        users[u]["role"] = role
+    if u in users and roles:
+        users[u]["roles"] = roles
+        users[u].pop("role", None)      # Alt-Feld entfernen, 'roles' ist maßgeblich
         save_users(users)
     return redirect(url_for("admin"))
 
@@ -1767,7 +1796,7 @@ def group_new():
     if name and vid in load_vereine():
         g = load_groups()
         # Trainer, der anlegt, ist automatisch Trainer-Mitglied
-        trs = [cur()] if role_of(cur()) in ("trainer", "analyst") else []
+        trs = [cur()] if (has_role(cur(), "trainer") or has_role(cur(), "analyst")) else []
         g[uuid.uuid4().hex[:12]] = {"verein": vid, "name": name, "players": [], "trainers": trs}
         save_groups(g)
     return redirect(url_for("team"))

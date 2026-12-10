@@ -53,29 +53,34 @@
       <span class="hint">Spieler Trainern zuordnen, Gruppen anlegen und teilen</span></p>
     <div class="utabs">
       <button class="ut on" data-role="">Alle ({{ users|length }})</button>
-      {% if is_admin %}<button class="ut" data-role="admin">Admins ({{ users.values()|selectattr('role','equalto','admin')|list|length }})</button>{% endif %}
-      <button class="ut" data-role="manager">Manager ({{ users.values()|selectattr('role','equalto','manager')|list|length }})</button>
-      <button class="ut" data-role="trainer">Trainer ({{ users.values()|selectattr('role','equalto','trainer')|list|length }})</button>
-      <button class="ut" data-role="spieler">Spieler ({{ users.values()|selectattr('role','equalto','spieler')|list|length }})</button>
+      {% if is_admin %}<button class="ut" data-role="admin">Admins ({{ role_counts.admin }})</button>{% endif %}
+      <button class="ut" data-role="manager">Manager ({{ role_counts.manager }})</button>
+      <button class="ut" data-role="trainer">Trainer ({{ role_counts.trainer }})</button>
+      <button class="ut" data-role="spieler">Spieler ({{ role_counts.spieler }})</button>
     </div>
     <input id="ufilter" placeholder="Nach Name filtern…" autocomplete="off" style="margin:.4rem 0 .8rem">
 
     <table id="utable">
       <tr><th>Benutzer</th><th>Rolle</th>{% if is_admin %}<th>Verein</th>{% endif %}<th>Gruppen</th><th></th></tr>
       {% for u, rec in users.items() %}
-      <tr data-role="{{ rec.role }}" data-name="{{ u|lower }}">
+      {% set url = user_roles.get(u, []) %}
+      <tr data-roles="{{ url|join(' ') }}" data-name="{{ u|lower }}">
         <td>{{ u }}{% if u == me %} <span class="hint">(du)</span>{% endif %}</td>
         <td>
-          <form method="post" action="/admin/role" style="margin:0">
-            <input type="hidden" name="username" value="{{ u }}">
-            <select name="role" style="width:auto;padding:.35rem" onchange="this.form.submit()">
-              {% for r in roles %}<option value="{{ r }}" {{ 'selected' if rec.role==r }}>{{ r }}</option>{% endfor %}
-            </select>
-          </form>
+          <details class="trsel">
+            <summary>{{ url|join(', ') if url else '—' }}</summary>
+            <form method="post" action="/admin/role" style="margin:.3rem 0 0">
+              <input type="hidden" name="username" value="{{ u }}">
+              <div class="row">
+                {% for r in roles %}<label class="ck"><input type="checkbox" name="roles" value="{{ r }}" {{ 'checked' if r in url }}> {{ r }}</label>{% endfor %}
+              </div>
+              <button type="submit" style="margin-top:.4rem">speichern</button>
+            </form>
+          </details>
         </td>
         {% if is_admin %}<td class="hint">{{ vereine.get(rec.verein, {}).get('name', '—') }}</td>{% endif %}
         <td class="hint">
-          {% if rec.role == 'spieler' %}{{ player_groups.get(u, [])|join(', ') or '—' }}
+          {% if 'spieler' in url %}{{ player_groups.get(u, [])|join(', ') or '—' }}
           {% else %}—{% endif %}
         </td>
         <td style="text-align:right;white-space:nowrap">
@@ -110,8 +115,8 @@
       <input name="username" required autocomplete="off">
       <label class="f" style="margin-top:.6rem">Passwort (mind. 6 Zeichen)</label>
       <input type="password" name="password" required autocomplete="new-password">
-      <label class="f" style="margin-top:.6rem">Rolle</label>
-      <select name="role">{% for r in roles %}<option value="{{ r }}" {{ 'selected' if r=='spieler' }}>{{ r }}</option>{% endfor %}</select>
+      <label class="f" style="margin-top:.6rem">Rollen <span class="hint">(mehrere möglich)</span></label>
+      <div class="row">{% for r in roles %}<label class="ck"><input type="checkbox" name="roles" value="{{ r }}" {{ 'checked' if r=='spieler' }}> {{ r }}</label>{% endfor %}</div>
       {% if is_admin %}
       <label class="f" style="margin-top:.6rem">Verein</label>
       <select name="verein">{% for vid, v in vereine.items() %}<option value="{{ vid }}" {{ 'selected' if vid==my_verein }}>{{ v.name }}</option>{% endfor %}</select>
@@ -303,14 +308,15 @@
 
   // Benutzer-Filter
   (function(){
-    const rows=[...document.querySelectorAll("#utable tr[data-role]")];
+    const rows=[...document.querySelectorAll("#utable tr[data-roles]")];
     const tabs=[...document.querySelectorAll(".ut")], none=document.getElementById("unone");
     const fin=document.getElementById("ufilter");
     let role="";
     function apply(){
       const q=(fin.value||"").trim().toLowerCase(); let shown=0;
       rows.forEach(r=>{
-        const ok=(!role||r.dataset.role===role)&&(!q||r.dataset.name.includes(q));
+        const rl=(r.dataset.roles||"").split(" ");
+        const ok=(!role||rl.includes(role))&&(!q||r.dataset.name.includes(q));
         r.style.display=ok?"":"none"; if(ok) shown++;
       });
       none.style.display=shown?"none":"";
