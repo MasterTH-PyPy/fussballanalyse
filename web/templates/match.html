@@ -37,6 +37,13 @@
           <select name="team" id="team_e"><option value="">—</option>
             {% for t in teams %}<option value="{{ t }}" {{ 'selected' if t==m.team }}>{{ t }}</option>{% endfor %}
           </select></div>
+        {% if is_admin %}
+        <div><label>Spieltyp</label>
+          <select name="sport" id="sport_e">
+            <option value="fussball" {{ 'selected' if msport=='fussball' }}>⚽ Fußball</option>
+            <option value="handball" {{ 'selected' if msport=='handball' }}>🤾 Handball</option>
+          </select></div>
+        {% endif %}
         <div><label>Spielform</label>
           <select name="players_per_team" id="ppt_e">
             {% for f in forms %}<option value="{{ f }}" {{ 'selected' if f==m.players_per_team }}>{{ f }}v{{ f }}</option>{% endfor %}
@@ -412,7 +419,15 @@
   const FORM_BY_TEAM={"Bambini":7,"G-Jugend":7,"F-Jugend":7,"E-Jugend":7,"D-Jugend":9,
     "C-Jugend":11,"B-Jugend":11,"A-Jugend":11,"2. Mannschaft":11,"1. Mannschaft":11};
   const te=document.getElementById("team_e"), pe=document.getElementById("ppt_e");
-  if(te&&pe) te.addEventListener("change",()=>{ const f=FORM_BY_TEAM[te.value]; if(f) pe.value=String(f); });
+  // Spieltyp (Admin) schaltet die Spielform-Optionen um
+  const SPORTS_FORMS = {{ sports_forms|tojson }};
+  const spe=document.getElementById("sport_e");
+  function rebuildPe(){ const info=SPORTS_FORMS[spe&&spe.value]; if(!info||!pe) return;
+    const c=pe.value; pe.innerHTML=info.forms.map(f=>`<option value="${f}">${f}v${f}</option>`).join("");
+    pe.value = info.forms.map(String).includes(c)?c:String(info.default); }
+  if(spe) spe.addEventListener("change",rebuildPe);
+  if(te&&pe) te.addEventListener("change",()=>{ const f=FORM_BY_TEAM[te.value];
+    if(f && [...pe.options].some(o=>o.value===String(f))) pe.value=String(f); });
 
   const upform=document.getElementById("upform");
   if (upform) {

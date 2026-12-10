@@ -28,9 +28,14 @@
       <div><label class="f">Datum</label><input type="date" name="date"></div>
       <div><label class="f">Uhrzeit</label><input type="time" name="time"></div>
       {% if is_admin %}
-      <div><label class="f">Verein <span class="hint">(bestimmt Sportart)</span></label>
+      <div><label class="f">Verein</label>
         <select name="verein" id="vereinsel">
           {% for vid, vs in verein_sports.items() %}<option value="{{ vid }}" {{ 'selected' if vid==my_verein }}>{{ vs.name }}</option>{% endfor %}
+        </select></div>
+      <div><label class="f">Spieltyp</label>
+        <select name="sport" id="sportsel">
+          <option value="fussball" {{ 'selected' if my_sport=='fussball' }}>⚽ Fußball</option>
+          <option value="handball" {{ 'selected' if my_sport=='handball' }}>🤾 Handball</option>
         </select></div>
       {% endif %}
       <div><label class="f">Mannschaft / Altersklasse</label>
@@ -75,15 +80,21 @@
 </div>
 
 <script>
-  const VS = {{ verein_sports|tojson }};   // nur für Admin gefüllt: {vid:{name,forms,default}}
-  const vSel=document.getElementById("vereinsel"), pptSel=document.getElementById("ppt");
+  const SPORTS_FORMS = {{ sports_forms|tojson }};  // {fussball:{forms,default},handball:{...}}
+  const VSPORT = {{ verein_sports|tojson }};        // {vid:{name,sport}}
+  const sportSel=document.getElementById("sportsel"), vSel=document.getElementById("vereinsel"),
+        pptSel=document.getElementById("ppt");
   function rebuildPpt(){
-    const info=VS[vSel && vSel.value]; if(!info||!pptSel) return;
-    const cur=pptSel.value;
-    pptSel.innerHTML=info.forms.map(f=>`<option value="${f}">${f}v${f}</option>`).join("");
-    pptSel.value = info.forms.map(String).includes(cur)?cur:String(info.default);
+    const info = SPORTS_FORMS[sportSel && sportSel.value]; if(!info||!pptSel) return;
+    const cur = pptSel.value;
+    pptSel.innerHTML = info.forms.map(f=>`<option value="${f}">${f}v${f}</option>`).join("");
+    pptSel.value = info.forms.map(String).includes(cur) ? cur : String(info.default);
   }
-  if(vSel){ vSel.addEventListener("change",rebuildPpt); rebuildPpt(); }
+  if(sportSel){ sportSel.addEventListener("change", rebuildPpt); }
+  // Vereinswahl setzt den Default-Spieltyp (überschreibbar) und schaltet die Spielform um
+  if(vSel && sportSel){ vSel.addEventListener("change",()=>{
+    const v = VSPORT[vSel.value]; if(v && v.sport){ sportSel.value=v.sport; rebuildPpt(); } }); }
+  if(sportSel) rebuildPpt();
 
   const FORM_BY_TEAM={"Bambini":7,"G-Jugend":7,"F-Jugend":7,"E-Jugend":7,"D-Jugend":9,
     "C-Jugend":11,"B-Jugend":11,"A-Jugend":11,"2. Mannschaft":11,"1. Mannschaft":11};

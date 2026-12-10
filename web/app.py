@@ -82,6 +82,10 @@ def sport_of_vid(vid):
 
 
 def sport_of_match(m):
+    """Spieltyp des Spiels: eigener Override am Spiel, sonst der des Vereins."""
+    s = (m or {}).get("sport")
+    if s in SPORTS:
+        return s
     return sport_of_vid((m or {}).get("verein"))
 
 
@@ -828,7 +832,7 @@ def save_match_meta(m):
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
             "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
             "calibration", "motion", "sketches", "verein",
-            "show_analyses", "show_report")
+            "show_analyses", "show_report", "sport")
     (DATA / f"{m['id']}_match.json").write_text(
         json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
 
@@ -1841,17 +1845,20 @@ def index():
     visible = [m for m in matches.values() if can_view(m)]
     visible.sort(key=lambda m: (m.get("date") or "", m.get("created") or 0), reverse=True)
     rows = [{"m": m, "n": len(match_analyses(m["id"]))} for m in visible]
-    sp = sport_cfg(sport_of_vid(verein_of(cur())))
-    verein_sports = {}
+    my_sport = sport_of_vid(verein_of(cur()))
+    sp = sport_cfg(my_sport)
+    # Admin: Verein -> Default-Sport, plus Sport -> Spielformen (für die direkte Umschaltung)
+    verein_sports, sports_forms = {}, {}
     if is_admin():
         for vid, v in load_vereine().items():
-            s = sport_cfg(v.get("sport") or DEFAULT_SPORT)
-            verein_sports[vid] = {"name": v.get("name"), "forms": list(s["forms"]),
-                                  "default": s["players"]}
+            verein_sports[vid] = {"name": v.get("name"), "sport": (v.get("sport") or DEFAULT_SPORT)}
+        for key, s in SPORTS.items():
+            sports_forms[key] = {"name": s["name"], "forms": list(s["forms"]), "default": s["players"]}
     return render_template("index.html", rows=rows, me=cur(),
                            can_analyze=can_analyze(), is_admin=is_admin(),
                            forms=sp["forms"], default_ppt=sp["players"], teams=TEAMS,
-                           verein_sports=verein_sports, my_verein=verein_of(cur()))
+                           verein_sports=verein_sports, sports_forms=sports_forms,
+                           my_verein=verein_of(cur()), my_sport=my_sport)
 
 
 @app.route("/match/new", methods=["POST"])
@@ -1864,7 +1871,11 @@ def match_new():
         chosen = request.form.get("verein") or ""
         if chosen in load_vereine():
             vid = chosen
-    sp = sport_cfg(sport_of_vid(vid))
+    # Spieltyp: Admin kann ihn direkt setzen (Override), sonst der des Vereins
+    msport = None
+    if is_admin() and request.form.get("sport") in SPORTS:
+        msport = request.form.get("sport")
+    sp = sport_cfg(msport or sport_of_vid(vid))
     ppt = int(request.form.get("players_per_team", sp["players"]))
     m = {
         "id": mid,
@@ -1879,7 +1890,7 @@ def match_new():
         "side_home": request.form.get("side_home", "").strip(),  # links|rechts|""
         "video": None, "filename": None, "fps": 0, "total": 0, "width": 0, "height": 0,
         "marks": {}, "user_highlights": {}, "owner": cur(), "shared": [], "created": time.time(),
-        "verein": vid,
+        "verein": vid, "sport": msport,
     }
     matches[mid] = m
     save_match_meta(m)
@@ -1931,7 +1942,10 @@ def match_page(mid):
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
                            server_videos=(_importable_videos() if is_admin() else []),
                            can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
-                           see_analyses=see_analyses, see_report=see_report,
+                           see_analyses=see_analyses, see_report=see_report, is_admin=is_admin(),
+                           msport=sport_of_match(m),
+                           sports_forms={k: {"name": s["name"], "forms": list(s["forms"]),
+                                             "default": s["players"]} for k, s in SPORTS.items()},
                            forms=sport_cfg(sport_of_match(m))["forms"], teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
                            hl_types=sport_cfg(sport_of_match(m))["hl"], start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
@@ -3023,6 +3037,10 @@ def match_edit(mid):
     if not m:
         abort(404)
     require(is_admin() or cur() == m.get("owner") or (is_manager() and same_verein(m)))
+    # Spieltyp: nur der Admin darf ihn direkt am Spiel ändern (Override)
+    if is_admin() and request.form.get("sport") in SPORTS:
+        m["sport"] = request.form.get("sport")
+    sp = sport_cfg(sport_of_match(m))
     ppt = int(request.form.get("players_per_team", m["players_per_team"]))
     m.update(
         home=request.form.get("home", "").strip() or m["home"],
@@ -3031,7 +3049,7 @@ def match_edit(mid):
         date=request.form.get("date", "").strip(),
         time=request.form.get("time", "").strip(),
         note=request.form.get("note", "").strip(),
-        players_per_team=ppt if ppt in FORMS else m["players_per_team"],
+        players_per_team=ppt if ppt in sp["forms"] else m["players_per_team"],
         team=request.form.get("team", "").strip(),
         side_home=request.form.get("side_home", "").strip(),
     )
