@@ -920,6 +920,8 @@ def rebuild_from_disk():
         m.setdefault("marks", {})
         m.setdefault("user_highlights", {})
         m.setdefault("shared", [])
+        if not isinstance(m.get("sketches"), dict):   # alt gespeichert als null -> Dict
+            m["sketches"] = {}
         # alte Gruppen-Freigaben ([Besitzer, Gruppe]-Paare) verwerfen: nur gid-Strings behalten
         m["shared_groups"] = [g for g in (m.get("shared_groups") or []) if isinstance(g, str)]
         # Video-Pfad wiederfinden
@@ -2933,6 +2935,8 @@ def _match_or_load(mid):
             m.setdefault("marks", {})
             m.setdefault("user_highlights", {})
             m.setdefault("shared", [])
+            if not isinstance(m.get("sketches"), dict):   # alt gespeichert als null -> Dict
+                m["sketches"] = {}
             m["shared_groups"] = [g for g in (m.get("shared_groups") or []) if isinstance(g, str)]
             vids = [q for q in DATA.glob(mid + "_*") if q.suffix.lower() in
                     {".mp4", ".mkv", ".avi", ".mov", ".m4v"}]
@@ -2984,7 +2988,10 @@ def sketch_save(mid):
     else:
         if not re.fullmatch(r"[0-9a-f]{12}", sid or "x"):
             sid = uuid.uuid4().hex[:12]
-        m.setdefault("sketches", {}).setdefault(me, []).append(
+        sk = m.get("sketches")
+        if not isinstance(sk, dict):            # robust gegen alt gespeichertes null
+            sk = m["sketches"] = {}
+        sk.setdefault(me, []).append(
             {"id": sid, "t": t, "created": time.time()})
     SKETCH_DIR.mkdir(exist_ok=True)
     (SKETCH_DIR / f"{mid}_{sid}.{ext}").write_bytes(raw)
