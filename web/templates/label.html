@@ -78,7 +78,7 @@
   document.querySelectorAll("#pick li").forEach(li=>li.onclick=()=>start(li.dataset.jid));
   document.getElementById("back").onclick=(e)=>{ e.preventDefault(); lab.style.display="none"; pick.style.display=""; };
 
-  function start(j){ jid=j; pick.style.display="none"; lab.style.display=""; next(); }
+  function start(j){ jid=j; pick.style.display="none"; lab.style.display="block"; next(); }
 
   async function next(){
     pt=null; dot.style.display="none"; bBall.disabled=true; lmsg.textContent="";
