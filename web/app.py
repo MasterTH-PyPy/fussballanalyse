@@ -1888,6 +1888,37 @@ def index():
                            my_verein=verein_of(cur()), my_sport=my_sport)
 
 
+@app.route("/analyse")
+def analyse_evening():
+    """Analyseabend: eigenständige, gruppierte Marker-/Skizzen-Präsentation (nur Staff)."""
+    require(can_analyze())
+    visible = [m for m in matches.values() if can_view(m)]
+    visible.sort(key=lambda m: (m.get("date") or "", m.get("created") or 0))
+    items, mlist = [], []
+    for m in visible:
+        mid = m["id"]
+        label = f'{m.get("home") or "Heim"} – {m.get("away") or "Gast"}'
+        date = m.get("date") or ""
+        gids = [g for g in (m.get("shared_groups") or []) if isinstance(g, str)]
+        mlist.append({"id": mid, "label": label, "date": date, "groups": gids})
+        for user, lst in (m.get("user_highlights") or {}).items():
+            for h in (lst or []):
+                items.append({"kind": "marker", "mid": mid, "t": round(float(h.get("t", 0)), 2),
+                              "date": date, "mlabel": label, "type": h.get("type", ""),
+                              "team": goal_team(m, h.get("t", 0), h.get("type", "")),
+                              "note": h.get("note", ""), "by": user})
+        for user, lst in (m.get("sketches") or {}).items():
+            for s in (lst or []):
+                if not s.get("id"):
+                    continue
+                items.append({"kind": "sketch", "mid": mid, "t": round(float(s.get("t", 0)), 2),
+                              "date": date, "mlabel": label, "sid": s["id"], "by": user,
+                              "url": url_for("sketch_png", mid=mid, sid=s["id"])})
+    groups = sorted(({"gid": gid, "name": g.get("name", "")}
+                     for gid, g in my_groups().items()), key=lambda x: x["name"].lower())
+    return render_template("analyse.html", items=items, mlist=mlist, groups=groups, me=cur())
+
+
 @app.route("/match/new", methods=["POST"])
 def match_new():
     require(can_analyze())

@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analyseabend</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#0a0f0a;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif}
+  .wrap{max-width:900px;margin:0 auto;padding:1rem}
+  h1{font-size:1.3rem;margin:.2rem 0 1rem}
+  .bar{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:1rem}
+  select,button,a.btn{padding:.5rem .8rem;border-radius:8px;border:1px solid #2b3b2b;
+       background:#1c262c;color:#e5e7eb;cursor:pointer;text-decoration:none;font-size:1rem}
+  button.primary{background:#15803d;border-color:#15803d}
+  button:disabled{opacity:.5;cursor:default}
+  .hint{opacity:.7;font-size:.9rem}
+  .mlist{display:flex;flex-direction:column;gap:.3rem;max-height:52vh;overflow:auto;
+         border:1px solid #2b3b2b;border-radius:10px;padding:.5rem}
+  .mrow{display:flex;gap:.5rem;align-items:center;padding:.35rem .4rem;border-radius:7px}
+  .mrow:hover{background:#131a20}
+  .mrow label{display:flex;gap:.55rem;align-items:center;cursor:pointer;flex:1}
+  .mrow .cnt{font-size:.82rem;opacity:.7;white-space:nowrap}
+  .mrow .dt{opacity:.6;font-size:.82rem}
+  .selbar{display:flex;gap:.5rem;align-items:center;margin:.5rem 0 0}
+
+  /* Präsentation */
+  #show{position:fixed;inset:0;background:#000;z-index:50;display:none;flex-direction:column}
+  #stage{flex:1;display:flex;align-items:center;justify-content:center;min-height:0;padding:1rem}
+  #stage video,#stage img{max-width:100%;max-height:100%;border-radius:8px;background:#0a0f0a}
+  #cap{padding:.7rem 1rem;background:#0d1310;border-top:1px solid #243}
+  #cap .t1{font-size:1.15rem;font-weight:700}
+  #cap .t2{opacity:.8;font-size:.95rem;margin-top:.15rem}
+  .nav{position:absolute;top:.7rem;right:.8rem;display:flex;gap:.5rem;align-items:center}
+  .nav .ctr{opacity:.8;font-size:.95rem;align-self:center}
+  .arrow{position:absolute;top:50%;transform:translateY(-50%);font-size:2rem;
+         background:#0008;border:1px solid #fff3;border-radius:50%;width:54px;height:54px;color:#fff}
+  #prev{left:.8rem} #next{right:.8rem}
+  .pill{display:inline-block;padding:.1rem .5rem;border-radius:999px;background:#1c262c;
+        border:1px solid #2b3b2b;font-size:.8rem;margin-left:.4rem}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>🎬 Analyseabend</h1>
+    <div class="bar">
+      <label class="hint">Gruppe
+        <select id="grp"><option value="">alle Gruppen</option>
+          {% for g in groups %}<option value="{{ g.gid }}">{{ g.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <a class="btn" href="/" style="margin-left:auto">zurück</a>
+    </div>
+
+    <div id="mlist" class="mlist"></div>
+    <p id="empty" class="hint" style="display:none">Keine Spiele mit Markern oder Skizzen gefunden.</p>
+
+    <div class="selbar">
+      <button type="button" id="all">alle</button>
+      <button type="button" id="none">keine</button>
+      <span class="hint" id="selinfo" style="margin-left:.3rem"></span>
+      <button type="button" id="start" class="primary" style="margin-left:auto" disabled>Präsentation starten</button>
+    </div>
+  </div>
+
+  <div id="show">
+    <div id="stage">
+      <video id="pvid" controls style="display:none"></video>
+      <img id="pimg" alt="" style="display:none">
+    </div>
+    <button type="button" id="prev" class="arrow" title="Zurück (←)">‹</button>
+    <button type="button" id="next" class="arrow" title="Weiter (→)">›</button>
+    <div class="nav">
+      <span class="ctr" id="ctr"></span>
+      <button type="button" id="close">beenden (Esc)</button>
+    </div>
+    <div id="cap"><div class="t1" id="cap1">—</div><div class="t2" id="cap2"></div></div>
+  </div>
+
+<script>
+  const ITEMS={{ items|tojson }}, MATCHES={{ mlist|tojson }};
+  const MMAP={}; MATCHES.forEach(m=>MMAP[m.id]=m);
+  function mmss(s){ s=Math.max(0,Math.floor(s||0)); const m=Math.floor(s/60),x=s%60;
+    return String(m).padStart(2,"0")+":"+String(x).padStart(2,"0"); }
+
+  // Spiele mit mind. einem Marker/Skizze
+  const counts={};
+  ITEMS.forEach(it=>{ counts[it.mid]=(counts[it.mid]||0)+1; });
+  const usable=MATCHES.filter(m=>counts[m.id]);
+
+  const listEl=document.getElementById("mlist"), emptyEl=document.getElementById("empty"),
+        grpEl=document.getElementById("grp"), startB=document.getElementById("start"),
+        selInfo=document.getElementById("selinfo");
+  const chosen=new Set();
+
+  function renderList(){
+    const g=grpEl.value;
+    const vis=usable.filter(m=>!g || (m.groups||[]).indexOf(g)>=0);
+    listEl.innerHTML="";
+    emptyEl.style.display=vis.length?"none":"";
+    vis.forEach(m=>{
+      const row=document.createElement("div"); row.className="mrow";
+      const cb=document.createElement("input"); cb.type="checkbox"; cb.value=m.id;
+      cb.checked=chosen.has(m.id);
+      cb.addEventListener("change",()=>{ cb.checked?chosen.add(m.id):chosen.delete(m.id); updateSel(); });
+      const lab=document.createElement("label");
+      lab.appendChild(cb);
+      const span=document.createElement("span");
+      span.innerHTML=(m.date?("<span class='dt'>"+m.date+"</span> "):"")+m.label;
+      lab.appendChild(span); row.appendChild(lab);
+      const cnt=document.createElement("span"); cnt.className="cnt"; cnt.textContent=counts[m.id]+" Einträge";
+      row.appendChild(cnt); listEl.appendChild(row);
+    });
+    updateSel();
+  }
+  function updateSel(){
+    const n=chosen.size;
+    const items=buildItems();
+    selInfo.textContent = n? (n+" Spiel(e), "+items.length+" Einträge") : "nichts ausgewählt";
+    startB.disabled = items.length===0;
+  }
+  function buildItems(){
+    const list=ITEMS.filter(it=>chosen.has(it.mid));
+    list.sort((a,b)=>{ const d=(a.date||"").localeCompare(b.date||""); if(d) return d;
+      if(a.mid!==b.mid) return a.mid<b.mid?-1:1; return (a.t||0)-(b.t||0); });
+    return list;
+  }
+
+  grpEl.addEventListener("change",renderList);
+  document.getElementById("all").onclick=()=>{ const g=grpEl.value;
+    usable.filter(m=>!g||(m.groups||[]).indexOf(g)>=0).forEach(m=>chosen.add(m.id)); renderList(); };
+  document.getElementById("none").onclick=()=>{ chosen.clear(); renderList(); };
+
+  // ---- Präsentation ----
+  const showEl=document.getElementById("show"), vid=document.getElementById("pvid"),
+        img=document.getElementById("pimg"), cap1=document.getElementById("cap1"),
+        cap2=document.getElementById("cap2"), ctr=document.getElementById("ctr");
+  let SHOW=[], idx=0, pendingT=null;
+
+  vid.addEventListener("loadedmetadata",()=>{ if(pendingT!=null){ try{vid.currentTime=pendingT;}catch(e){} pendingT=null; } });
+
+  function render(){
+    const it=SHOW[idx]; if(!it) return;
+    ctr.textContent=(idx+1)+" / "+SHOW.length;
+    const base=(it.mlabel||"")+" · "+mmss(it.t);
+    if(it.kind==="marker"){
+      img.style.display="none"; vid.style.display="";
+      if(vid.dataset.mid!==it.mid){ vid.dataset.mid=it.mid; pendingT=it.t; vid.src="/match/"+it.mid+"/video"; vid.load(); }
+      else { try{ vid.currentTime=it.t; }catch(e){} }
+      cap1.innerHTML=(it.type||"Marker")+(it.team?("<span class='pill'>"+it.team+"</span>"):"");
+      cap2.textContent=base+(it.note?(" · "+it.note):"")+(it.by?(" · "+it.by):"");
+    } else {
+      try{ vid.pause(); }catch(e){}
+      vid.style.display="none"; img.style.display=""; img.src=it.url;
+      cap1.textContent="Skizze";
+      cap2.textContent=base+(it.by?(" · "+it.by):"");
+    }
+  }
+  function go(d){ const n=idx+d; if(n<0||n>=SHOW.length) return; idx=n; render(); }
+  function open(){ SHOW=buildItems(); if(!SHOW.length) return; idx=0;
+    vid.dataset.mid=""; showEl.style.display="flex"; render(); }
+  function close(){ showEl.style.display="none"; try{ vid.pause(); }catch(e){} vid.src=""; vid.dataset.mid=""; }
+
+  startB.onclick=open;
+  document.getElementById("prev").onclick=()=>go(-1);
+  document.getElementById("next").onclick=()=>go(1);
+  document.getElementById("close").onclick=close;
+  document.addEventListener("keydown",e=>{ if(showEl.style.display==="none") return;
+    if(e.key==="ArrowLeft") go(-1);
+    else if(e.key==="ArrowRight") go(1);
+    else if(e.key==="Escape") close(); });
+
+  renderList();
+</script>
+</body>
+</html>

@@ -11,7 +11,7 @@
 <div class="topbar">
   <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}{{ sport_icon }} {{ sport_name }}<b>analyse</b></div>
   <div class="right">
-    {{ session.user }} · <a href="/label">Ball-Labeling</a>{% if can_analyze %} · <a href="/team">Spieler</a>{% endif %}{% if is_admin %} · <a href="/admin">Admin</a>{% endif %} · <a href="/logout">abmelden</a>
+    {{ session.user }} · <a href="/label">Ball-Labeling</a>{% if can_analyze %} · <a href="/analyse">Analyseabend</a> · <a href="/team">Spieler</a>{% endif %}{% if is_admin %} · <a href="/admin">Admin</a>{% endif %} · <a href="/logout">abmelden</a>
   </div>
 </div>
 
