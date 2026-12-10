@@ -258,8 +258,20 @@
       h+="<div><span class='metric'>Ball gesamt<br><b class='"+cls(d.ball_pct,90,75)+"'>"+d.ball_pct+" %</b></span>";
       h+="<span class='metric'>erwartete Spieler<br><b>~"+d.expect+"</b></span>";
       h+="<span class='metric'>Ball-Auslassungen<br><b>"+d.miss_frames+"</b> Frames</span></div>";
-      h+="<p class='hint'>Die "+d.miss_frames+" ballfreien Frames sind als Kandidaten-Pool fürs spätere "
-        +"reCAPTCHA-Labeling gespeichert (…_ballmiss.txt).</p>";
+      h+="<p class='hint'>"+d.candidates+" verteilte Frames liegen im Labeling-Pool "
+        +"(aus "+d.miss_frames+" ballfreien Frames). Nutzer labeln sie unter »Ball-Labeling«.</p>";
+      if(d.labels){
+        const L=d.labels;
+        h+="<div class='box' style='margin:.4rem 0'><b>Labeling-Stand:</b> "+L.labeled+" Frames bewertet";
+        if(L.visible_pct!=null){
+          h+=" — <span class='"+cls(100-L.visible_pct,60,40)+"'>Ball sichtbar, aber übersehen: "+L.visible_pct+" %</span>"
+            +" · nicht im Bild: "+(100-L.visible_pct).toFixed(1)+" %"
+            +" <span class='hint'>("+L.ball+" sichtbar / "+L.absent+" nicht im Bild)</span>";
+          h+="<p class='hint' style='margin:.3rem 0 0'>Hohe »übersehen«-Quote → Fine-Tuning kann viel heben. "
+            +"Hohe »nicht im Bild«-Quote → Kamera-/Framing-Thema, kein Modell hilft.</p>";
+        } else { h+=" <span class='hint'>— noch zu wenig gelabelt für eine Aussage</span>"; }
+        h+="</div>";
+      }
       h+="<table><tr><th>Datei</th><th>Ball %</th><th>längste Lücke</th><th>Spieler Med/10%/Max</th>"
         +"<th>dünne Frames</th><th>unklar</th></tr>";
       d.halves.forEach(x=>{

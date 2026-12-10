@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ball-Labeling — Fußballanalyse</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/branding.css">
+<style>
+  #pick li{cursor:pointer;padding:.5rem .2rem;border-bottom:1px solid var(--border);list-style:none}
+  #lab{display:none}
+  .framebox{position:relative;display:inline-block;max-width:100%;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:#000}
+  .framebox img{display:block;max-width:100%;max-height:70vh;cursor:crosshair}
+  .dot{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:3px solid #ff3b3b;border-radius:50%;
+       box-shadow:0 0 0 2px #fff;pointer-events:none;display:none}
+  .lbtns{display:flex;gap:.6rem;flex-wrap:wrap;margin:.8rem 0}
+  .lbtns button{padding:.7rem 1.1rem;font-size:1rem}
+  .big{background:var(--accent2);color:#fff}
+  .prog{height:7px;background:var(--border);border-radius:4px;overflow:hidden;margin:.4rem 0}
+  .prog>div{height:100%;background:var(--accent2);width:0}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}⚽ Fußball<b>analyse</b></div>
+  <div class="right"><a href="/">← Spiele</a></div>
+</div>
+
+<div class="wrap" style="max-width:860px">
+  <h1>Ball-Labeling</h1>
+  <p class="hint">Hilf mit, die Ball-Erkennung zu verbessern: Du bekommst Standbilder, in denen das
+    Modell keinen Ball gefunden hat. Klick den Ball an, falls du ihn siehst — oder sag „nicht im Bild".
+    Das kostet pro Bild nur einen Klick, und je mehr mitmachen, desto schneller.</p>
+
+  <!-- Auswahl -->
+  <div id="pick">
+    {% if rows %}
+    <ul style="padding:0">
+      {% for r in rows %}
+      <li data-jid="{{ r.jid }}"><b>{{ r.match }}</b> — {{ r.analysis }}
+        <span class="hint">· {{ r.labeled }}/{{ r.total }} Frames gelabelt</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="hint">Noch keine Labeling-Aufgaben vorhanden. Ein Admin muss im Bereich
+      Verwaltung → Einstellungen → Detektions-Qualität zuerst eine Analyse durchrechnen
+      (das legt den Kandidaten-Pool an).</p>
+    {% endif %}
+  </div>
+
+  <!-- Labeler -->
+  <div id="lab">
+    <p><a href="#" id="back">← zurück zur Auswahl</a></p>
+    <div class="prog"><div id="pbar"></div></div>
+    <p class="hint" id="pcount"></p>
+    <div class="framebox" id="fbox">
+      <img id="fimg" alt="Standbild" draggable="false">
+      <div class="dot" id="dot"></div>
+    </div>
+    <p class="hint">Ball anklicken (Punkt lässt sich neu setzen), dann „Ball — weiter".</p>
+    <div class="lbtns">
+      <button class="big" id="bBall" disabled>✓ Ball — weiter</button>
+      <button id="bAbsent">⦸ Kein Ball im Bild</button>
+      <button id="bSkip">↷ Unsicher / überspringen</button>
+    </div>
+    <p id="lmsg" class="hint"></p>
+  </div>
+</div>
+
+<script>
+(function(){
+  const pick=document.getElementById("pick"), lab=document.getElementById("lab");
+  const img=document.getElementById("fimg"), dot=document.getElementById("dot"), fbox=document.getElementById("fbox");
+  const bBall=document.getElementById("bBall"), bAbsent=document.getElementById("bAbsent"), bSkip=document.getElementById("bSkip");
+  const pbar=document.getElementById("pbar"), pcount=document.getElementById("pcount"), lmsg=document.getElementById("lmsg");
+  let jid=null, cur=null, pt=null;
+
+  document.querySelectorAll("#pick li").forEach(li=>li.onclick=()=>start(li.dataset.jid));
+  document.getElementById("back").onclick=(e)=>{ e.preventDefault(); lab.style.display="none"; pick.style.display=""; };
+
+  function start(j){ jid=j; pick.style.display="none"; lab.style.display=""; next(); }
+
+  async function next(){
+    pt=null; dot.style.display="none"; bBall.disabled=true; lmsg.textContent="";
+    img.removeAttribute("src");
+    try{
+      const d=await (await fetch("/label/next?jid="+encodeURIComponent(jid))).json();
+      if(d.done){ pcount.textContent="Fertig — du hast alle "+ (d.total||0) +" Frames dieser Analyse gelabelt. Danke!";
+        pbar.style.width="100%"; img.alt="fertig"; bBall.disabled=true; bAbsent.disabled=true; bSkip.disabled=true; return; }
+      cur=d;
+      pcount.textContent="Dein Fortschritt: "+d.mine+" / "+d.total+" Frames";
+      pbar.style.width=(d.total? (100*d.mine/d.total):0)+"%";
+      img.src="/label/frame?jid="+encodeURIComponent(jid)+"&t="+d.t;
+    }catch(e){ pcount.textContent="Fehler beim Laden."; }
+  }
+
+  fbox.addEventListener("click",(e)=>{
+    if(!img.src) return;
+    const r=img.getBoundingClientRect();
+    const x=(e.clientX-r.left)/r.width, y=(e.clientY-r.top)/r.height;
+    if(x<0||x>1||y<0||y>1) return;
+    pt={x,y};
+    dot.style.left=(x*100)+"%"; dot.style.top=(y*100)+"%"; dot.style.display="block";
+    bBall.disabled=false;
+  });
+
+  async function save(verdict){
+    if(!cur) return;
+    const fd=new FormData();
+    fd.append("jid",jid); fd.append("f",cur.f); fd.append("t",cur.t); fd.append("verdict",verdict);
+    if(verdict==="ball"){ if(!pt){ return; } fd.append("x",pt.x.toFixed(4)); fd.append("y",pt.y.toFixed(4)); }
+    bBall.disabled=bAbsent.disabled=bSkip.disabled=true;
+    try{
+      const r=await fetch("/label/save",{method:"POST",body:fd});
+      if(!r.ok){ lmsg.textContent="Speichern fehlgeschlagen ("+r.status+")."; }
+    }catch(e){ lmsg.textContent="Netzwerkfehler."; }
+    bAbsent.disabled=bSkip.disabled=false;
+    next();
+  }
+  bBall.onclick=()=>save("ball");
+  bAbsent.onclick=()=>save("absent");
+  bSkip.onclick=()=>save("skip");
+})();
+</script>
+</body>
+</html>
