@@ -293,8 +293,12 @@ def subdomain_vid():
 
 
 def active_vid():
-    """Verein fürs Branding: zuerst per Subdomain, sonst der des angemeldeten Nutzers."""
-    return subdomain_vid() or (verein_of(cur()) if cur() else None)
+    """Verein fürs Branding: zuerst per Subdomain, sonst der des angemeldeten Nutzers.
+    Der Admin behält ohne Subdomain das Standard-Design (kein Vereins-Branding)."""
+    sub = subdomain_vid()
+    if sub:
+        return sub
+    return verein_of(cur()) if (cur() and not is_admin()) else None
 
 
 def _hexval(s):
@@ -1388,6 +1392,7 @@ def verein_style():
         v[vid]["css"] = (request.form.get("css") or "")[:20000]
         v[vid]["accent"] = _hexval(request.form.get("accent"))
         v[vid]["accent2"] = _hexval(request.form.get("accent2"))
+        v[vid]["text"] = _hexval(request.form.get("text"))
         sp = request.form.get("sport", "")
         if sp in SPORTS:
             v[vid]["sport"] = sp
@@ -1469,7 +1474,13 @@ def verein_colors():
         return jsonify(error="Die Seite konnte nicht gelesen werden.", colors=[])
     if not pal:
         return jsonify(error="Keine markanten Farben gefunden.", colors=[])
-    return jsonify(colors=pal, accent=pal[0], accent2=(pal[1] if len(pal) > 1 else pal[0]))
+    # Schriftfarbe vorschlagen: heller Ton in der Markenfarbe, gut lesbar auf dunklem Theme
+    r, g, b = (int(pal[0][i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h = colorsys.rgb_to_hsv(r, g, b)[0]
+    tr, tg, tb = colorsys.hsv_to_rgb(h, 0.08, 0.95)
+    text = "#%02x%02x%02x" % (int(tr * 255), int(tg * 255), int(tb * 255))
+    return jsonify(colors=pal, accent=pal[0], accent2=(pal[1] if len(pal) > 1 else pal[0]),
+                   text=text)
 
 
 @app.route("/verein/logo", methods=["POST"])
@@ -1502,13 +1513,15 @@ def verein_logo():
 def branding_css():
     v = load_vereine().get(active_vid()) or {}
     out = []
-    a, a2 = v.get("accent"), v.get("accent2")
-    if a or a2:
+    a, a2, tx = v.get("accent"), v.get("accent2"), v.get("text")
+    if a or a2 or tx:
         decl = []
         if a:
             decl.append(f"--accent:{a}")
         if a2:
             decl.append(f"--accent2:{a2}")
+        if tx:
+            decl.append(f"--text:{tx}")
         out.append(":root{ " + "; ".join(decl) + "; }")
     if v.get("css"):
         out.append(v["css"])

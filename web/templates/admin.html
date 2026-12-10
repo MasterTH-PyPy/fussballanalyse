@@ -162,7 +162,10 @@
         <label class="row" style="gap:.4rem;align-items:center;margin:0">Sekundär
           <input type="color" name="accent2" id="acc2_{{ vid }}" value="{{ v.accent2 or '#16a34a' }}" style="width:46px;height:34px;padding:2px">
         </label>
-        <span id="prev_{{ vid }}" style="padding:.35rem .9rem;border-radius:8px;color:#fff;background:{{ v.accent or '#22c55e' }}">Beispiel</span>
+        <label class="row" style="gap:.4rem;align-items:center;margin:0">Schrift
+          <input type="color" name="text" id="txt_{{ vid }}" value="{{ v.text or '#e6e9ed' }}" style="width:46px;height:34px;padding:2px">
+        </label>
+        <span id="prev_{{ vid }}" style="padding:.35rem .9rem;border-radius:8px;background:{{ v.accent or '#22c55e' }};color:{{ v.text or '#ffffff' }}">Beispiel</span>
       </div>
 
       <div class="row" style="gap:.5rem;align-items:center;margin-top:.6rem;flex-wrap:wrap">
@@ -392,12 +395,15 @@
   })();
 
   // Farb-Picker: Vorschau + Vorschlag aus Vereins-URL
-  function updatePrev(vid){ const p=document.getElementById("prev_"+vid), a=document.getElementById("acc_"+vid);
-    if(p&&a) p.style.background=a.value; }
+  function updatePrev(vid){ const p=document.getElementById("prev_"+vid),
+    a=document.getElementById("acc_"+vid), t=document.getElementById("txt_"+vid);
+    if(p&&a){ p.style.background=a.value; if(t) p.style.color=t.value; } }
   document.addEventListener("input",(e)=>{ const id=e.target&&e.target.id||"";
-    if(id.indexOf("acc_")===0) updatePrev(id.slice(4)); });
-  function setAccent(vid,a,a2){ const e1=document.getElementById("acc_"+vid), e2=document.getElementById("acc2_"+vid);
-    if(e1&&a) e1.value=a; if(e2&&a2) e2.value=a2; updatePrev(vid); }
+    if(id.indexOf("acc_")===0) updatePrev(id.slice(4));
+    else if(id.indexOf("txt_")===0) updatePrev(id.slice(4)); });
+  function setAccent(vid,a,a2,tx){ const e1=document.getElementById("acc_"+vid),
+    e2=document.getElementById("acc2_"+vid), e3=document.getElementById("txt_"+vid);
+    if(e1&&a) e1.value=a; if(e2&&a2) e2.value=a2; if(e3&&tx) e3.value=tx; updatePrev(vid); }
   function suggestColors(vid){
     const u=(document.getElementById("url_"+vid).value||"").trim();
     const sw=document.getElementById("sw_"+vid);
@@ -411,7 +417,7 @@
         b.style.cssText="width:28px;height:28px;border-radius:6px;border:1px solid var(--border);cursor:pointer;background:"+c;
         b.onclick=()=>{ document.getElementById("acc_"+vid).value=c; updatePrev(vid); };
         sw.appendChild(b); });
-      if(d.accent) setAccent(vid,d.accent,d.accent2);
+      if(d.accent) setAccent(vid,d.accent,d.accent2,d.text);
     }).catch(()=>{ sw.innerHTML="<span class='hint'>Fehler beim Abrufen.</span>"; });
   }
 </script>
