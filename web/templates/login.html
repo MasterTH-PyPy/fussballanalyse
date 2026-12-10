@@ -9,7 +9,7 @@
 <body>
 <div class="center">
   <div class="card">
-    <h1>⚽ Fußballanalyse</h1>
+    <h1>{{ sport_icon }} {{ sport_name }}analyse</h1>
     {% if first %}<p class="hint">Erster Start — lege das Admin-Konto an.</p>{% endif %}
     {% if err %}<div class="err" style="margin:.6rem 0">{{ err }}</div>{% endif %}
     <form method="post" action="{{ url_for('first_run' if first else 'login') }}">

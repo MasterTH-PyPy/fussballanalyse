@@ -55,6 +55,36 @@ VEREINE_FILE = DATA / "vereine.json"
 ROLES = ("admin", "manager", "trainer", "spieler")
 HIGHLIGHT_TYPES = ("linkes Tor", "rechtes Tor", "Chance", "Ecke", "Freistoß", "Elfmeter", "Foul",
                    "Gelbe Karte", "Rote Karte", "Abseits", "Parade", "Sonstiges")
+
+# Pro Sportart: Anzeige, Icon, Marker-Typen, Standard-Mannschaftsgröße.
+# "linkes Tor"/"rechtes Tor" bleiben in beiden gleich, damit Tor-/Seitenlogik greift.
+SPORTS = {
+    "fussball": {
+        "name": "Fußball", "icon": "⚽", "players": 11, "forms": (7, 9, 11),
+        "hl": HIGHLIGHT_TYPES,
+    },
+    "handball": {
+        "name": "Handball", "icon": "🤾", "players": 7, "forms": (6, 7),
+        "hl": ("linkes Tor", "rechtes Tor", "Chance", "7-Meter", "Freiwurf",
+               "Zeitstrafe", "Gelbe Karte", "Rote Karte", "Technischer Fehler",
+               "Parade", "Timeout", "Sonstiges"),
+    },
+}
+DEFAULT_SPORT = "fussball"
+
+
+def sport_cfg(key):
+    return SPORTS.get(key) or SPORTS[DEFAULT_SPORT]
+
+
+def sport_of_vid(vid):
+    return (load_vereine().get(vid) or {}).get("sport") or DEFAULT_SPORT
+
+
+def sport_of_match(m):
+    return sport_of_vid((m or {}).get("verein"))
+
+
 FORMS = (7, 9, 11)
 TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
          "C-Jugend", "B-Jugend", "A-Jugend", "2. Mannschaft", "1. Mannschaft")
@@ -1351,6 +1381,9 @@ def verein_style():
         v[vid]["css"] = (request.form.get("css") or "")[:20000]
         v[vid]["accent"] = _hexval(request.form.get("accent"))
         v[vid]["accent2"] = _hexval(request.form.get("accent2"))
+        sp = request.form.get("sport", "")
+        if sp in SPORTS:
+            v[vid]["sport"] = sp
         sub = _slug(request.form.get("subdomain") or "")
         # Subdomain muss eindeutig sein (nicht von einem anderen Verein belegt)
         if sub and any(k != vid and verein_subdomain(vv) == sub for k, vv in v.items()):
@@ -1490,7 +1523,9 @@ def branding_logo(vid):
 def _branding_ctx():
     vid = active_vid()
     v = (load_vereine().get(vid) or {}) if vid else {}
-    return {"brand_logo": (url_for("branding_logo", vid=vid) if v.get("logo") else None)}
+    sp = sport_cfg(v.get("sport") or DEFAULT_SPORT)
+    return {"brand_logo": (url_for("branding_logo", vid=vid) if v.get("logo") else None),
+            "sport_name": sp["name"], "sport_icon": sp["icon"]}
 
 
 @app.route("/admin/presets", methods=["POST"])
@@ -1862,7 +1897,7 @@ def match_page(mid):
                            can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
                            see_analyses=see_analyses, see_report=see_report,
                            forms=FORMS, teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
-                           hl_types=HIGHLIGHT_TYPES, start_sec=start_sec, end_sec=end_sec,
+                           hl_types=sport_cfg(sport_of_match(m))["hl"], start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
                            share_players=share_players, share_groups=share_groups,
                            share_trainers=share_trainers)
@@ -2693,7 +2728,7 @@ def hl_add(mid):
         abort(404)
     require(can_view(m))
     typ = request.form.get("type", "")
-    if typ not in HIGHLIGHT_TYPES:
+    if typ not in sport_cfg(sport_of_match(m))["hl"]:
         abort(400)
     try:
         t = float(request.form.get("t", "0"))
@@ -3163,7 +3198,7 @@ def job_page(jid):
     require(can_analyze() or (mm and mm.get("show_analyses")))
     can_rc = is_admin() or cur() == job.get("owner") or cur() == job.get("started_by")
     return render_template("job.html", job=job, match=mm,
-                           hl_types=HIGHLIGHT_TYPES, can_recompute=can_rc,
+                           hl_types=sport_cfg(sport_of_match(mm))["hl"], can_recompute=can_rc,
                            can_manage=(can_manage(mm) if mm else False))
 
 

@@ -19,7 +19,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}⚽ Fußball<b>analyse</b></div>
+  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}{{ sport_icon }} {{ sport_name }}<b>analyse</b></div>
   <div class="right"><a href="/match/{{ m.id }}">← {{ m.home }} vs {{ m.away }}</a></div>
 </div>
 

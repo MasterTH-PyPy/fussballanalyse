@@ -31,7 +31,7 @@
 </head>
 <body>
 <div class="topbar">
-  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}⚽ Fußball<b>analyse</b></div>
+  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}{{ sport_icon }} {{ sport_name }}<b>analyse</b></div>
   <div class="right"><a href="/">← Spiele</a></div>
 </div>
 
@@ -142,6 +142,13 @@
     </form>
     <form method="post" action="/verein/style" style="margin-top:.6rem">
       <input type="hidden" name="id" value="{{ vid }}">
+
+      <label class="f">Sportart</label>
+      <select name="sport" style="max-width:220px">
+        <option value="fussball" {{ 'selected' if (v.sport or 'fussball')=='fussball' }}>⚽ Fußball</option>
+        <option value="handball" {{ 'selected' if v.sport=='handball' }}>🤾 Handball</option>
+      </select>
+      <p class="hint" style="margin:.2rem 0 .7rem">Bestimmt Header-Name, Icon und die verfügbaren Marker für diesen Verein.</p>
 
       <label class="f">Subdomain <span class="hint">(leer = automatisch aus dem Namen)</span></label>
       <input name="subdomain" value="{{ v.subdomain or '' }}" placeholder="z. B. skv-buettelborn" autocomplete="off" style="max-width:320px">
