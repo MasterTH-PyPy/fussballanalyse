@@ -1829,16 +1829,29 @@ def index():
     visible.sort(key=lambda m: (m.get("date") or "", m.get("created") or 0), reverse=True)
     rows = [{"m": m, "n": len(match_analyses(m["id"]))} for m in visible]
     sp = sport_cfg(sport_of_vid(verein_of(cur())))
+    verein_sports = {}
+    if is_admin():
+        for vid, v in load_vereine().items():
+            s = sport_cfg(v.get("sport") or DEFAULT_SPORT)
+            verein_sports[vid] = {"name": v.get("name"), "forms": list(s["forms"]),
+                                  "default": s["players"]}
     return render_template("index.html", rows=rows, me=cur(),
                            can_analyze=can_analyze(), is_admin=is_admin(),
-                           forms=sp["forms"], default_ppt=sp["players"], teams=TEAMS)
+                           forms=sp["forms"], default_ppt=sp["players"], teams=TEAMS,
+                           verein_sports=verein_sports, my_verein=verein_of(cur()))
 
 
 @app.route("/match/new", methods=["POST"])
 def match_new():
     require(can_analyze())
     mid = uuid.uuid4().hex[:12]
-    sp = sport_cfg(sport_of_vid(verein_of(cur())))
+    # Verein des Spiels: Admin darf wählen, alle anderen = eigener Verein
+    vid = verein_of(cur())
+    if is_admin():
+        chosen = request.form.get("verein") or ""
+        if chosen in load_vereine():
+            vid = chosen
+    sp = sport_cfg(sport_of_vid(vid))
     ppt = int(request.form.get("players_per_team", sp["players"]))
     m = {
         "id": mid,
@@ -1853,7 +1866,7 @@ def match_new():
         "side_home": request.form.get("side_home", "").strip(),  # links|rechts|""
         "video": None, "filename": None, "fps": 0, "total": 0, "width": 0, "height": 0,
         "marks": {}, "user_highlights": {}, "owner": cur(), "shared": [], "created": time.time(),
-        "verein": verein_of(cur()),
+        "verein": vid,
     }
     matches[mid] = m
     save_match_meta(m)

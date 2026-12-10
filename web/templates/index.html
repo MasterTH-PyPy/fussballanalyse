@@ -27,6 +27,12 @@
       <div><label class="f">Ergebnis</label><input name="score" placeholder="3:1"></div>
       <div><label class="f">Datum</label><input type="date" name="date"></div>
       <div><label class="f">Uhrzeit</label><input type="time" name="time"></div>
+      {% if is_admin %}
+      <div><label class="f">Verein <span class="hint">(bestimmt Sportart)</span></label>
+        <select name="verein" id="vereinsel">
+          {% for vid, vs in verein_sports.items() %}<option value="{{ vid }}" {{ 'selected' if vid==my_verein }}>{{ vs.name }}</option>{% endfor %}
+        </select></div>
+      {% endif %}
       <div><label class="f">Mannschaft / Altersklasse</label>
         <select name="team" id="team"><option value="">—</option>
           {% for t in teams %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
@@ -69,10 +75,21 @@
 </div>
 
 <script>
+  const VS = {{ verein_sports|tojson }};   // nur für Admin gefüllt: {vid:{name,forms,default}}
+  const vSel=document.getElementById("vereinsel"), pptSel=document.getElementById("ppt");
+  function rebuildPpt(){
+    const info=VS[vSel && vSel.value]; if(!info||!pptSel) return;
+    const cur=pptSel.value;
+    pptSel.innerHTML=info.forms.map(f=>`<option value="${f}">${f}v${f}</option>`).join("");
+    pptSel.value = info.forms.map(String).includes(cur)?cur:String(info.default);
+  }
+  if(vSel){ vSel.addEventListener("change",rebuildPpt); rebuildPpt(); }
+
   const FORM_BY_TEAM={"Bambini":7,"G-Jugend":7,"F-Jugend":7,"E-Jugend":7,"D-Jugend":9,
     "C-Jugend":11,"B-Jugend":11,"A-Jugend":11,"2. Mannschaft":11,"1. Mannschaft":11};
-  const teamSel=document.getElementById("team"), pptSel=document.getElementById("ppt");
-  if(teamSel&&pptSel) teamSel.addEventListener("change",()=>{ const f=FORM_BY_TEAM[teamSel.value]; if(f) pptSel.value=String(f); });
+  const teamSel=document.getElementById("team");
+  if(teamSel&&pptSel) teamSel.addEventListener("change",()=>{ const f=FORM_BY_TEAM[teamSel.value];
+    if(f && [...pptSel.options].some(o=>o.value===String(f))) pptSel.value=String(f); });
 </script>
 </body>
 </html>
