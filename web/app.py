@@ -414,6 +414,42 @@ def coaches_in_verein(vid):
                   if r.get("role") in ("manager", "trainer") and r.get("verein") == vid)
 
 
+# ── Live-Aktivität (in-process; wer ist wo) ───────────────────────────────────
+ACTIVITY = {}   # user -> {"ts": float, "label": str, "ep": str}
+
+
+def _activity_label():
+    """Menschlich lesbar: was/wo macht der Nutzer gerade (aus Endpoint + Spiel)."""
+    ep = request.endpoint or ""
+    args = request.view_args or {}
+    mid, jid = args.get("mid"), args.get("jid")
+    m = matches.get(mid) if mid else None
+    if jid and m is None:
+        j = jobs.get(jid)
+        m = matches.get(j.get("match_id")) if j else None
+    mn = f"{m.get('home', '?')} vs {m.get('away', '?')}" if m else ""
+    base = {
+        "index": "Übersicht", "match_page": "Spiel", "job_page": "Analyse",
+        "match_report": "Bericht", "match_colors": "Team-Farben",
+        "match_calibrate": "Kalibrierung", "team": "Spieler & Gruppen",
+    }.get(ep)
+    if ep.startswith("label"):
+        base = "Ball-Labeling"
+    elif base is None and (ep.startswith("admin") or ep.startswith("verein")):
+        base = "Verwaltung"
+    if base and mn:
+        return f"{base}: {mn}"
+    return base or mn or "unterwegs"
+
+
+def _record_activity():
+    try:
+        ACTIVITY[session["user"]] = {"ts": time.time(), "label": _activity_label(),
+                                     "ep": request.endpoint or ""}
+    except Exception:
+        pass
+
+
 @app.before_request
 def gate():
     ep = request.endpoint or ""
@@ -423,6 +459,7 @@ def gate():
         return redirect(url_for("first_run"))
     if "user" not in session:
         return redirect(url_for("login"))
+    _record_activity()
     if ep.startswith("admin") or ep.startswith("verein"):
         if is_admin():
             return
@@ -1099,6 +1136,29 @@ def admin_detection_run(jid):
         ball_pct=round(100 * tot_ball / tot_n, 1) if tot_n else None,
         miss_frames=len(miss_all), halves=halves,
         candidates=cand_n, labels=_label_stats(job))
+
+
+@app.route("/admin/activity")
+def admin_activity():
+    """Wer ist gerade online und wo – plus laufende/wartende Analysen."""
+    now = time.time()
+    people = []
+    for u, a in sorted(ACTIVITY.items(), key=lambda kv: kv[1]["ts"], reverse=True):
+        age = now - a["ts"]
+        if age > 300:                       # älter als 5 min: gilt als weg
+            continue
+        people.append({"user": u, "role": role_of(u), "label": a["label"],
+                       "ago": int(age), "me": u == cur()})
+    runs = []
+    for j in jobs.values():
+        if j.get("status") in ("running", "queued"):
+            mm = matches.get(j.get("match_id")) or {}
+            runs.append({"match": f"{mm.get('home', '?')} vs {mm.get('away', '?')}",
+                         "label": job_label(j), "by": j.get("started_by", ""),
+                         "status": j.get("status"),
+                         "progress": round(j.get("progress", 0)),
+                         "queue": queue_position(j)})
+    return jsonify(now=int(now), people=people, runs=runs)
 
 
 @app.route("/label")

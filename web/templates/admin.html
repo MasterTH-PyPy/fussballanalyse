@@ -43,6 +43,7 @@
     <button class="atab on" data-pane="benutzer">Benutzer</button>
     <button class="atab" data-pane="vereine">{% if is_admin %}Vereine/Manager{% else %}Mein Verein{% endif %}</button>
     {% if is_admin %}<button class="atab" data-pane="einstellungen">Einstellungen</button>{% endif %}
+    {% if is_admin %}<button class="atab" data-pane="aktivitaet">Aktivität</button>{% endif %}
     <button class="atab" data-pane="profil">Eigenes Profil</button>
   </div>
 
@@ -202,6 +203,18 @@
   </section>
   {% endif %}
 
+  <!-- ── Aktivität (nur Admin) ────────────────────────────────────────────── -->
+  {% if is_admin %}
+  <section class="apane" data-pane="aktivitaet">
+    <p class="hint">Wer gerade online ist und wo – aktualisiert sich alle paar Sekunden.
+      Als „weg" gilt, wer länger als 5 Minuten nichts gemacht hat.</p>
+    <strong>Gerade aktiv</strong>
+    <div id="actPeople">lädt…</div>
+    <strong style="display:block;margin-top:1.1rem">Laufende Analysen</strong>
+    <div id="actRuns"></div>
+  </section>
+  {% endif %}
+
   <!-- ── Eigenes Profil ───────────────────────────────────────────────────── -->
   <section class="apane" data-pane="profil">
     <form class="box" method="post" action="/admin/password">
@@ -222,8 +235,35 @@
       tabs.forEach(x=>x.classList.toggle("on",x===b));
       panes.forEach(x=>x.classList.toggle("on",x.dataset.pane===p));
       if(p==="einstellungen" && !detLoaded){ detLoaded=true; loadDet(); }
+      if(p==="aktivitaet"){ startAct(); } else { stopAct(); }
     });
   })();
+
+  // Live-Aktivität
+  let actTimer=null;
+  function startAct(){ loadAct(); if(!actTimer) actTimer=setInterval(loadAct,5000); }
+  function stopAct(){ if(actTimer){ clearInterval(actTimer); actTimer=null; } }
+  function agoTxt(s){ return s<5?"gerade eben":(s<60?(s+" s her"):(Math.floor(s/60)+" min her")); }
+  async function loadAct(){
+    const pe=document.getElementById("actPeople"), ru=document.getElementById("actRuns");
+    if(!pe) return;
+    try{
+      const d=await (await fetch("/admin/activity")).json();
+      pe.innerHTML = d.people.length
+        ? "<table><tr><th>Nutzer</th><th>Rolle</th><th>gerade</th><th>zuletzt</th></tr>"
+          + d.people.map(p=>"<tr><td>"+p.user+(p.me?" <span class='hint'>(du)</span>":"")
+            +"</td><td class='hint'>"+p.role+"</td><td>"+p.label+"</td><td class='hint'>"+agoTxt(p.ago)
+            +"</td></tr>").join("")+"</table>"
+        : "<p class='hint'>Gerade niemand aktiv.</p>";
+      ru.innerHTML = d.runs.length
+        ? "<table><tr><th>Spiel</th><th>Analyse</th><th>von</th><th>Status</th></tr>"
+          + d.runs.map(r=>{ const st=r.queue?("Warteschlange #"+r.queue)
+              :(r.status==="running"?(r.progress+" %"):r.status);
+            return "<tr><td>"+r.match+"</td><td>"+r.label+"</td><td class='hint'>"+r.by
+              +"</td><td>"+st+"</td></tr>"; }).join("")+"</table>"
+        : "<p class='hint'>Keine laufenden Analysen.</p>";
+    }catch(e){ pe.innerHTML="<p class='bad'>Fehler beim Laden.</p>"; }
+  }
 
   // Benutzer-Filter
   (function(){
