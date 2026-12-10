@@ -897,6 +897,8 @@ def rebuild_from_disk():
         m.setdefault("marks", {})
         m.setdefault("user_highlights", {})
         m.setdefault("shared", [])
+        # alte Gruppen-Freigaben ([Besitzer, Gruppe]-Paare) verwerfen: nur gid-Strings behalten
+        m["shared_groups"] = [g for g in (m.get("shared_groups") or []) if isinstance(g, str)]
         # Video-Pfad wiederfinden
         vids = [q for q in DATA.glob(mid + "_*") if q.suffix.lower() in
                 {".mp4", ".mkv", ".avi", ".mov", ".m4v"}]
@@ -1910,7 +1912,7 @@ def match_page(mid):
         share_players = players_of(cur())
         share_trainers = [t for t in coaches_in_verein(vv) if t != owner]
     # Gruppen-Freigaben (gid): Gruppen im Verein des Spiels, die der Nutzer freigeben darf
-    shared_set = set(m.get("shared_groups") or [])
+    shared_set = {g for g in (m.get("shared_groups") or []) if isinstance(g, str)}
     share_groups = []
     for gid, grp in my_groups().items():
         if grp.get("verein") != vv:
@@ -2902,6 +2904,7 @@ def _match_or_load(mid):
             m.setdefault("marks", {})
             m.setdefault("user_highlights", {})
             m.setdefault("shared", [])
+            m["shared_groups"] = [g for g in (m.get("shared_groups") or []) if isinstance(g, str)]
             vids = [q for q in DATA.glob(mid + "_*") if q.suffix.lower() in
                     {".mp4", ".mkv", ".avi", ".mov", ".m4v"}]
             m["video"] = str(vids[0]) if vids else m.get("video")
