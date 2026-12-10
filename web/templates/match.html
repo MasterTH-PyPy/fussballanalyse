@@ -107,10 +107,10 @@
         <h3>Spiel-Marker (Start / Pause / Ende)</h3>
         <form action="/match/{{ m.id }}/marks" method="post">
           <div class="marks">
-            <div class="mk"><b>① Spielstart <span class="val" id="l_start">—</span></b><br><button type="button" data-k="start">Hier</button></div>
-            <div class="mk"><b>② Pausenstart <span class="val" id="l_ht_start">—</span></b><br><button type="button" data-k="ht_start">Hier</button></div>
-            <div class="mk"><b>③ Pauseende <span class="val" id="l_ht_end">—</span></b><br><button type="button" data-k="ht_end">Hier</button></div>
-            <div class="mk"><b>④ Spielende <span class="val" id="l_end">—</span></b><br><button type="button" data-k="end">Hier</button></div>
+            <div class="mk" data-k="start" style="cursor:pointer"><b>① Spielstart <span class="val" id="l_start">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
+            <div class="mk" data-k="ht_start" style="cursor:pointer"><b>② Pausenstart <span class="val" id="l_ht_start">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
+            <div class="mk" data-k="ht_end" style="cursor:pointer"><b>③ Pauseende <span class="val" id="l_ht_end">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
+            <div class="mk" data-k="end" style="cursor:pointer"><b>④ Spielende <span class="val" id="l_end">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
           </div>
           <input type="hidden" name="start" id="start"><input type="hidden" name="ht_start" id="ht_start">
           <input type="hidden" name="ht_end" id="ht_end"><input type="hidden" name="end" id="end">
@@ -282,14 +282,6 @@
     document.querySelectorAll(".marks.ro .mk[data-seek]").forEach(el=>{
       const k=el.dataset.seek;
       if(marks[k]!=null){ el.style.cursor="pointer"; el.onclick=()=>{ player.currentTime=marks[k]; player.play(); }; }
-    });
-    // Bearbeiten-Modus: Klick auf die gesetzte Zeit springt an die Marke
-    document.querySelectorAll(".marks:not(.ro) .val").forEach(el=>{
-      el.style.cursor="pointer"; el.title="zur Marke springen";
-      el.onclick=()=>{ const k=el.id.replace(/^l_/,"");
-        const v=parseFloat((document.getElementById(k)||{}).value);
-        const t=!isNaN(v)?v:marks[k];
-        if(t!=null){ player.currentTime=t; player.play(); } };
     });
   }
 
