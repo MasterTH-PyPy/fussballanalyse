@@ -48,6 +48,8 @@
 
   <!-- ── Benutzer ─────────────────────────────────────────────────────────── -->
   <section class="apane on" data-pane="benutzer">
+    <p style="margin:.2rem 0 .8rem"><a href="/team" class="markchip">👥 Spieler &amp; Gruppen verwalten →</a>
+      <span class="hint">Spieler Trainern zuordnen, Gruppen anlegen und teilen</span></p>
     <div class="utabs">
       <button class="ut on" data-role="">Alle ({{ users|length }})</button>
       {% if is_admin %}<button class="ut" data-role="admin">Admins ({{ users.values()|selectattr('role','equalto','admin')|list|length }})</button>{% endif %}
