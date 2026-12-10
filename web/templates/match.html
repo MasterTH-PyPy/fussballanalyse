@@ -114,10 +114,10 @@
         <h3>Spiel-Marker (Start / Pause / Ende)</h3>
         <form action="/match/{{ m.id }}/marks" method="post">
           <div class="marks">
-            <div class="mk" data-k="start" style="cursor:pointer"><b>① Spielstart <span class="val" id="l_start">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
-            <div class="mk" data-k="ht_start" style="cursor:pointer"><b>② Pausenstart <span class="val" id="l_ht_start">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
-            <div class="mk" data-k="ht_end" style="cursor:pointer"><b>③ Pauseende <span class="val" id="l_ht_end">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
-            <div class="mk" data-k="end" style="cursor:pointer"><b>④ Spielende <span class="val" id="l_end">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
+            <div class="mk" data-k="start"><b>① Spielstart <span class="val" id="l_start">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
+            <div class="mk" data-k="ht_start"><b>② Pausenstart <span class="val" id="l_ht_start">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
+            <div class="mk" data-k="ht_end"><b>③ Pauseende <span class="val" id="l_ht_end">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
+            <div class="mk" data-k="end"><b>④ Spielende <span class="val" id="l_end">—</span></b><br><button type="button" tabindex="-1">Zeitpunkt setzen</button></div>
           </div>
           <input type="hidden" name="start" id="start"><input type="hidden" name="ht_start" id="ht_start">
           <input type="hidden" name="ht_end" id="ht_end"><input type="hidden" name="end" id="end">
@@ -299,8 +299,9 @@
     document.querySelectorAll(".speed button").forEach(b=>b.onclick=()=>{
       player.playbackRate=parseFloat(b.dataset.s);
       document.querySelectorAll(".speed button").forEach(x=>x.classList.toggle("on",x===b)); });
-    document.querySelectorAll("[data-k]").forEach(b=>b.onclick=()=>{
-      const k=b.dataset.k,t=player.currentTime;
+    // Zeitpunkt nur über den Button „Zeitpunkt setzen" setzen – nicht beim Klick auf die Box
+    document.querySelectorAll(".marks .mk[data-k] button").forEach(btn=>btn.onclick=()=>{
+      const k=btn.closest("[data-k]").dataset.k, t=player.currentTime;
       document.getElementById(k).value=t.toFixed(2);
       document.getElementById("l_"+k).textContent=mmss(t);
     });
