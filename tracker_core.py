@@ -399,8 +399,12 @@ def run(video: str, model_pt: str, cfg: Config,
     # Optionales Ball-Spezialmodell (zweiter Pass nur für den Ball)
     ball_model = None
     if cfg.ball_model:
-        print(f"[Modell] Ball-Spezialmodell aktiv: {cfg.ball_model} (conf {cfg.ball_conf})")
-        ball_model = load_tracker_model(cfg.ball_model, cfg)
+        if not Path(cfg.ball_model).exists():
+            print(f"[Modell] BALL_MODEL gesetzt, aber nicht gefunden: {cfg.ball_model} "
+                  f"-> Ball-Pass uebersprungen (Ball kommt aus dem Hauptmodell)")
+        else:
+            print(f"[Modell] Ball-Spezialmodell aktiv: {cfg.ball_model} (conf {cfg.ball_conf})")
+            ball_model = load_tracker_model(cfg.ball_model, cfg)
 
     cap = open_capture(video, decode_backend)
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
