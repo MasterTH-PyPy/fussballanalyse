@@ -128,6 +128,19 @@
         {% endif %}
         {% endif %}
 
+        {% if m.video %}
+        <div class="box" style="margin-top:.6rem">
+          <strong>Marker setzen</strong>
+          <p class="hint" style="margin:.2rem 0 .5rem">Setzt einen Marker am aktuellen Videozeitpunkt – ganz ohne Analyse.</p>
+          <div class="quickhl" style="display:flex;flex-wrap:wrap;gap:.4rem">
+            {% for t in hl_types %}<button type="button" class="qh" data-type="{{ t }}">{{ t }}</button>{% endfor %}
+          </div>
+          <strong style="display:block;margin-top:.7rem">Meine Marker</strong>
+          <ul id="myhl" class="hllist" style="list-style:none;padding:0;margin:.3rem 0 0"></ul>
+          <p id="myhl_empty" class="hint" style="margin:.3rem 0 0">Noch keine Marker.</p>
+        </div>
+        {% endif %}
+
         <button type="button" id="fs" class="fsbtn">⛶ Vollbild</button>
       </div>
 
