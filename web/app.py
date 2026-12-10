@@ -11,6 +11,9 @@ der bewährten Engine (tracker_core -> events), per Hardlink auf das Spiel-Video
 """
 
 import base64
+import colorsys
+import urllib.parse
+import urllib.request
 import datetime
 import json
 import os
@@ -200,6 +203,41 @@ def verein_name(vid):
     return (load_vereine().get(vid) or {}).get("name", "—") if vid else "—"
 
 
+def _slug(s):
+    s = (s or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        s = s.replace(a, b)
+    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")
+
+
+def verein_subdomain(v):
+    """Das Subdomain-Label eines Vereins: explizit gesetzt oder aus dem Namen."""
+    return v.get("subdomain") or _slug(v.get("name"))
+
+
+def subdomain_vid():
+    """Verein aus der aufgerufenen Subdomain (skv-buettelborn.fussballanalyse.de)."""
+    host = (request.host or "").split(":")[0].lower()
+    parts = host.split(".")
+    if len(parts) < 3 or parts[0] in ("www",):
+        return None
+    sub = parts[0]
+    for vid, v in load_vereine().items():
+        if verein_subdomain(v) == sub:
+            return vid
+    return None
+
+
+def active_vid():
+    """Verein fürs Branding: zuerst per Subdomain, sonst der des angemeldeten Nutzers."""
+    return subdomain_vid() or (verein_of(cur()) if cur() else None)
+
+
+def _hexval(s):
+    s = (s or "").strip().lower()
+    return s if re.fullmatch(r"#[0-9a-f]{6}", s) else ""
+
+
 GROUPS_FILE = DATA / "groups.json"
 
 
@@ -360,7 +398,7 @@ def require(cond):
 # Admin-Endpunkte, die auch ein Manager (für den eigenen Verein) nutzen darf:
 MANAGER_ADMIN_EPS = {"admin", "admin_add", "admin_role", "admin_delete",
                      "admin_trainer", "admin_password", "admin_setpw",
-                     "verein_style", "verein_logo"}
+                     "verein_style", "verein_logo", "verein_colors"}
 LOGO_DIR = DATA / "logos"
 LOGO_EXT = {"png", "jpg", "jpeg", "webp", "gif", "svg"}
 
@@ -1283,8 +1321,87 @@ def verein_style():
     v = load_vereine()
     if vid in v:
         v[vid]["css"] = (request.form.get("css") or "")[:20000]
+        v[vid]["accent"] = _hexval(request.form.get("accent"))
+        v[vid]["accent2"] = _hexval(request.form.get("accent2"))
+        sub = _slug(request.form.get("subdomain") or "")
+        # Subdomain muss eindeutig sein (nicht von einem anderen Verein belegt)
+        if sub and any(k != vid and verein_subdomain(vv) == sub for k, vv in v.items()):
+            sub = v[vid].get("subdomain", "")
+        v[vid]["subdomain"] = sub
         save_vereine(v)
     return redirect(url_for("admin"))
+
+
+def extract_palette(url):
+    """Grobe Markenfarben einer Website lesen: theme-color + häufigste gesättigte
+    Farben aus HTML und bis zu vier verlinkten Stylesheets."""
+    def fetch(u, limit=500_000):
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0 fussballanalyse"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return r.read(limit).decode("utf-8", "ignore")
+
+    def norm(h):
+        h = h.lstrip("#").lower()
+        if len(h) == 3:
+            h = "".join(c * 2 for c in h)
+        return "#" + h if re.fullmatch(r"[0-9a-f]{6}", h) else None
+
+    def hsv(c):
+        r, g, b = (int(c[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        return colorsys.rgb_to_hsv(r, g, b)
+
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    html = fetch(url)
+    texts = [html]
+    theme = None
+    mt = (re.search(r'name=["\']theme-color["\'][^>]*content=["\']([^"\']+)', html, re.I)
+          or re.search(r'content=["\']([^"\']+)["\'][^>]*name=["\']theme-color', html, re.I))
+    if mt:
+        theme = norm(mt.group(1).strip()) if mt.group(1).strip().startswith("#") else None
+    for href in re.findall(r'<link[^>]+rel=["\']?stylesheet["\']?[^>]*href=["\']([^"\']+)',
+                           html, re.I)[:4]:
+        try:
+            texts.append(fetch(urllib.parse.urljoin(url, href), 300_000))
+        except Exception:
+            pass
+    blob = "\n".join(texts)
+    counts = {}
+    for h in re.findall(r'#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b', blob):
+        c = norm(h)
+        if c:
+            counts[c] = counts.get(c, 0) + 1
+    for mm in re.findall(r'rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)', blob):
+        try:
+            c = "#%02x%02x%02x" % tuple(min(255, int(x)) for x in mm)
+            counts[c] = counts.get(c, 0) + 1
+        except Exception:
+            pass
+    cand = sorted((c for c in counts if hsv(c)[1] >= 0.25 and 0.12 <= hsv(c)[2] <= 0.96),
+                  key=lambda c: -counts[c])
+    picked = []
+    for c in cand:
+        if all(abs(hsv(c)[0] - hsv(p)[0]) > 0.06 for p in picked):
+            picked.append(c)
+        if len(picked) >= 5:
+            break
+    if theme and theme not in picked:
+        picked.insert(0, theme)
+    return picked[:5]
+
+
+@app.route("/verein/colors", methods=["POST"])
+def verein_colors():
+    url = (request.form.get("url") or "").strip()
+    if not url:
+        return jsonify(error="Keine URL angegeben.", colors=[])
+    try:
+        pal = extract_palette(url)
+    except Exception:
+        return jsonify(error="Die Seite konnte nicht gelesen werden.", colors=[])
+    if not pal:
+        return jsonify(error="Keine markanten Farben gefunden.", colors=[])
+    return jsonify(colors=pal, accent=pal[0], accent2=(pal[1] if len(pal) > 1 else pal[0]))
 
 
 @app.route("/verein/logo", methods=["POST"])
@@ -1315,8 +1432,19 @@ def verein_logo():
 
 @app.route("/branding.css")
 def branding_css():
-    css = (load_vereine().get(verein_of(cur())) or {}).get("css", "") or ""
-    return app.response_class(css, mimetype="text/css")
+    v = load_vereine().get(active_vid()) or {}
+    out = []
+    a, a2 = v.get("accent"), v.get("accent2")
+    if a or a2:
+        decl = []
+        if a:
+            decl.append(f"--accent:{a}")
+        if a2:
+            decl.append(f"--accent2:{a2}")
+        out.append(":root{ " + "; ".join(decl) + "; }")
+    if v.get("css"):
+        out.append(v["css"])
+    return app.response_class("\n".join(out), mimetype="text/css")
 
 
 @app.route("/branding/logo/<vid>")
@@ -1332,8 +1460,7 @@ def branding_logo(vid):
 
 @app.context_processor
 def _branding_ctx():
-    u = cur()
-    vid = verein_of(u) if u else None
+    vid = active_vid()
     v = (load_vereine().get(vid) or {}) if vid else {}
     return {"brand_logo": (url_for("branding_logo", vid=vid) if v.get("logo") else None)}
 

@@ -140,27 +140,53 @@
       {% if v.logo %}<img src="/branding/logo/{{ vid }}?v={{ v.logo }}" alt="Logo" style="height:34px;border-radius:5px;background:#ffffff14;padding:3px">{% endif %}
       <input type="file" name="logo" accept="image/*"><button type="submit">Logo speichern</button>
     </form>
-    <form method="post" action="/verein/style" style="margin-top:.5rem">
+    <form method="post" action="/verein/style" style="margin-top:.6rem">
       <input type="hidden" name="id" value="{{ vid }}">
-      <label class="f">Eigenes CSS <span class="hint">(überschreibt das Standard-Design für diesen Verein)</span></label>
-      <textarea name="css" rows="5" spellcheck="false" style="width:100%;font-family:monospace;font-size:.85rem"
-                placeholder=":root{ --accent:#c62828; }  .topbar{ background:#111; }">{{ v.css or '' }}</textarea>
-      <button type="submit" style="margin-top:.4rem">CSS speichern</button>
+
+      <label class="f">Subdomain <span class="hint">(leer = automatisch aus dem Namen)</span></label>
+      <input name="subdomain" value="{{ v.subdomain or '' }}" placeholder="z. B. skv-buettelborn" autocomplete="off" style="max-width:320px">
+
+      <label class="f" style="margin-top:.7rem">Vereinsfarben</label>
+      <div class="row" style="gap:1rem;align-items:center;flex-wrap:wrap">
+        <label class="row" style="gap:.4rem;align-items:center;margin:0">Primär
+          <input type="color" name="accent" id="acc_{{ vid }}" value="{{ v.accent or '#22c55e' }}" style="width:46px;height:34px;padding:2px">
+        </label>
+        <label class="row" style="gap:.4rem;align-items:center;margin:0">Sekundär
+          <input type="color" name="accent2" id="acc2_{{ vid }}" value="{{ v.accent2 or '#16a34a' }}" style="width:46px;height:34px;padding:2px">
+        </label>
+        <span id="prev_{{ vid }}" style="padding:.35rem .9rem;border-radius:8px;color:#fff;background:{{ v.accent or '#22c55e' }}">Beispiel</span>
+      </div>
+
+      <div class="row" style="gap:.5rem;align-items:center;margin-top:.6rem;flex-wrap:wrap">
+        <input id="url_{{ vid }}" placeholder="Vereins-Website (URL) für Farbvorschlag" autocomplete="off" style="flex:1 1 220px">
+        <button type="button" onclick="suggestColors('{{ vid }}')">Farben vorschlagen</button>
+      </div>
+      <div id="sw_{{ vid }}" style="display:flex;gap:.4rem;flex-wrap:wrap;margin-top:.4rem"></div>
+
+      <details style="margin-top:.6rem"><summary class="hint">Erweitertes CSS (optional)</summary>
+        <textarea name="css" rows="5" spellcheck="false" style="width:100%;font-family:monospace;font-size:.85rem;margin-top:.3rem"
+                  placeholder=".topbar{ background:#111; }">{{ v.css or '' }}</textarea>
+      </details>
+
+      <button type="submit" style="margin-top:.6rem">Branding speichern</button>
     </form>
   {% endmacro %}
 
   <section class="apane" data-pane="vereine">
   {% if is_admin %}
+    <input id="vfilter" placeholder="Verein suchen…" autocomplete="off" style="margin:.2rem 0 .7rem">
     {% for vid, v in vereine.items() %}
-    <div class="box" style="margin-bottom:.8rem">
-      <form method="post" action="/verein/rename" class="row" style="margin:0 0 .3rem;gap:.4rem">
+    <details class="sec vrow" data-name="{{ v.name|lower }} {{ v.subdomain or '' }}">
+      <summary>{{ v.name }}{% if v.subdomain %} <span class="hint">· {{ v.subdomain }}</span>{% endif %}</summary>
+      <form method="post" action="/verein/rename" class="row" style="margin:.3rem 0;gap:.4rem">
         <input type="hidden" name="id" value="{{ vid }}">
         <input name="name" value="{{ v.name }}" style="flex:1"><button type="submit">umbenennen</button>
       </form>
       {{ brand_editor(vid, v) }}
-    </div>
+    </details>
     {% endfor %}
-    <form class="box" method="post" action="/verein/add">
+    <p id="vnone" class="hint" style="display:none">Keine Treffer.</p>
+    <form class="box" method="post" action="/verein/add" style="margin-top:.8rem">
       <label class="f">Neuen Verein anlegen</label>
       <div class="row" style="gap:.5rem"><input name="name" required placeholder="Vereinsname" style="flex:1"><button type="submit">anlegen</button></div>
     </form>
@@ -336,6 +362,39 @@
       h+="</table></div>";
       out.innerHTML=h;
     }catch(e){ out.innerHTML="<p class='bad'>Fehler bei der Auswertung.</p>"; }
+  }
+
+  // Vereine-Filter
+  (function(){
+    const f=document.getElementById("vfilter"); if(!f) return;
+    const rows=[...document.querySelectorAll(".vrow")], none=document.getElementById("vnone");
+    f.addEventListener("input",()=>{ const q=f.value.trim().toLowerCase(); let n=0;
+      rows.forEach(r=>{ const ok=!q||r.dataset.name.includes(q); r.style.display=ok?"":"none"; if(ok)n++; });
+      if(none) none.style.display=n?"none":""; });
+  })();
+
+  // Farb-Picker: Vorschau + Vorschlag aus Vereins-URL
+  function updatePrev(vid){ const p=document.getElementById("prev_"+vid), a=document.getElementById("acc_"+vid);
+    if(p&&a) p.style.background=a.value; }
+  document.addEventListener("input",(e)=>{ const id=e.target&&e.target.id||"";
+    if(id.indexOf("acc_")===0) updatePrev(id.slice(4)); });
+  function setAccent(vid,a,a2){ const e1=document.getElementById("acc_"+vid), e2=document.getElementById("acc2_"+vid);
+    if(e1&&a) e1.value=a; if(e2&&a2) e2.value=a2; updatePrev(vid); }
+  function suggestColors(vid){
+    const u=(document.getElementById("url_"+vid).value||"").trim();
+    const sw=document.getElementById("sw_"+vid);
+    if(!u){ sw.innerHTML="<span class='hint'>Bitte eine URL eingeben.</span>"; return; }
+    sw.innerHTML="<span class='hint'>lädt…</span>";
+    const fd=new FormData(); fd.append("url",u);
+    fetch("/verein/colors",{method:"POST",body:fd}).then(r=>r.json()).then(d=>{
+      if((!d.colors||!d.colors.length)){ sw.innerHTML="<span class='hint'>"+(d.error||"Nichts gefunden.")+"</span>"; return; }
+      sw.innerHTML="<span class='hint' style='align-self:center'>Klick übernimmt als Primärfarbe:</span>";
+      d.colors.forEach(c=>{ const b=document.createElement("button"); b.type="button"; b.title=c;
+        b.style.cssText="width:28px;height:28px;border-radius:6px;border:1px solid var(--border);cursor:pointer;background:"+c;
+        b.onclick=()=>{ document.getElementById("acc_"+vid).value=c; updatePrev(vid); };
+        sw.appendChild(b); });
+      if(d.accent) setAccent(vid,d.accent,d.accent2);
+    }).catch(()=>{ sw.innerHTML="<span class='hint'>Fehler beim Abrufen.</span>"; });
   }
 </script>
 </body>
