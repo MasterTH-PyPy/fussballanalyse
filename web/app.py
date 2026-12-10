@@ -359,7 +359,8 @@ def require(cond):
 
 # Admin-Endpunkte, die auch ein Manager (für den eigenen Verein) nutzen darf:
 MANAGER_ADMIN_EPS = {"admin", "admin_add", "admin_role", "admin_delete",
-                     "admin_trainer", "admin_password", "verein_style", "verein_logo"}
+                     "admin_trainer", "admin_password", "admin_setpw",
+                     "verein_style", "verein_logo"}
 LOGO_DIR = DATA / "logos"
 LOGO_EXT = {"png", "jpg", "jpeg", "webp", "gif", "svg"}
 
@@ -1390,6 +1391,19 @@ def admin_password():
     users = load_users()
     if me in users and len(p) >= 6:
         users[me]["hash"] = generate_password_hash(p)
+        save_users(users)
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/setpw", methods=["POST"])
+def admin_setpw():
+    """Passwort eines anderen Nutzers zurücksetzen (Admin global, Manager im Verein)."""
+    u, p = request.form.get("username", ""), request.form.get("password", "")
+    if not can_manage_user(u):
+        abort(403)
+    users = load_users()
+    if u in users and len(p) >= 6:
+        users[u]["hash"] = generate_password_hash(p)
         save_users(users)
     return redirect(url_for("admin"))
 
