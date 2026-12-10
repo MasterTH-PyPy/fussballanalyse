@@ -2890,9 +2890,31 @@ def sketches_list(mid):
     return jsonify(sketches=_sketch_list(m))
 
 
+def _match_or_load(mid):
+    """Match aus dem Speicher, sonst von der Platte nachladen (Robustheit)."""
+    m = matches.get(mid)
+    if m:
+        return m
+    p = DATA / f"{mid}_match.json"
+    if p.exists():
+        try:
+            m = json.loads(p.read_text(encoding="utf-8"))
+            m.setdefault("marks", {})
+            m.setdefault("user_highlights", {})
+            m.setdefault("shared", [])
+            vids = [q for q in DATA.glob(mid + "_*") if q.suffix.lower() in
+                    {".mp4", ".mkv", ".avi", ".mov", ".m4v"}]
+            m["video"] = str(vids[0]) if vids else m.get("video")
+            matches[mid] = m
+            return m
+        except Exception:
+            return None
+    return None
+
+
 @app.route("/match/<mid>/sketch/save", methods=["POST"])
 def sketch_save(mid):
-    m = matches.get(mid)
+    m = _match_or_load(mid)
     if not m:
         abort(404)
     require(can_manage(m))      # Skizzen erstellen nur Trainer/Verwalter
