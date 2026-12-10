@@ -283,6 +283,14 @@
       const k=el.dataset.seek;
       if(marks[k]!=null){ el.style.cursor="pointer"; el.onclick=()=>{ player.currentTime=marks[k]; player.play(); }; }
     });
+    // Bearbeiten-Modus: Klick auf die gesetzte Zeit springt an die Marke
+    document.querySelectorAll(".marks:not(.ro) .val").forEach(el=>{
+      el.style.cursor="pointer"; el.title="zur Marke springen";
+      el.onclick=()=>{ const k=el.id.replace(/^l_/,"");
+        const v=parseFloat((document.getElementById(k)||{}).value);
+        const t=!isNaN(v)?v:marks[k];
+        if(t!=null){ player.currentTime=t; player.play(); } };
+    });
   }
 
   // Eigene Highlights (AJAX, damit der Vollbild-Modus beim Setzen/Löschen erhalten bleibt)

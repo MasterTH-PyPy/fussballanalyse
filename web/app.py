@@ -1602,7 +1602,7 @@ def match_page(mid):
     start_sec = round((mk.get("start") or 0) / fps, 2)
     end_sec = round((mk.get("end") if mk.get("end") is not None else (m.get("total") or 0)) / fps, 2)
     uh = m.get("user_highlights", {})
-    can_edit = is_admin() or cur() == m.get("owner") or (is_manager() and same_verein(m))
+    can_edit = can_manage(m)   # Admin, Manager (eigener Verein), Owner, freigegebener Trainer
     my_hl = _my_hl_view(m, cur())
     others = ({u: _my_hl_view(m, u) for u, v in uh.items() if u != cur() and v}
               if can_edit else {})
@@ -2802,7 +2802,7 @@ def match_marks(mid):
     m = matches.get(mid)
     if not m:
         abort(404)
-    require(can_analyze() and (is_admin() or cur() == m.get("owner")))
+    require(can_manage(m))     # Admin/Manager/Owner/freigegebener Trainer – keine Spieler
     fps, total = m["fps"] or 25.0, m["total"] or 0
 
     def fr(key):
