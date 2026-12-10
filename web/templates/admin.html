@@ -22,6 +22,11 @@
   .metric{display:inline-block;min-width:7rem;margin:.2rem .8rem .2rem 0}
   .metric b{font-size:1.15rem}
   .warn{color:#e0a000}.bad{color:#e05555}.good{color:#30d158}
+  /* Detektions-Auswertung aus der schmalen Admin-Spalte ausbrechen lassen */
+  #detOut{position:relative;left:50%;transform:translateX(-50%);width:min(1080px,92vw)}
+  #detOut table{width:100%;border-collapse:collapse;margin-top:.6rem}
+  #detOut th,#detOut td{padding:.4rem .7rem;text-align:left;white-space:nowrap;border-bottom:1px solid var(--border)}
+  #detOut td:first-child,#detOut th:first-child{white-space:normal;word-break:break-all;width:100%}
 </style>
 </head>
 <body>
