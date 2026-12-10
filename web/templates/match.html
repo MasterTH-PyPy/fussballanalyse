@@ -85,8 +85,8 @@
   {% else %}
 
     <div class="box">
-     <div id="viewer" class="viewer">
-      <div class="vcol">
+     <div id="viewer" class="viewer" style="display:flex;gap:1rem;align-items:flex-start;flex-wrap:wrap">
+      <div class="vcol" style="flex:3 1 520px;min-width:320px">
         <div class="vidbox"><video id="player" controls src="/match/{{ m.id }}/video"></video></div>
         <div class="seek">
           <button type="button" data-d="-60">−1min</button>
@@ -128,21 +128,23 @@
         {% endif %}
         {% endif %}
 
-        {% if m.video %}
-        <div class="box" style="margin-top:.6rem">
+        <button type="button" id="fs" class="fsbtn">⛶ Vollbild</button>
+      </div>
+
+      {% if m.video %}
+      <div class="markcol" style="flex:1 1 300px;min-width:260px">
+        <div class="box" style="margin:0">
           <strong>Marker setzen</strong>
           <p class="hint" style="margin:.2rem 0 .5rem">Setzt einen Marker am aktuellen Videozeitpunkt – ganz ohne Analyse.</p>
           <div class="quickhl" style="display:flex;flex-wrap:wrap;gap:.4rem">
             {% for t in hl_types %}<button type="button" class="qh" data-type="{{ t }}">{{ t }}</button>{% endfor %}
           </div>
           <strong style="display:block;margin-top:.7rem">Meine Marker</strong>
-          <ul id="myhl" class="hllist" style="list-style:none;padding:0;margin:.3rem 0 0"></ul>
+          <ul id="myhl" class="hllist" style="list-style:none;padding:0;margin:.3rem 0 0;max-height:60vh;overflow-y:auto"></ul>
           <p id="myhl_empty" class="hint" style="margin:.3rem 0 0">Noch keine Marker.</p>
         </div>
-        {% endif %}
-
-        <button type="button" id="fs" class="fsbtn">⛶ Vollbild</button>
       </div>
+      {% endif %}
 
      </div>
     </div>
@@ -316,7 +318,8 @@
     const fd=new FormData(); fd.append("type",type); fd.append("t",t.toFixed(2)); fd.append("ajax","1");
     if(btn){ btn.classList.add("ok"); setTimeout(()=>btn.classList.remove("ok"),450); }
     const r=await fetch(HLADD,{method:"POST",body:fd});
-    if(r.ok){ myHl=(await r.json()).hl; renderMyHl(); }
+    if(r.ok){ myHl=(await r.json()).hl; renderMyHl();
+      const ul=document.getElementById("myhl"); if(ul) ul.scrollTop=ul.scrollHeight; }
   }
   document.querySelectorAll(".quickhl .qh").forEach(b=>b.addEventListener("click",()=>addHl(b.dataset.type,b)));
   const hladd=document.getElementById("hladd");
