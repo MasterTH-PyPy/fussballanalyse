@@ -313,84 +313,122 @@ def _hexval(s):
 GROUPS_FILE = DATA / "groups.json"
 
 
-def load_groups():
+GROUP_SHARES_FILE = DATA / "group_shares.json"   # Alt-Datei, nur für die einmalige Migration
+
+
+def _is_new_groups(g):
+    return all(isinstance(v, dict) and "players" in v for v in g.values()) if g else True
+
+
+def _migrate_old_groups(old):
+    """Altes Format {trainer: {gruppe: [spieler]}} (+ group_shares) -> gruppenzentriert
+    {gid: {verein, name, players, trainers}}. Gruppe ist die Einheit; Spieler UND
+    Trainer hängen an der Gruppe."""
     try:
-        return json.loads(GROUPS_FILE.read_text(encoding="utf-8"))   # {trainer: {gruppe: [spieler]}}
+        shares = json.loads(GROUP_SHARES_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        shares = {}
+    new = {}
+    for owner, gmap in old.items():
+        if not isinstance(gmap, dict):
+            continue
+        for gname, players in gmap.items():
+            trs = [owner] + [t for t in shares.get(owner, {}).get(gname, []) if t != owner]
+            new[uuid.uuid4().hex[:12]] = {
+                "verein": verein_of(owner), "name": gname,
+                "players": sorted(set(players or [])), "trainers": sorted(set(trs))}
+    # lose Spieler->Trainer-Zuordnungen (altes 'trainers'/'trainer'-Feld) -> Auto-Gruppen
+    auto = {}
+    for pname, rec in load_users().items():
+        if rec.get("role") != "spieler":
+            continue
+        tf = rec.get("trainers")
+        trs = tf if isinstance(tf, list) else ([rec["trainer"]] if rec.get("trainer") else [])
+        for tr in trs:
+            if any(pname in grp["players"] and tr in grp["trainers"] for grp in new.values()):
+                continue
+            if tr not in auto:
+                gid = uuid.uuid4().hex[:12]
+                new[gid] = {"verein": verein_of(tr), "name": f"Team {tr}",
+                            "players": [], "trainers": [tr]}
+                auto[tr] = gid
+            if pname not in new[auto[tr]]["players"]:
+                new[auto[tr]]["players"].append(pname)
+    for grp in new.values():
+        grp["players"] = sorted(set(grp["players"]))
+    return new
+
+
+def load_groups():
+    """Gruppenzentriert: {gid: {verein, name, players[], trainers[]}}.
+    Altes Format wird beim ersten Laden transparent migriert."""
+    try:
+        g = json.loads(GROUPS_FILE.read_text(encoding="utf-8"))
     except Exception:
         return {}
+    if g and not _is_new_groups(g):
+        g = _migrate_old_groups(g)
+        save_groups(g)
+    return g
 
 
 def save_groups(g):
     GROUPS_FILE.write_text(json.dumps(g, indent=2), encoding="utf-8")
 
 
-GROUP_SHARES_FILE = DATA / "group_shares.json"
+def groups_in_verein(vid):
+    return {gid: g for gid, g in load_groups().items() if g.get("verein") == vid}
 
 
-def load_group_shares():
-    try:
-        return json.loads(GROUP_SHARES_FILE.read_text(encoding="utf-8"))  # {besitzer: {gruppe: [co-trainer]}}
-    except Exception:
-        return {}
-
-
-def save_group_shares(s):
-    GROUP_SHARES_FILE.write_text(json.dumps(s, indent=2), encoding="utf-8")
-
-
-def usable_groups(user):
-    """Gruppen, die 'user' verwenden darf: eigene + von anderen Trainern geteilte.
-    Key = Anzeigename (geteilte als 'Besitzer: Gruppe'), Value = Mitgliederliste."""
+def my_groups():
+    """Gruppen, die der aktuelle Nutzer sehen/verwalten/nutzen darf."""
     g = load_groups()
-    out = {name: list(mem) for name, mem in g.get(user, {}).items()}
-    for owner, gmap in load_group_shares().items():
-        if owner == user:
-            continue
-        owner_groups = g.get(owner, {})
-        for gname, cotr in gmap.items():
-            if user in cotr and gname in owner_groups:
-                out[f"{owner}: {gname}"] = list(owner_groups[gname])
-    return out
+    u = cur()
+    if is_admin():
+        return g
+    if is_manager():
+        vv = verein_of(u)
+        return {k: x for k, x in g.items() if x.get("verein") == vv}
+    key = "trainers" if role_of(u) in ("trainer", "analyst") else "players"
+    return {k: x for k, x in g.items() if u in (x.get(key) or [])}
 
 
-GSEP = "\x1f"   # Trenner im Gruppen-Freigabe-Wert: "<besitzer>\x1f<gruppe>"
-
-
-def usable_group_pairs(user):
-    """(Besitzer, Gruppe)-Paare, die 'user' freigeben darf: eigene + geteilte."""
-    g = load_groups()
-    pairs = [(user, name) for name in g.get(user, {})]
-    for owner, gmap in load_group_shares().items():
-        if owner == user:
-            continue
-        og = g.get(owner, {})
-        for gname, cotr in gmap.items():
-            if user in cotr and gname in og:
-                pairs.append((owner, gname))
-    return pairs
-
-
-def controllable_players(user):
-    """Spieler, die 'user' freigeben darf: eigene + Mitglieder nutzbarer Gruppen."""
-    s = set(players_of(user))
-    for mem in usable_groups(user).values():
-        s.update(mem)
-    return s
+def group_can_manage(g):
+    """Admin, Manager im Verein der Gruppe, oder ein Trainer-Mitglied der Gruppe."""
+    return (is_admin() or (is_manager() and verein_of(cur()) == g.get("verein"))
+            or cur() in (g.get("trainers") or []))
 
 
 def trainers_of(player, users=None):
-    """Trainer eines Spielers als Liste (unterstützt Alt-Feld 'trainer' = einzelner String)."""
-    rec = (users or load_users()).get(player) or {}
-    tr = rec.get("trainers")
-    if isinstance(tr, list):
-        return tr
-    return [rec["trainer"]] if rec.get("trainer") else []
+    """Trainer eines Spielers = Trainer aller Gruppen, in denen der Spieler ist."""
+    out = set()
+    for grp in load_groups().values():
+        if player in (grp.get("players") or []):
+            out.update(grp.get("trainers") or [])
+    return sorted(out)
+
+
+def groups_of_player(player):
+    """Gruppennamen, in denen der Spieler ist (für die Admin-Anzeige)."""
+    return sorted(grp.get("name", "") for grp in load_groups().values()
+                  if player in (grp.get("players") or []))
 
 
 def players_of(trainer):
-    u = load_users()
-    return sorted(n for n, rec in u.items()
-                  if rec.get("role") == "spieler" and trainer in trainers_of(n, u))
+    """Spieler aus allen Gruppen, in denen 'trainer' Trainer ist."""
+    out = set()
+    for grp in load_groups().values():
+        if trainer in (grp.get("trainers") or []):
+            out.update(grp.get("players") or [])
+    return sorted(out)
+
+
+def controllable_players(user):
+    """Spieler, die 'user' freigeben darf: aus allen Gruppen, die er sieht/verwaltet."""
+    out = set()
+    for grp in my_groups().values():
+        out.update(grp.get("players") or [])
+    return out
 
 
 def all_players():
@@ -431,17 +469,14 @@ def can_analyze():
 
 
 def _in_shared_group(obj, user):
-    """Ist 'user' aktuell Mitglied einer Gruppe, mit der 'obj' geteilt ist? (dynamisch)"""
+    """Ist 'user' Spieler oder Trainer einer Gruppe, mit der 'obj' geteilt ist?"""
     sg = obj.get("shared_groups") or []
     if not sg:
         return False
     g = load_groups()
-    for pair in sg:
-        try:
-            owner, gname = pair
-        except (ValueError, TypeError):
-            continue
-        if user in g.get(owner, {}).get(gname, []):
+    for gid in sg:
+        grp = g.get(gid) if isinstance(gid, str) else None   # alte (owner,gruppe)-Paare: ignorieren
+        if grp and (user in (grp.get("players") or []) or user in (grp.get("trainers") or [])):
             return True
     return False
 
@@ -1081,8 +1116,10 @@ def admin():
     mv = verein_of(cur())
     trs = trainers() if is_admin() else trainers_in_verein(mv)
     allv = load_vereine()
-    return render_template("admin.html", users=manageable_users(), me=cur(),
-                           roles=assignable_roles(), trainers=trs,
+    mu = manageable_users()
+    player_groups = {u: groups_of_player(u) for u, r in mu.items() if r.get("role") == "spieler"}
+    return render_template("admin.html", users=mu, me=cur(),
+                           roles=assignable_roles(), trainers=trs, player_groups=player_groups,
                            vereine=(allv if is_admin() else {}),
                            my_verein=mv, my_v=(allv.get(mv) or {}),
                            is_admin=is_admin(),
@@ -1693,66 +1730,54 @@ def admin_setpw():
     return redirect(url_for("admin"))
 
 
-# ── Trainer: eigene Spieler & Gruppen (Admin: für beliebige Trainer) ──────────
-def _managed_owner():
-    """Trainer, dessen Gruppen gerade verwaltet werden. Admin darf wählen."""
-    if is_admin():
-        o = request.values.get("owner", "")
-        if o in trainers():
-            return o
-        tr = trainers()
-        return tr[0] if tr else cur()
-    return cur()
-
-
-def _assignable_players():
-    """Spieler, die zugeordnet werden dürfen: Admin alle, Manager der eigene
-    Verein, Trainer die eigenen."""
-    if is_admin():
-        return all_players()
-    if is_manager():
-        return players_in_verein(verein_of(cur()))
-    return players_of(cur())
-
-
-def _team_redirect(owner):
-    return redirect(url_for("team", owner=owner) if is_admin() else url_for("team"))
-
-
+# ── Gruppen (= Mannschaften): Spieler UND Trainer sind Mitglieder der Gruppe ──
 @app.route("/team")
 def team():
     require(can_analyze())
-    owner = _managed_owner()
-    own = load_groups().get(owner, {})
-    shared_to_me = {k: v for k, v in usable_groups(owner).items() if k not in own}
-    return render_template("team.html", me=cur(), owner=owner, admin=is_admin(),
-                           all_trainers=trainers(), players=_assignable_players(),
-                           groups=own, group_shares=load_group_shares().get(owner, {}),
-                           cotrainers=[t for t in trainers() if t != owner],
-                           shared_to_me=shared_to_me)
+    vereine = load_vereine()
+
+    def vlabel(vid):
+        return (vereine.get(vid) or {}).get("name", "—")
+
+    groups = []
+    for gid, grp in sorted(my_groups().items(),
+                           key=lambda kv: (vlabel(kv[1].get("verein")), (kv[1].get("name") or "").lower())):
+        vid = grp.get("verein")
+        groups.append({
+            "gid": gid, "name": grp.get("name", ""), "verein": vid, "verein_name": vlabel(vid),
+            "players": grp.get("players") or [], "trainers": grp.get("trainers") or [],
+            "vplayers": players_in_verein(vid), "vtrainers": coaches_in_verein(vid),
+            "can_manage": group_can_manage(grp)})
+    if is_admin():
+        create_vereine = [{"vid": vid, "name": v.get("name")} for vid, v in vereine.items()]
+    else:
+        vv = verein_of(cur())
+        create_vereine = [{"vid": vv, "name": vlabel(vv)}] if vv else []
+    return render_template("team.html", me=cur(), admin=is_admin(),
+                           groups=groups, create_vereine=create_vereine)
 
 
 @app.route("/group/new", methods=["POST"])
 def group_new():
     require(can_analyze())
-    owner = _managed_owner()
-    name = request.form.get("name", "").strip()
-    if name:
+    name = request.form.get("name", "").strip()[:80]
+    vid = request.form.get("verein", "") if is_admin() else verein_of(cur())
+    if name and vid in load_vereine():
         g = load_groups()
-        g.setdefault(owner, {}).setdefault(name, [])
+        # Trainer, der anlegt, ist automatisch Trainer-Mitglied
+        trs = [cur()] if role_of(cur()) in ("trainer", "analyst") else []
+        g[uuid.uuid4().hex[:12]] = {"verein": vid, "name": name, "players": [], "trainers": trs}
         save_groups(g)
-    return _team_redirect(owner)
+    return redirect(url_for("team"))
 
 
-@app.route("/group/save", methods=["POST"])
-def group_save():
+@app.route("/group/rename", methods=["POST"])
+def group_rename():
     require(can_analyze())
-    name = request.form.get("name", "")
-    mine = set(players_of(cur()))
+    gid, new = request.form.get("gid", ""), request.form.get("new", "").strip()[:80]
     g = load_groups()
-    g.setdefault(cur(), {})
-    if name in g[cur()]:
-        g[cur()][name] = sorted(m for m in request.form.getlist("members") if m in mine)
+    if gid in g and group_can_manage(g[gid]) and new:
+        g[gid]["name"] = new
         save_groups(g)
     return redirect(url_for("team"))
 
@@ -1760,83 +1785,45 @@ def group_save():
 @app.route("/group/delete", methods=["POST"])
 def group_delete():
     require(can_analyze())
-    owner = _managed_owner()
-    name = request.form.get("name", "")
+    gid = request.form.get("gid", "")
     g = load_groups()
-    if name in g.get(owner, {}):
-        g[owner].pop(name)
+    if gid in g and group_can_manage(g[gid]):
+        g.pop(gid)
         save_groups(g)
-        s = load_group_shares()                    # Freigaben dieser Gruppe mit entfernen
-        if name in s.get(owner, {}):
-            s[owner].pop(name)
-            save_group_shares(s)
-    return _team_redirect(owner)
-
-
-@app.route("/group/rename", methods=["POST"])
-def group_rename():
-    require(can_analyze())
-    owner = _managed_owner()
-    old, new = request.form.get("old", ""), request.form.get("new", "").strip()
-    g = load_groups()
-    mine = g.get(owner, {})
-    if old in mine and new and new != old and new not in mine:
-        mine[new] = mine.pop(old)
-        save_groups(g)
-        s = load_group_shares()                    # Freigaben mit umbenennen
-        if old in s.get(owner, {}):
-            s[owner][new] = s[owner].pop(old)
-            save_group_shares(s)
-    return _team_redirect(owner)
+        for mm in matches.values():                 # Gruppe aus allen Freigaben entfernen
+            if gid in (mm.get("shared_groups") or []):
+                mm["shared_groups"] = [x for x in mm["shared_groups"] if x != gid]
+                save_match_meta(mm)
+                for j in match_analyses(mm["id"]):
+                    j["shared_groups"] = mm["shared_groups"]
+    return redirect(url_for("team"))
 
 
 @app.route("/group/member", methods=["POST"])
 def group_member():
-    """Einzelnen Spieler per Klick zur Gruppe hinzufügen/entfernen (AJAX)."""
+    """Spieler oder Trainer per Klick zur Gruppe hinzufügen/entfernen (AJAX)."""
     require(can_analyze())
-    owner = _managed_owner()
-    name = request.form.get("group", "")
-    player = request.form.get("player", "")
+    gid = request.form.get("gid", "")
+    who = request.form.get("who", "")
+    kind = request.form.get("kind", "")        # "players" | "trainers"
     act = request.form.get("act", "")
     g = load_groups()
-    mine = g.setdefault(owner, {})
-    ok = False
-    if name in mine:
-        members = mine[name]
-        # Hinzufügen nur für echte, zuweisbare Spieler; Entfernen immer erlaubt
-        # (auch für Reste gelöschter Nutzer, die sonst nicht mehr wegzubekommen wären).
-        if act == "add" and player in set(_assignable_players()) and player not in members:
-            members.append(player)
-            members.sort()
-            ok = True
-        elif act == "remove" and player in members:
-            members.remove(player)
-            ok = True
-        if ok:
-            save_groups(g)
+    grp = g.get(gid)
+    if not grp or not group_can_manage(grp) or kind not in ("players", "trainers"):
+        abort(403)
+    vid = grp.get("verein")
+    valid = set(players_in_verein(vid) if kind == "players" else coaches_in_verein(vid))
+    lst = grp.setdefault(kind, [])
+    if act == "add" and who in valid and who not in lst:
+        lst.append(who)
+        lst.sort()
+        save_groups(g)
+    elif act == "remove" and who in lst:        # Entfernen immer erlaubt (auch Reste)
+        lst.remove(who)
+        save_groups(g)
     if request.form.get("ajax"):
-        return jsonify(members=mine.get(name, []))
-    return _team_redirect(owner)
-
-
-@app.route("/group/share", methods=["POST"])
-def group_share():
-    """Gruppe mit Co-Trainern teilen (Lese-/Nutzungsrecht)."""
-    require(can_analyze())
-    owner = _managed_owner()
-    name = request.form.get("name", "")
-    if name not in load_groups().get(owner, {}):
-        return _team_redirect(owner)
-    valid = set(trainers()) - {owner}
-    picked = sorted(t for t in request.form.getlist("cotrainers") if t in valid)
-    s = load_group_shares()
-    s.setdefault(owner, {})
-    if picked:
-        s[owner][name] = picked
-    else:
-        s[owner].pop(name, None)
-    save_group_shares(s)
-    return _team_redirect(owner)
+        return jsonify(players=grp.get("players", []), trainers=grp.get("trainers", []))
+    return redirect(url_for("team"))
 
 
 # ── Spiele ───────────────────────────────────────────────────────────────────
@@ -1916,24 +1903,20 @@ def match_page(mid):
               if can_edit else {})
     owner = m.get("owner")
     vv = m.get("verein")
-    share_as = owner if (is_admin() or cur() == owner) else cur()
     if is_admin() or (is_manager() and same_verein(m)):   # Admin/Manager: ganzer Verein
         share_players = players_in_verein(vv)
         share_trainers = [t for t in coaches_in_verein(vv) if t != owner]
-    elif cur() == owner:                      # Besitzer (Trainer): eigene Spieler + Co-Trainer
+    else:                                     # Trainer: Spieler/Trainer aus seinen Gruppen
         share_players = players_of(cur())
         share_trainers = [t for t in coaches_in_verein(vv) if t != owner]
-    else:                                     # freigegebener Trainer: eigene Spieler
-        share_players = players_of(cur())
-        share_trainers = []
-    # Gruppen-Freigaben dynamisch: (Besitzer, Gruppe) mit aktueller Mitgliederzahl + Status
-    gmembers = load_groups()
-    shared_set = set(tuple(p) for p in (m.get("shared_groups") or []))
+    # Gruppen-Freigaben (gid): Gruppen im Verein des Spiels, die der Nutzer freigeben darf
+    shared_set = set(m.get("shared_groups") or [])
     share_groups = []
-    for o, gn in usable_group_pairs(share_as):
-        share_groups.append({
-            "val": o + GSEP + gn, "label": gn if o == share_as else f"{o}: {gn}",
-            "count": len(gmembers.get(o, {}).get(gn, [])), "checked": (o, gn) in shared_set})
+    for gid, grp in my_groups().items():
+        if grp.get("verein") != vv:
+            continue
+        share_groups.append({"val": gid, "label": grp.get("name", ""),
+                             "count": len(grp.get("players") or []), "checked": gid in shared_set})
     # Sichtbarkeit für Spieler: Staff (Trainer/Manager/Admin) sieht immer;
     # Spieler nur, wenn der Trainer es je Spiel freigegeben hat
     staff = can_analyze()
@@ -3208,30 +3191,21 @@ def match_share(mid):
     if not m:
         abort(404)
     require(can_manage(m))
-    owner = m.get("owner")
     vv = m.get("verein")
-    share_as = owner if (is_admin() or cur() == owner) else cur()
     # Einzel-Freigaben (Trainer/Spieler): im steuerbaren Bereich ersetzen, Rest erhalten.
     # Immer auf den Verein des Spiels begrenzt (keine vereinsübergreifenden Freigaben).
     if is_admin() or (is_manager() and same_verein(m)):
         controllable = set(coaches_in_verein(vv)) | set(players_in_verein(vv))
-    elif cur() == owner:
-        controllable = set(players_of(cur())) | set(coaches_in_verein(vv))
     else:
-        controllable = controllable_players(cur())
+        controllable = set(players_of(cur())) | set(coaches_in_verein(vv))
     picked = set(request.form.getlist("shared")) & controllable
     existing = set(m.get("shared") or [])
     m["shared"] = sorted((existing - controllable) | picked)
-    # Gruppen-Freigaben: dynamisch — als (Besitzer, Gruppe)-Paar speichern, NICHT in Mitglieder auflösen
-    controllable_pairs = set(usable_group_pairs(share_as))
-    picked_pairs = set()
-    for v in request.form.getlist("groups"):
-        if GSEP in v:
-            o, gn = v.split(GSEP, 1)
-            if (o, gn) in controllable_pairs:
-                picked_pairs.add((o, gn))
-    existing_pairs = set(tuple(p) for p in (m.get("shared_groups") or []))
-    m["shared_groups"] = [list(p) for p in sorted((existing_pairs - controllable_pairs) | picked_pairs)]
+    # Gruppen-Freigaben (gid): nur Gruppen im Verein des Spiels, die der Nutzer freigeben darf
+    controllable_gids = {gid for gid, grp in my_groups().items() if grp.get("verein") == vv}
+    picked_gids = set(request.form.getlist("groups")) & controllable_gids
+    existing_gids = set(g for g in (m.get("shared_groups") or []) if isinstance(g, str))
+    m["shared_groups"] = sorted((existing_gids - controllable_gids) | picked_gids)
     save_match_meta(m)
     for j in match_analyses(mid):       # Freigabe auf Analysen übernehmen
         j["shared"], j["shared_groups"] = m["shared"], m["shared_groups"]

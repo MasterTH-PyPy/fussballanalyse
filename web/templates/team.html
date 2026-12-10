@@ -3,9 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Meine Spieler & Gruppen — {{ sport_name }}analyse</title>
+<title>Mannschaften &amp; Gruppen — {{ sport_name }}analyse</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/branding.css">
+<style>
+  details.sec{border:1px solid var(--border);border-radius:10px;margin:.6rem 0;padding:.2rem .9rem;background:var(--surface)}
+  details.sec>summary{cursor:pointer;font-weight:700;padding:.6rem 0;list-style:none}
+  details.sec>summary::-webkit-details-marker{display:none}
+  details.sec>summary::before{content:"▸ ";color:var(--accent2)}
+  details.sec[open]>summary::before{content:"▾ "}
+  ul.mem{list-style:none;padding:0;margin:.3rem 0;display:flex;flex-wrap:wrap;gap:.4rem}
+  ul.mem li{border:1px solid var(--border);border-radius:16px;padding:.25rem .7rem;background:var(--surface2);
+    display:inline-flex;align-items:center;gap:.4rem}
+  ul.mem li .x{cursor:pointer;color:var(--muted);font-weight:700}
+  ul.mem li .x:hover{color:#e05555}
+  .addsel{max-width:220px}
+</style>
 </head>
 <body>
 <div class="topbar">
@@ -14,146 +27,112 @@
 </div>
 
 <div class="wrap" style="max-width:720px">
-  <h1>{% if admin %}Spieler &amp; Gruppen verwalten{% else %}Meine Spieler &amp; Gruppen{% endif %}</h1>
+  <h1>Mannschaften &amp; Gruppen</h1>
+  <p class="hint">Eine Gruppe ist eine Mannschaft/Jugend. Spieler <b>und</b> Trainer sind Mitglieder der Gruppe.
+    Über die Gruppe werden Spiele freigegeben.</p>
 
-  {% if admin %}
-  <form class="box row" method="get" action="/team" style="align-items:center">
-    <label class="f" style="margin:0">Gruppen von Trainer</label>
-    <select name="owner" onchange="this.form.submit()" style="width:auto">
-      {% for t in all_trainers %}<option value="{{ t }}" {{ 'selected' if t==owner }}>{{ t }}</option>{% endfor %}
-    </select>
-    <span class="hint">als Admin kannst du beliebige Spieler zuordnen</span>
+  {% if create_vereine %}
+  <form class="box row" method="post" action="/group/new" style="gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+    <div style="flex:1 1 200px"><label class="f">Neue Gruppe</label>
+      <input name="name" required placeholder="z. B. D-Jugend" autocomplete="off"></div>
+    {% if admin and create_vereine|length > 1 %}
+    <div><label class="f">Verein</label>
+      <select name="verein">{% for v in create_vereine %}<option value="{{ v.vid }}">{{ v.name }}</option>{% endfor %}</select></div>
+    {% elif create_vereine %}<input type="hidden" name="verein" value="{{ create_vereine[0].vid }}">{% endif %}
+    <button type="submit">anlegen</button>
   </form>
   {% endif %}
 
-  <h2>{% if admin %}Spieler{% else %}Meine Spieler{% endif %} {% if players %}<span class="hint">({{ players|length }})</span>{% endif %}</h2>
-  {% if players %}
-  {% if players|length > 20 %}<input id="playerfilter" placeholder="Spieler suchen…" autocomplete="off" style="margin:.2rem 0 .4rem">{% endif %}
-  <div class="row" id="playerlist">
-    {% for p in players %}<span class="markchip" data-name="{{ p|lower }}" style="cursor:default">{{ p }}</span>{% endfor %}
-  </div>
-  {% else %}
-  <p class="hint">{% if admin %}Es gibt noch keine Spieler.{% else %}Dir sind noch keine Spieler zugewiesen. Ein Admin weist Spieler in der
-     Benutzerverwaltung einem Trainer zu.{% endif %}</p>
-  {% endif %}
+  <input id="gfilter" placeholder="Gruppe suchen…" autocomplete="off" style="margin:.4rem 0 .6rem">
 
-  <h2>Neue Gruppe{% if admin %} für {{ owner }}{% endif %}</h2>
-  <form class="box row" action="/group/new" method="post">
-    {% if admin %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
-    <input name="name" placeholder="z. B. Jahrgang 2015" required style="max-width:280px">
-    <button type="submit">Gruppe anlegen</button>
-  </form>
-
-  <h2>Gruppen</h2>
-  {% if groups %}
-    {% for g, mem in groups.items() %}
-    <div class="box grp" data-group="{{ g }}">
-      <div class="row" style="justify-content:space-between;align-items:center;gap:.6rem">
-        <form method="post" action="/group/rename" class="row" style="margin:0;gap:.4rem;flex:1">
-          {% if admin %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
-          <input type="hidden" name="old" value="{{ g }}">
-          <input name="new" value="{{ g }}" style="max-width:260px" aria-label="Gruppenname">
-          <button type="submit">umbenennen</button>
-        </form>
-        <form method="post" action="/group/delete" onsubmit="return confirm('Gruppe „{{ g }}“ löschen?')" style="margin:0">
-          {% if admin %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
-          <input type="hidden" name="name" value="{{ g }}"><button class="del">löschen</button>
-        </form>
-      </div>
-
-      {% if players %}
-      <div class="f" style="margin-top:.6rem">In der Gruppe <span class="hint">(Klick entfernt)</span></div>
-      <div class="chips members"></div>
-      <div class="f" style="margin-top:.5rem">Verfügbar <span class="hint">(Klick fügt hinzu)</span></div>
-      <input class="gsearch" placeholder="Spieler suchen…" autocomplete="off" style="margin:.2rem 0">
-      <div class="chips avail"></div>
-      <p class="hint availmore" style="display:none"></p>
-      {% else %}<p class="hint" style="margin-top:.5rem">Dir sind keine Spieler zugewiesen.</p>{% endif %}
-
-      {% if cotrainers %}
-      <form method="post" action="/group/share" style="margin-top:.6rem">
-        {% if admin %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
-        <input type="hidden" name="name" value="{{ g }}">
-        <label class="f">Mit Co-Trainern teilen</label>
-        <div class="row" style="margin:.4rem 0">
-          {% for t in cotrainers %}
-          <label class="ck"><input type="checkbox" name="cotrainers" value="{{ t }}" {{ 'checked' if t in group_shares.get(g, []) }}> {{ t }}</label>
-          {% endfor %}
-        </div>
-        <button type="submit">Freigabe speichern</button>
-      </form>
+  {% for g in groups %}
+  <details class="sec gvrow" data-name="{{ g.name|lower }} {{ g.verein_name|lower }}" data-gid="{{ g.gid }}">
+    <summary>{{ g.name }} <span class="hint">· {{ g.verein_name }} · <span class="cnt-p">{{ g.players|length }}</span> Spieler · <span class="cnt-t">{{ g.trainers|length }}</span> Trainer</span></summary>
+    {% if g.can_manage %}
+    <form method="post" action="/group/rename" class="row" style="gap:.4rem;margin:.4rem 0">
+      <input type="hidden" name="gid" value="{{ g.gid }}">
+      <input name="new" value="{{ g.name }}" style="flex:1" aria-label="Gruppenname"><button type="submit">umbenennen</button>
+    </form>
+    {% endif %}
+    <div class="grp" data-gid="{{ g.gid }}">
+      <strong>Spieler</strong>
+      <ul class="mem" data-kind="players"></ul>
+      {% if g.can_manage %}
+      <div class="row" style="gap:.4rem"><select class="addsel" data-kind="players"></select>
+        <button type="button" class="addbtn" data-kind="players">+ hinzufügen</button></div>
+      {% endif %}
+      <strong style="display:block;margin-top:.7rem">Trainer</strong>
+      <ul class="mem" data-kind="trainers"></ul>
+      {% if g.can_manage %}
+      <div class="row" style="gap:.4rem"><select class="addsel" data-kind="trainers"></select>
+        <button type="button" class="addbtn" data-kind="trainers">+ hinzufügen</button></div>
       {% endif %}
     </div>
-    {% endfor %}
-  {% else %}
-  <p class="hint">Noch keine Gruppen.</p>
-  {% endif %}
-
-  <h2>Mit mir geteilte Gruppen</h2>
-  {% if shared_to_me %}
-    {% for g, mem in shared_to_me.items() %}
-    <div class="box">
-      <strong>{{ g }}</strong>
-      <div class="row" style="margin:.4rem 0">
-        {% if mem %}{% for p in mem %}<span class="markchip" style="cursor:default">{{ p }}</span>{% endfor %}
-        {% else %}<span class="hint">keine Mitglieder</span>{% endif %}
-      </div>
-      <p class="hint">Diese Gruppe kannst du beim Freigeben eines Spiels verwenden.</p>
-    </div>
-    {% endfor %}
-  {% else %}
-  <p class="hint">Dir hat noch kein Trainer eine Gruppe geteilt.</p>
-  {% endif %}
+    {% if g.can_manage %}
+    <form method="post" action="/group/delete" style="margin:.7rem 0 .3rem"
+          onsubmit="return confirm('Gruppe „{{ g.name }}“ löschen?')">
+      <input type="hidden" name="gid" value="{{ g.gid }}"><button class="del">Gruppe löschen</button>
+    </form>
+    {% endif %}
+  </details>
+  {% endfor %}
+  <p id="gnone" class="hint" style="display:none">Keine Treffer.</p>
+  {% if not groups %}<p class="hint">Noch keine Gruppen.</p>{% endif %}
 </div>
 
 <script>
-  const ALLPLAYERS = {{ players|tojson }};
-  const GROUPS = {{ groups|tojson }};
-  (function(){ const pf=document.getElementById("playerfilter"); if(!pf) return;
-    const chips=[...document.querySelectorAll("#playerlist .markchip")];
-    pf.addEventListener("input",()=>{ const q=pf.value.trim().toLowerCase();
-      chips.forEach(c=>c.style.display=(!q||c.dataset.name.includes(q))?"":"none"); }); })();
-  const AVAIL_CAP = 150;   // nicht 500 Chips auf einmal rendern
-  function renderGroup(box){
-    const g=box.dataset.group, mem=GROUPS[g]||[];
-    const mEl=box.querySelector(".members"), aEl=box.querySelector(".avail");
-    if(!mEl||!aEl) return;
-    mEl.innerHTML = mem.length
-      ? mem.map(p=>`<span class="chip in" data-p="${p}">${p}<button class="x" data-act="remove" title="entfernen">×</button></span>`).join("")
-      : `<span class="hint">noch niemand</span>`;
-    const q=((box.querySelector(".gsearch")||{}).value||"").trim().toLowerCase();
-    const memset=new Set(mem);
-    const avail=ALLPLAYERS.filter(p=>!memset.has(p) && (!q || p.toLowerCase().includes(q)));
-    const shown=avail.slice(0, AVAIL_CAP);
-    aEl.innerHTML = shown.length
-      ? shown.map(p=>`<button class="chip out" data-p="${p}" data-act="add">+ ${p}</button>`).join("")
-      : `<span class="hint">${q ? 'keine Treffer' : 'alle zugeordnet'}</span>`;
-    const more=box.querySelector(".availmore");
-    if(more){
-      const rest=avail.length-shown.length;
-      more.style.display = rest>0 ? "" : "none";
-      more.textContent = rest>0 ? `… und ${rest} weitere — zum Eingrenzen tippen` : "";
-    }
-  }
-  const OWNER = {{ owner|tojson }};
-  async function member(box, player, act){
-    const g=box.dataset.group;
-    const fd=new FormData(); fd.append("group",g); fd.append("player",player); fd.append("act",act);
-    fd.append("owner",OWNER); fd.append("ajax","1");
-    const r=await fetch("/group/member",{method:"POST",body:fd});
-    if(r.ok){ GROUPS[g]=(await r.json()).members; renderGroup(box); }
-  }
-  document.querySelectorAll(".box.grp").forEach(box=>{
-    renderGroup(box);
-    box.addEventListener("click",(e)=>{
-      const b=e.target.closest("[data-act]"); if(!b) return;
-      e.preventDefault();
-      const host=b.closest("[data-p]"); if(!host) return;
-      member(box, host.dataset.p, b.dataset.act);
+  const GDATA = {
+  {% for g in groups %}"{{ g.gid }}": {players:{{ g.players|tojson }}, trainers:{{ g.trainers|tojson }},
+    vplayers:{{ g.vplayers|tojson }}, vtrainers:{{ g.vtrainers|tojson }}, manage:{{ 'true' if g.can_manage else 'false' }}},
+  {% endfor %}};
+
+  function esc(s){ return (s||"").replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
+
+  function renderGroup(gid){
+    const box=document.querySelector('.grp[data-gid="'+gid+'"]'); if(!box) return;
+    const d=GDATA[gid];
+    ["players","trainers"].forEach(kind=>{
+      const ul=box.querySelector('ul.mem[data-kind="'+kind+'"]'); if(!ul) return;
+      const list=d[kind]||[];
+      ul.innerHTML = list.length ? list.map(n=>
+        '<li>'+esc(n)+(d.manage?' <span class="x" data-rm="'+encodeURIComponent(n)+'" data-kind="'+kind+'" title="entfernen">×</span>':'')+'</li>'
+      ).join("") : '<li class="hint" style="border:none;background:none;padding:0">—</li>';
+      const sel=box.querySelector('select.addsel[data-kind="'+kind+'"]');
+      if(sel){ const pool=(kind==="players"?d.vplayers:d.vtrainers).filter(n=>!list.includes(n));
+        sel.innerHTML = pool.length ? pool.map(n=>'<option value="'+encodeURIComponent(n)+'">'+esc(n)+'</option>').join("")
+          : '<option value="">(niemand verfügbar)</option>'; }
     });
-    const gs=box.querySelector(".gsearch");
-    if(gs) gs.addEventListener("input",()=>renderGroup(box));
+    const det=document.querySelector('details[data-gid="'+gid+'"]');
+    if(det){ const p=det.querySelector(".cnt-p"), t=det.querySelector(".cnt-t");
+      if(p) p.textContent=(d.players||[]).length; if(t) t.textContent=(d.trainers||[]).length; }
+  }
+
+  async function member(gid, who, kind, act){
+    const fd=new FormData(); fd.append("gid",gid); fd.append("who",who);
+    fd.append("kind",kind); fd.append("act",act); fd.append("ajax","1");
+    try{ const r=await fetch("/group/member",{method:"POST",body:fd});
+      if(r.ok){ const j=await r.json(); GDATA[gid].players=j.players; GDATA[gid].trainers=j.trainers; renderGroup(gid); } }
+    catch(e){}
+  }
+
+  document.querySelectorAll("details.gvrow").forEach(det=>{
+    const gid=det.dataset.gid;
+    renderGroup(gid);
+    det.addEventListener("click",(e)=>{
+      const rm=e.target.closest("[data-rm]");
+      if(rm){ e.preventDefault(); member(gid, decodeURIComponent(rm.dataset.rm), rm.dataset.kind, "remove"); return; }
+      const add=e.target.closest(".addbtn");
+      if(add){ const sel=det.querySelector('select.addsel[data-kind="'+add.dataset.kind+'"]');
+        const who=sel && sel.value ? decodeURIComponent(sel.value) : ""; if(who) member(gid, who, add.dataset.kind, "add"); }
+    });
   });
+
+  // Filter
+  (function(){ const f=document.getElementById("gfilter"); if(!f) return;
+    const rows=[...document.querySelectorAll(".gvrow")], none=document.getElementById("gnone");
+    f.addEventListener("input",()=>{ const q=f.value.trim().toLowerCase(); let n=0;
+      rows.forEach(r=>{ const ok=!q||r.dataset.name.includes(q); r.style.display=ok?"":"none"; if(ok)n++; });
+      if(none) none.style.display=n?"none":""; }); })();
 </script>
 </body>
 </html>
