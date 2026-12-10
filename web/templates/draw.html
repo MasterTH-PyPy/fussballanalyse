@@ -21,6 +21,10 @@
   .stage{height:calc(100vh - 58px);display:flex;align-items:center;justify-content:center;padding:8px}
   canvas{max-width:100%;max-height:100%;background:#0a0f0a;border-radius:8px;
          touch-action:none;cursor:crosshair}
+  .tool.on{border-color:#3b5bdb;background:#223}
+  .txtin{position:fixed;z-index:10;transform:translateY(-50%);min-width:140px;
+         background:#131a20;border:1px solid #3b5bdb;border-radius:6px;
+         padding:.3rem .5rem;font-size:1rem;font-weight:600}
 </style>
 </head>
 <body>
@@ -36,6 +40,8 @@
     </span>
     <label class="hint">Dicke <input id="w" type="range" min="2" max="24" value="6" style="vertical-align:middle"></label>
     <button type="button" id="undo" title="Letzten Strich zurück">↶</button>
+    <button type="button" id="pen" class="tool on" title="Zeichnen">✏️</button>
+    <button type="button" id="txt" class="tool" title="Text einfügen">Text</button>
     <button type="button" id="clear">leeren</button>
     <button type="button" id="save">speichern</button>
     {% endif %}
@@ -51,10 +57,19 @@
         CANEDIT={{ 'true' if can_edit else 'false' }}, BG={{ bg_url|tojson }},
         BACK={{ (('/job/' ~ job) if job else ('/match/' ~ m.id))|tojson }};
   const canvas=document.getElementById("c"), ctx=canvas.getContext("2d");
-  let bg=null, strokes=[], cur=null, color="#ff3b30", width=6;
+  let bg=null, strokes=[], cur=null, color="#ff3b30", width=6, mode="draw", textInput=null;
 
   function drawStroke(s){
-    if(!s.pts.length) return;
+    if(s.kind==="text"){
+      if(!s.text) return;
+      ctx.font=s.size+"px system-ui,-apple-system,sans-serif";
+      ctx.textBaseline="middle"; ctx.lineJoin="round";
+      ctx.lineWidth=Math.max(2,s.size/7); ctx.strokeStyle="rgba(0,0,0,.55)";
+      ctx.strokeText(s.text,s.x,s.y);
+      ctx.fillStyle=s.color; ctx.fillText(s.text,s.x,s.y);
+      return;
+    }
+    if(!s.pts||!s.pts.length) return;
     ctx.strokeStyle=s.color; ctx.lineWidth=s.width; ctx.lineCap="round"; ctx.lineJoin="round";
     ctx.beginPath(); ctx.moveTo(s.pts[0][0],s.pts[0][1]);
     for(let i=1;i<s.pts.length;i++) ctx.lineTo(s.pts[i][0],s.pts[i][1]);
@@ -68,6 +83,7 @@
     return [(e.clientX-r.left)*(canvas.width/r.width),(e.clientY-r.top)*(canvas.height/r.height)]; }
 
   canvas.addEventListener("pointerdown",e=>{ if(!CANEDIT||!bg)return;
+    if(mode==="text"){ const p=pos(e); placeText(e.clientX,e.clientY,p[0],p[1]); return; }
     canvas.setPointerCapture(e.pointerId); cur={color,width,pts:[pos(e)]}; redraw(); });
   canvas.addEventListener("pointermove",e=>{ if(!cur)return; cur.pts.push(pos(e)); redraw(); });
   function endStroke(){ if(cur){ strokes.push(cur); cur=null; } }
@@ -78,6 +94,31 @@
     color=s.dataset.c;
     document.querySelectorAll("#pal .skcol").forEach(x=>x.classList.toggle("on",x===s)); }));
   const wEl=document.getElementById("w"); if(wEl) wEl.addEventListener("input",()=>width=+wEl.value);
+  // Werkzeug-Umschaltung Zeichnen/Text
+  const penB=document.getElementById("pen"), txtB=document.getElementById("txt");
+  function setMode(m){ mode=m;
+    if(penB) penB.classList.toggle("on",m==="draw");
+    if(txtB) txtB.classList.toggle("on",m==="text");
+    canvas.style.cursor = m==="text" ? "text" : "crosshair"; }
+  if(penB) penB.onclick=()=>setMode("draw");
+  if(txtB) txtB.onclick=()=>setMode("text");
+  // Text an Klickposition eingeben und als Objekt ablegen (Undo-/Speicher-fähig)
+  function placeText(clientX,clientY,cx,cy){
+    if(textInput) textInput.remove();
+    const inp=document.createElement("input");
+    inp.type="text"; inp.className="txtin";
+    inp.style.left=clientX+"px"; inp.style.top=clientY+"px"; inp.style.color=color;
+    document.body.appendChild(inp); textInput=inp; inp.focus();
+    let done=false;
+    function finish(keep){ if(done)return; done=true;
+      const v=inp.value.trim();
+      if(keep&&v){ strokes.push({kind:"text",x:cx,y:cy,text:v,color,size:Math.max(16,width*3)}); redraw(); }
+      if(textInput===inp) textInput=null; inp.remove(); }
+    inp.addEventListener("keydown",ev=>{
+      if(ev.key==="Enter"){ ev.preventDefault(); finish(true); }
+      else if(ev.key==="Escape"){ ev.preventDefault(); finish(false); } });
+    inp.addEventListener("blur",()=>finish(true));
+  }
   const undoB=document.getElementById("undo"); if(undoB) undoB.onclick=()=>{ strokes.pop(); redraw(); };
   const clrB=document.getElementById("clear"); if(clrB) clrB.onclick=()=>{ strokes=[]; redraw(); };
   const saveB=document.getElementById("save");
