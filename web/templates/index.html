@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spiele — Fußballanalyse</title>
+<title>Spiele — {{ sport_name }}analyse</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/branding.css">
 </head>
@@ -33,7 +33,7 @@
         </select></div>
       <div><label class="f">Spielform</label>
         <select name="players_per_team" id="ppt">
-          {% for f in forms %}<option value="{{ f }}" {{ 'selected' if f==9 }}>{{ f }}v{{ f }}</option>{% endfor %}
+          {% for f in forms %}<option value="{{ f }}" {{ 'selected' if f==default_ppt }}>{{ f }}v{{ f }}</option>{% endfor %}
         </select></div>
       <div><label class="f">Heim startet</label>
         <select name="side_home"><option value="">—</option><option value="links">links</option><option value="rechts">rechts</option></select></div>

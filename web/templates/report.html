@@ -158,12 +158,12 @@
       <div class="flags">
         {% for f in r.timeline %}
         <span class="flag {{ 'goal' if f.goal else ('shot' if f.shot else 'mk') }}" style="left:{{ f.pct }}%"
-              title="{{ f.type }}{% if f.team %} — {{ f.team }}{% endif %} · {{ '%02d:%02d'|format((f.t//60)|int,(f.t%60)|int) }}">{% if f.goal %}⚽{% endif %}</span>
+              title="{{ f.type }}{% if f.team %} — {{ f.team }}{% endif %} · {{ '%02d:%02d'|format((f.t//60)|int,(f.t%60)|int) }}">{% if f.goal %}{{ sport_icon }}{% endif %}</span>
         {% endfor %}
       </div>
     </div>
     <div class="axis"><span>Anpfiff</span><span>Spielende</span></div>
-    <p class="legend">Kurve = Spielintensität/Momentum (Ballnähe Tor + Spielerdichte); je höher und röter, desto intensiver die Phase. Marken: ⚽ Tor · orange = erkannter Schuss · grün = gesetzter Marker. Zeiger für Details.</p>
+    <p class="legend">Kurve = Spielintensität/Momentum (Ballnähe Tor + Spielerdichte); je höher und röter, desto intensiver die Phase. Marken: {{ sport_icon }} Tor · orange = erkannter Schuss · grün = gesetzter Marker. Zeiger für Details.</p>
     {% else %}
     <p class="hint">Noch keine Analyse vorhanden — die Intensitätskurve erscheint nach der ersten Analyse.
       Die Marken unten stammen aus den gesetzten Markern.</p>
@@ -172,7 +172,7 @@
       <div class="flags">
         {% for f in r.timeline %}
         <span class="flag {{ 'goal' if f.goal else ('shot' if f.shot else 'mk') }}" style="left:{{ f.pct }}%"
-              title="{{ f.type }}{% if f.team %} — {{ f.team }}{% endif %} · {{ '%02d:%02d'|format((f.t//60)|int,(f.t%60)|int) }}">{% if f.goal %}⚽{% endif %}</span>
+              title="{{ f.type }}{% if f.team %} — {{ f.team }}{% endif %} · {{ '%02d:%02d'|format((f.t//60)|int,(f.t%60)|int) }}">{% if f.goal %}{{ sport_icon }}{% endif %}</span>
         {% endfor %}
       </div>
     </div>

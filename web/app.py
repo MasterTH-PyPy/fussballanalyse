@@ -85,6 +85,13 @@ def sport_of_match(m):
     return sport_of_vid((m or {}).get("verein"))
 
 
+def pitch_dims(m):
+    """Spielfeldmaße (Länge, Breite) in Metern je Sport (Handball fest 40×20)."""
+    if sport_of_match(m) == "handball":
+        return (40.0, 20.0)
+    return calib_mod.pitch_size((m or {}).get("players_per_team"))
+
+
 FORMS = (7, 9, 11)
 TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
          "C-Jugend", "B-Jugend", "A-Jugend", "2. Mannschaft", "1. Mannschaft")
@@ -1821,15 +1828,18 @@ def index():
     visible = [m for m in matches.values() if can_view(m)]
     visible.sort(key=lambda m: (m.get("date") or "", m.get("created") or 0), reverse=True)
     rows = [{"m": m, "n": len(match_analyses(m["id"]))} for m in visible]
+    sp = sport_cfg(sport_of_vid(verein_of(cur())))
     return render_template("index.html", rows=rows, me=cur(),
-                           can_analyze=can_analyze(), is_admin=is_admin(), forms=FORMS, teams=TEAMS)
+                           can_analyze=can_analyze(), is_admin=is_admin(),
+                           forms=sp["forms"], default_ppt=sp["players"], teams=TEAMS)
 
 
 @app.route("/match/new", methods=["POST"])
 def match_new():
     require(can_analyze())
     mid = uuid.uuid4().hex[:12]
-    ppt = int(request.form.get("players_per_team", 9))
+    sp = sport_cfg(sport_of_vid(verein_of(cur())))
+    ppt = int(request.form.get("players_per_team", sp["players"]))
     m = {
         "id": mid,
         "home": request.form.get("home", "").strip() or "Heim",
@@ -1838,7 +1848,7 @@ def match_new():
         "date": request.form.get("date", "").strip(),
         "time": request.form.get("time", "").strip(),
         "note": request.form.get("note", "").strip(),
-        "players_per_team": ppt if ppt in FORMS else 9,
+        "players_per_team": ppt if ppt in sp["forms"] else sp["players"],
         "team": request.form.get("team", "").strip(),            # Altersklasse / Mannschaft
         "side_home": request.form.get("side_home", "").strip(),  # links|rechts|""
         "video": None, "filename": None, "fps": 0, "total": 0, "width": 0, "height": 0,
@@ -1896,7 +1906,7 @@ def match_page(mid):
                            server_videos=(_importable_videos() if is_admin() else []),
                            can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
                            see_analyses=see_analyses, see_report=see_report,
-                           forms=FORMS, teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
+                           forms=sport_cfg(sport_of_match(m))["forms"], teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
                            hl_types=sport_cfg(sport_of_match(m))["hl"], start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
                            share_players=share_players, share_groups=share_groups,
@@ -2458,7 +2468,7 @@ def match_calibration(mid):
     require(can_manage(m))
     if not m.get("video"):
         abort(400, "Erst ein Video hochladen.")
-    L, W = calib_mod.pitch_size(m.get("players_per_team"))
+    L, W = pitch_dims(m)
     cal = m.get("calibration") or {}
     return render_template("calibration.html", m=m, def_L=cal.get("pitch", [L, W])[0],
                            def_W=cal.get("pitch", [L, W])[1], cal=cal)
