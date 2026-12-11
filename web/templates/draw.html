@@ -22,6 +22,7 @@
   canvas{max-width:100%;max-height:100%;background:#0a0f0a;border-radius:8px;
          touch-action:none;cursor:crosshair}
   .tool.on{border-color:#3b5bdb;background:#223}
+  .vsep{width:1px;align-self:stretch;background:#2b3b2b;margin:0 .2rem}
   .txtin{position:fixed;z-index:10;transform:translateY(-50%);min-width:140px;
          background:#131a20;border:1px solid #3b5bdb;border-radius:6px;
          padding:.3rem .5rem;font-size:1rem;font-weight:600}
@@ -39,23 +40,28 @@
       <span class="skcol" data-c="#111111" style="background:#111111"></span>
     </span>
     <label class="hint">Dicke <input id="w" type="range" min="2" max="24" value="6" style="vertical-align:middle"></label>
-    <button type="button" id="undo" title="Letzten Strich zurück">↶</button>
+    <span class="vsep"></span>
+    <!-- Werkzeuge: Linien & Pfeile -->
     <button type="button" class="tool on" data-mode="draw" title="Freihand">✏️</button>
     <button type="button" class="tool" data-mode="line" title="Linie">╱</button>
     <button type="button" class="tool" data-mode="curve" title="Runde Linie (Bogen)">⌒</button>
     <button type="button" class="tool" data-mode="curvearrow" title="Runde Linie mit Pfeil">⤴</button>
+    <button type="button" class="tool" data-mode="arrow" title="Pfeil">➔</button>
+    <!-- Formen -->
     <button type="button" class="tool" data-mode="rect" title="Rechteck">▭</button>
     <button type="button" class="tool" data-mode="ellipse" title="Kreis / Ellipse">◯</button>
-    <button type="button" class="tool" data-mode="arrow" title="Pfeil">➔</button>
+    <!-- Text & Verschieben -->
     <button type="button" class="tool" data-mode="text" title="Text einfügen">Text</button>
     <button type="button" class="tool" data-mode="move" title="Verschieben">✥</button>
+    <span class="vsep"></span>
+    <!-- Aktionen -->
+    <button type="button" id="undo" title="Letzten Strich zurück">↶</button>
     <button type="button" id="clear">leeren</button>
     <button type="button" id="save">speichern</button>
+    <span class="hint" id="hint">Bei {{ '%02d:%02d'|format((t//60)|int, (t%60)|int) }} — malen und speichern.</span>
     {% endif %}
-    <a class="btn" href="{{ ('/job/' ~ job) if job else ('/match/' ~ m.id) }}?tab=skizzen{% if sid %}&sk={{ sid|urlencode }}{% endif %}&t={{ '%.2f'|format(t) }}">{{ 'fertig' if can_edit else 'zurück' }}</a>
-    <span class="hint" id="hint" style="margin-left:auto">
-      {% if can_edit %}Bei {{ '%02d:%02d'|format((t//60)|int, (t%60)|int) }} — malen und speichern.{% else %}Skizze ansehen{% endif %}
-    </span>
+    {% if not can_edit %}<span class="hint">Skizze ansehen</span>{% endif %}
+    <a class="btn" style="margin-left:auto" href="{{ ('/job/' ~ job) if job else ('/match/' ~ m.id) }}?tab=skizzen{% if sid %}&sk={{ sid|urlencode }}{% endif %}&t={{ '%.2f'|format(t) }}">{{ 'fertig' if can_edit else 'zurück' }}</a>
   </div>
   <div class="stage"><canvas id="c"></canvas></div>
 
