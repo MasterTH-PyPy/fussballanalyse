@@ -40,8 +40,12 @@
     </span>
     <label class="hint">Dicke <input id="w" type="range" min="2" max="24" value="6" style="vertical-align:middle"></label>
     <button type="button" id="undo" title="Letzten Strich zurück">↶</button>
-    <button type="button" id="pen" class="tool on" title="Zeichnen">✏️</button>
-    <button type="button" id="txt" class="tool" title="Text einfügen">Text</button>
+    <button type="button" class="tool on" data-mode="draw" title="Freihand">✏️</button>
+    <button type="button" class="tool" data-mode="line" title="Linie">╱</button>
+    <button type="button" class="tool" data-mode="rect" title="Rechteck">▭</button>
+    <button type="button" class="tool" data-mode="ellipse" title="Kreis / Ellipse">◯</button>
+    <button type="button" class="tool" data-mode="arrow" title="Pfeil">➔</button>
+    <button type="button" class="tool" data-mode="text" title="Text einfügen">Text</button>
     <button type="button" id="clear">leeren</button>
     <button type="button" id="save">speichern</button>
     {% endif %}
@@ -69,11 +73,32 @@
       ctx.fillStyle=s.color; ctx.fillText(s.text,s.x,s.y);
       return;
     }
+    if(s.kind==="rect"||s.kind==="ellipse"||s.kind==="line"||s.kind==="arrow"){
+      ctx.strokeStyle=s.color; ctx.lineWidth=s.width; ctx.lineCap="round"; ctx.lineJoin="round";
+      const x0=s.x0,y0=s.y0,x1=s.x1,y1=s.y1;
+      if(s.kind==="rect"){ ctx.strokeRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0)); }
+      else if(s.kind==="ellipse"){ ctx.beginPath();
+        ctx.ellipse((x0+x1)/2,(y0+y1)/2,Math.max(Math.abs(x1-x0)/2,0.1),Math.max(Math.abs(y1-y0)/2,0.1),0,0,Math.PI*2);
+        ctx.stroke(); }
+      else if(s.kind==="line"){ ctx.beginPath(); ctx.moveTo(x0,y0); ctx.lineTo(x1,y1); ctx.stroke(); }
+      else { // Pfeil
+        ctx.beginPath(); ctx.moveTo(x0,y0); ctx.lineTo(x1,y1); ctx.stroke();
+        const a=Math.atan2(y1-y0,x1-x0), h=Math.max(12,s.width*3.5);
+        ctx.beginPath();
+        ctx.moveTo(x1,y1); ctx.lineTo(x1-h*Math.cos(a-Math.PI/7),y1-h*Math.sin(a-Math.PI/7));
+        ctx.moveTo(x1,y1); ctx.lineTo(x1-h*Math.cos(a+Math.PI/7),y1-h*Math.sin(a+Math.PI/7));
+        ctx.stroke();
+      }
+      return;
+    }
     if(!s.pts||!s.pts.length) return;
     ctx.strokeStyle=s.color; ctx.lineWidth=s.width; ctx.lineCap="round"; ctx.lineJoin="round";
-    ctx.beginPath(); ctx.moveTo(s.pts[0][0],s.pts[0][1]);
-    for(let i=1;i<s.pts.length;i++) ctx.lineTo(s.pts[i][0],s.pts[i][1]);
-    if(s.pts.length===1) ctx.lineTo(s.pts[0][0]+0.1,s.pts[0][1]);
+    const p=s.pts;
+    ctx.beginPath(); ctx.moveTo(p[0][0],p[0][1]);
+    if(p.length===1){ ctx.lineTo(p[0][0]+0.1,p[0][1]); }
+    else { for(let i=1;i<p.length-1;i++){ const mx=(p[i][0]+p[i+1][0])/2, my=(p[i][1]+p[i+1][1])/2;
+        ctx.quadraticCurveTo(p[i][0],p[i][1],mx,my); }  // geglättete, runde Linie
+      ctx.lineTo(p[p.length-1][0],p[p.length-1][1]); }
     ctx.stroke();
   }
   function redraw(){ ctx.clearRect(0,0,canvas.width,canvas.height);
@@ -82,11 +107,19 @@
   function pos(e){ const r=canvas.getBoundingClientRect();
     return [(e.clientX-r.left)*(canvas.width/r.width),(e.clientY-r.top)*(canvas.height/r.height)]; }
 
+  const SHAPES={line:1,rect:1,ellipse:1,arrow:1};
   canvas.addEventListener("pointerdown",e=>{ if(!CANEDIT||!bg)return;
     if(mode==="text"){ const p=pos(e); placeText(e.clientX,e.clientY,p[0],p[1]); return; }
-    canvas.setPointerCapture(e.pointerId); cur={color,width,pts:[pos(e)]}; redraw(); });
-  canvas.addEventListener("pointermove",e=>{ if(!cur)return; cur.pts.push(pos(e)); redraw(); });
-  function endStroke(){ if(cur){ strokes.push(cur); cur=null; } }
+    canvas.setPointerCapture(e.pointerId); const p=pos(e);
+    if(SHAPES[mode]) cur={kind:mode,color,width,x0:p[0],y0:p[1],x1:p[0],y1:p[1]};
+    else cur={color,width,pts:[p]};
+    redraw(); });
+  canvas.addEventListener("pointermove",e=>{ if(!cur)return; const p=pos(e);
+    if(cur.pts) cur.pts.push(p); else { cur.x1=p[0]; cur.y1=p[1]; }
+    redraw(); });
+  function endStroke(){ if(!cur) return;
+    if(cur.pts===undefined && Math.hypot(cur.x1-cur.x0,cur.y1-cur.y0)<3){ cur=null; redraw(); return; }  // Form ohne Zug verwerfen
+    strokes.push(cur); cur=null; }
   canvas.addEventListener("pointerup",endStroke);
   canvas.addEventListener("pointercancel",endStroke);
 
@@ -94,14 +127,11 @@
     color=s.dataset.c;
     document.querySelectorAll("#pal .skcol").forEach(x=>x.classList.toggle("on",x===s)); }));
   const wEl=document.getElementById("w"); if(wEl) wEl.addEventListener("input",()=>width=+wEl.value);
-  // Werkzeug-Umschaltung Zeichnen/Text
-  const penB=document.getElementById("pen"), txtB=document.getElementById("txt");
+  // Werkzeug-Umschaltung (Freihand / Linie / Rechteck / Ellipse / Pfeil / Text)
   function setMode(m){ mode=m;
-    if(penB) penB.classList.toggle("on",m==="draw");
-    if(txtB) txtB.classList.toggle("on",m==="text");
+    document.querySelectorAll(".tool").forEach(b=>b.classList.toggle("on",b.dataset.mode===m));
     canvas.style.cursor = m==="text" ? "text" : "crosshair"; }
-  if(penB) penB.onclick=()=>setMode("draw");
-  if(txtB) txtB.onclick=()=>setMode("text");
+  document.querySelectorAll(".tool").forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
   // Text an Klickposition eingeben und als Objekt ablegen (Undo-/Speicher-fähig)
   function placeText(clientX,clientY,cx,cy){
     if(textInput) textInput.remove();
