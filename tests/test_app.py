@@ -176,6 +176,14 @@ check(job["team_counts"].get("home", 0) > 0, f"Teams: {job['team_counts']}")
 # Spieler, die zugeordnet werden dürfen
 r = c.get(f"/job/{jid}")
 check(r.status_code == 200 and b"Spieler zuordnen" in r.data and b"spieler1" in r.data, "Zuordnungs-UI für Trainer")
+# nur Spieler der freigegebenen Gruppe (spieler1 ist in D-Jugend + direkt freigegeben); ein Spieler
+# ohne Gruppenbezug darf nicht zugeordnet werden
+login("admin")
+c.post("/admin/add", data={"username": "fremd", "password": "geheim123", "roles": ["spieler"], "verein": vid})
+c.post("/admin/consent", data={"username": "fremd", "status": "erteilt", "ajax": "1"})
+login("trainer1")
+r = c.post(f"/job/{jid}/players", data={"track": "999", "user": "fremd"})
+check(r.status_code == 400, "Spieler außerhalb der freigegebenen Gruppen abgelehnt")
 # Track mit meisten Beobachtungen finden
 import collections
 cnt = collections.Counter()

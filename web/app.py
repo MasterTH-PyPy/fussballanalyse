@@ -4191,11 +4191,7 @@ def job_page(jid):
     mm = matches.get(job.get("match_id"))
     can_rc = is_admin() or cur() == job.get("owner") or cur() == job.get("started_by")
     audit("analyse_view", jid, f"{mm.get('home', '?')} vs {mm.get('away', '?')}" if mm else "", once_per=3600)
-    # Spieler, die Tracks zugeordnet werden dürfen: Spieler im Verein des Spiels MIT Einwilligung
-    users = load_users()
-    assignable = []
-    if mm and can_manage(mm):
-        assignable = [u for u in players_in_verein(mm.get("verein")) if has_consent(u, users)]
+    assignable = assignable_players(mm) if (mm and can_manage(mm)) else []
     return render_template("job.html", job=job, match=mm,
                            hl_types=sport_cfg(sport_of_match(mm))["hl"], can_recompute=can_rc,
                            can_manage=(can_manage(mm) if mm else False), assignable=assignable,
@@ -4381,6 +4377,24 @@ def job_recompute(jid):
 
 
 # ── Spieler <-> Track (Namen an verfolgte Spieler hängen) ────────────────────
+def assignable_players(mm):
+    """Wer darf einem Track zugeordnet werden: die Spieler der Gruppen, für die das
+    Spiel freigegeben ist (+ einzeln freigegebene Spieler). Ist das Spiel noch für
+    keine Gruppe freigegeben, die Spieler aus den Gruppen des angemeldeten Trainers.
+    Immer nur mit Einwilligung — und nie der ganze Verein."""
+    users = load_users()
+    g = load_groups()
+    out = set()
+    for gid in (mm.get("shared_groups") or []):
+        grp = g.get(gid) if isinstance(gid, str) else None
+        if grp and grp.get("verein") == mm.get("verein"):
+            out.update(grp.get("players") or [])
+    out.update(u for u in (mm.get("shared") or []) if _rec_has(users.get(u) or {}, "spieler"))
+    if not out:
+        out.update(players_of(cur()))
+    return sorted(u for u in out if (users.get(u) or {}).get("verein") == mm.get("verein")
+                  and _rec_has(users.get(u) or {}, "spieler") and has_consent(u, users))
+
 def _players_file(job):
     return str(Path(job["video"]).with_suffix("")) + "_players.json"
 
@@ -4420,6 +4434,8 @@ def job_players(jid):
             abort(400, "Nur Spieler des eigenen Vereins.")
         if not has_consent(user, users):
             abort(403, "Keine Einwilligung — Zuordnung nicht erlaubt.")
+        if user not in assignable_players(mm):
+            abort(400, "Spieler gehört zu keiner Gruppe, für die dieses Spiel freigegeben ist.")
         # ein Spieler kann in einer Analyse mehrere Tracks haben (Fragmente), ein Track nur einen Spieler
         pl[tid] = {"user": user, "by": cur(), "ts": round(time.time())}
         audit("player_assign", jid, f"Track {tid} -> {user}")
