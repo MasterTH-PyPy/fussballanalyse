@@ -197,9 +197,15 @@ def open_capture(path: str, backend: str):
 # MODELL-LOADER (YOLO26 -> OpenVINO)
 # ─────────────────────────────────────────────────────────────────────────────
 def openvino_dir_for(model_pt: str, imgsz: int, precision: str) -> Path:
+    """Export-Ordner je Modell UND Aufloesung. Der OpenVINO-Export ist statisch (feste
+    Eingabegroesse): ein 1280er Export wuerde bei imgsz 1920 stillschweigend weiter mit
+    1280 rechnen. Alte Exporte ohne Aufloesung im Namen gelten als 1280."""
     stem = Path(model_pt).stem
     suffix = "_int8_openvino_model" if precision == "int8" else "_openvino_model"
-    return Path(f"{stem}{suffix}")
+    legacy = Path(f"{stem}{suffix}")
+    if imgsz == 1280 and legacy.exists():
+        return legacy
+    return Path(f"{stem}_{imgsz}{suffix}")
 
 
 def ensure_openvino_export(model_pt: str, cfg: Config) -> Path:

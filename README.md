@@ -301,7 +301,7 @@ Multi-GPU bringt Tempo über parallele Läufe: zwei Halbzeiten oder zwei Spiele.
 | `--gpu-id` | Welche GPU bei Multi-GPU (0, 1, ...) — eine GPU pro Analyse |
 | `--device` | Optionaler expliziter Device-Override (sonst aus `--backend`/`--gpu-id`) |
 | `--precision` | `fp16` (Standard) · `int8` (schneller, kleiner Genauigkeitsverlust) · `fp32` |
-| `--imgsz` | Inferenz-Auflösung (Standard 1280; höher = kleine Spieler besser, langsamer) |
+| `--imgsz` | Inferenz-Auflösung (Standard 1280; 1920 = natives 1080p ohne Verkleinerung, ferne Spieler/Ball deutlich besser, ~2× langsamer). Je Auflösung entsteht ein eigener OpenVINO-Export (`yolo26l_1920_openvino_model`) |
 | `--players-per-team` | 7 / 9 / 11 — Spielformat (Jugend) |
 | `--half` | `1` / `2` — nur 1. oder 2. Halbzeit (teilt an `ht_start`/`ht_end`) |
 | `--fps-step` | jeden N-ten Frame verarbeiten (feste Kamera: 2 ≈ doppelte FPS) |

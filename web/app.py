@@ -122,7 +122,7 @@ DEFAULT_PRESETS = {
                    "tracker": "bytetrack", "track_buffer": 2.0, "ball_crop": False, "ball_model": ""},
     "normal":     {"model": "yolo26s.pt", "imgsz": 1280, "fps_step": 2,
                    "tracker": "bytetrack", "track_buffer": 2.5, "ball_crop": True, "ball_model": ""},
-    "gruendlich": {"model": "yolo26l.pt", "imgsz": 1280, "fps_step": 1,
+    "gruendlich": {"model": "yolo26l.pt", "imgsz": 1920, "fps_step": 1,
                    "tracker": "botsort", "track_buffer": 3.0, "ball_crop": True, "ball_model": ""},
 }
 TRACKERS = ("bytetrack", "botsort")
