@@ -565,11 +565,13 @@ def run(video: str, model_pt: str, cfg: Config,
         ok, frame = cap.read()
         if not ok:
             break
-        # Frames gemäß fps_step überspringen (nur dekodieren, nicht inferieren)
+        # Frames gemäß fps_step überspringen (nur dekodieren, nicht inferieren).
+        # frame_no wird NUR unten um fps_step erhöht — vorher zählte die Schleife hier
+        # zusätzlich mit, sodass "jeder 3. Frame" in Wahrheit jeder 5. war und der
+        # Fortschritt bei 60 % stehen blieb.
         for _ in range(cfg.fps_step - 1):
             if not cap.grab():
                 break
-            frame_no += 1
         t_decode += time.perf_counter() - td0
 
         ti0 = time.perf_counter()
