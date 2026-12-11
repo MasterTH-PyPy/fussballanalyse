@@ -44,13 +44,17 @@
   <div class="wrap">
     <h1>🎬 Analyseabend</h1>
     <div class="bar">
-      <label class="hint">Gruppe
-        <select id="grp"><option value="">alle Gruppen</option>
-          {% for g in groups %}<option value="{{ g.gid }}">{{ g.name }}</option>{% endfor %}
+      <label class="hint">Verein
+        <select id="ver"><option value="">alle Vereine</option>
+          {% for v in vlist %}<option value="{{ v.vid }}">{{ v.name }}</option>{% endfor %}
         </select>
       </label>
-      <label class="hint">Typ <select id="typ"></select></label>
-      <label class="hint">Markierer <select id="who"></select></label>
+      <label class="hint">Jugend/Gruppe
+        <select id="grp"><option value="">alle</option>
+          {% for g in groups %}<option value="{{ g.gid }}" data-verein="{{ g.verein }}">{{ g.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <span class="hint">Typ &amp; Markierer werden in der Präsentation gefiltert</span>
       <a class="btn" href="/" style="margin-left:auto">zurück</a>
     </div>
 
@@ -81,6 +85,8 @@
     <button type="button" id="prev" class="arrow" title="Zurück (←)">‹</button>
     <button type="button" id="next" class="arrow" title="Weiter (→)">›</button>
     <div class="nav">
+      <select id="ptyp" title="Typ"></select>
+      <select id="pwho" title="Markierer"></select>
       <span class="ctr" id="ctr"></span>
       <button type="button" id="close">beenden (Esc)</button>
     </div>
@@ -99,9 +105,10 @@
   const usable=MATCHES.filter(m=>counts[m.id]);
 
   const listEl=document.getElementById("mlist"), emptyEl=document.getElementById("empty"),
+        verEl=document.getElementById("ver"),
         grpEl=document.getElementById("grp"), startB=document.getElementById("start"),
         selInfo=document.getElementById("selinfo"),
-        typEl=document.getElementById("typ"), whoEl=document.getElementById("who");
+        typEl=document.getElementById("ptyp"), whoEl=document.getElementById("pwho");
   const chosen=new Set();
 
   // Filter-Optionen aus den vorhandenen Daten aufbauen
@@ -122,12 +129,14 @@
     who.sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase()));
     addOpt(whoEl,"","alle"); who.forEach(w=>addOpt(whoEl,w,w));
   })();
-  typEl.addEventListener("change",updateSel);
-  whoEl.addEventListener("change",updateSel);
+  // Filter sitzen in der Präsentation: Änderung baut die laufende Diashow neu auf
+  function onFilter(){ updateSel(); if(showEl.style.display!=="none"){ idx=0; rebuildShow(); } }
+  typEl.addEventListener("change",onFilter);
+  whoEl.addEventListener("change",onFilter);
 
   function renderList(){
-    const g=grpEl.value;
-    const vis=usable.filter(m=>!g || (m.groups||[]).indexOf(g)>=0);
+    const v=verEl.value, g=grpEl.value;
+    const vis=usable.filter(m=>(!v || m.verein===v) && (!g || (m.groups||[]).indexOf(g)>=0));
     listEl.innerHTML="";
     emptyEl.style.display=vis.length?"none":"";
     vis.forEach(m=>{
@@ -166,6 +175,16 @@
     return list;
   }
 
+  // Verein -> passende Jugend/Gruppen einblenden; bei nur einem Verein fix vorausgewählt
+  function syncGroupsToVerein(){
+    const v=verEl.value;
+    [...grpEl.options].forEach(o=>{ if(o.value) o.hidden = !!v && o.dataset.verein!==v; });
+    const sel=grpEl.selectedOptions[0];
+    if(sel && sel.value && sel.hidden) grpEl.value="";
+  }
+  verEl.addEventListener("change",()=>{ syncGroupsToVerein(); renderList(); });
+  if(verEl.options.length===2){ verEl.value=verEl.options[1].value; verEl.disabled=true; }
+  syncGroupsToVerein();
   grpEl.addEventListener("change",renderList);
   document.getElementById("all").onclick=()=>{ const g=grpEl.value;
     usable.filter(m=>!g||(m.groups||[]).indexOf(g)>=0).forEach(m=>chosen.add(m.id)); renderList(); };
@@ -184,7 +203,9 @@
   vid.addEventListener("loadedmetadata",()=>{ if(pendingT!=null){ try{vid.currentTime=pendingT;}catch(e){} pendingT=null; } });
 
   function render(){
-    const it=SHOW[idx]; if(!it) return;
+    const it=SHOW[idx];
+    if(!it){ ctr.textContent="0 / 0"; vid.style.display="none"; img.style.display="none";
+      seekEl.style.display="none"; cap1.textContent="Keine Einträge für diesen Filter"; cap2.textContent=""; return; }
     ctr.textContent=(idx+1)+" / "+SHOW.length;
     const base=(it.mlabel||"")+" · "+mmss(it.t);
     if(it.kind==="marker"){
@@ -201,6 +222,7 @@
     }
   }
   function go(d){ const n=idx+d; if(n<0||n>=SHOW.length) return; idx=n; render(); }
+  function rebuildShow(){ SHOW=buildItems(); if(idx>=SHOW.length) idx=0; render(); }
   function open(){ SHOW=buildItems(); if(!SHOW.length) return; idx=0;
     vid.dataset.mid=""; showEl.style.display="flex"; render(); }
   function close(){ showEl.style.display="none"; try{ vid.pause(); }catch(e){} vid.src=""; vid.dataset.mid=""; }
