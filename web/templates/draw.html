@@ -43,6 +43,7 @@
     <button type="button" class="tool on" data-mode="draw" title="Freihand">✏️</button>
     <button type="button" class="tool" data-mode="line" title="Linie">╱</button>
     <button type="button" class="tool" data-mode="curve" title="Runde Linie (Bogen)">⌒</button>
+    <button type="button" class="tool" data-mode="curvearrow" title="Runde Linie mit Pfeil">⤴</button>
     <button type="button" class="tool" data-mode="rect" title="Rechteck">▭</button>
     <button type="button" class="tool" data-mode="ellipse" title="Kreis / Ellipse">◯</button>
     <button type="button" class="tool" data-mode="arrow" title="Pfeil">➔</button>
@@ -92,15 +93,23 @@
       }
       return;
     }
-    if(s.kind==="curve"){   // ein sauberer Bogen durch Start, gezogene Mitte und Ende
+    if(s.kind==="curve"||s.kind==="curvearrow"){   // sauberer Bogen durch Start, gezogene Mitte, Ende
       const p=s.pts||[]; if(!p.length) return;
       ctx.strokeStyle=s.color; ctx.lineWidth=s.width; ctx.lineCap="round"; ctx.lineJoin="round";
-      const a=p[0], c=p[p.length-1];
+      const a=p[0], c=p[p.length-1]; let tx, ty;   // Tangente am Ende (für die Pfeilspitze)
       ctx.beginPath(); ctx.moveTo(a[0],a[1]);
-      if(p.length<3){ ctx.lineTo(c[0],c[1]); }
+      if(p.length<3){ ctx.lineTo(c[0],c[1]); tx=c[0]-a[0]; ty=c[1]-a[1]; }
       else { const b=p[Math.floor(p.length/2)];
-        ctx.quadraticCurveTo(2*b[0]-(a[0]+c[0])/2, 2*b[1]-(a[1]+c[1])/2, c[0],c[1]); }
+        const kx=2*b[0]-(a[0]+c[0])/2, ky=2*b[1]-(a[1]+c[1])/2;
+        ctx.quadraticCurveTo(kx,ky,c[0],c[1]); tx=c[0]-kx; ty=c[1]-ky; }
       ctx.stroke();
+      if(s.kind==="curvearrow"){
+        const ang=Math.atan2(ty,tx), h=Math.max(12,s.width*3.5);
+        ctx.beginPath();
+        ctx.moveTo(c[0],c[1]); ctx.lineTo(c[0]-h*Math.cos(ang-Math.PI/7),c[1]-h*Math.sin(ang-Math.PI/7));
+        ctx.moveTo(c[0],c[1]); ctx.lineTo(c[0]-h*Math.cos(ang+Math.PI/7),c[1]-h*Math.sin(ang+Math.PI/7));
+        ctx.stroke();
+      }
       return;
     }
     if(!s.pts||!s.pts.length) return;
@@ -124,7 +133,7 @@
     if(mode==="text"){ const p=pos(e); placeText(e.clientX,e.clientY,p[0],p[1]); return; }
     canvas.setPointerCapture(e.pointerId); const p=pos(e);
     if(SHAPES[mode]) cur={kind:mode,color,width,x0:p[0],y0:p[1],x1:p[0],y1:p[1]};
-    else if(mode==="curve") cur={kind:"curve",color,width,pts:[p]};
+    else if(mode==="curve"||mode==="curvearrow") cur={kind:mode,color,width,pts:[p]};
     else cur={color,width,pts:[p]};
     redraw(); });
   canvas.addEventListener("pointermove",e=>{ if(!cur)return; const p=pos(e);
