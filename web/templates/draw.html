@@ -78,7 +78,8 @@
         BACK={{ (('/job/' ~ job) if job else ('/match/' ~ m.id))|tojson }};
   const canvas=document.getElementById("c"), ctx=canvas.getContext("2d");
   let bg=null, strokes=[], cur=null, color="#ff3b30", width=6, mode="draw", textInput=null,
-      dragIdx=-1, dragLast=null, selIdx=-1, history=[], future=[], preDrag=null, dragMoved=false;
+      dragIdx=-1, dragLast=null, selIdx=-1, history=[], future=[], preDrag=null, dragMoved=false,
+      resizing=false, resizeOrig=null, resAnchor=null, resStartDist=0, resizeMoved=false;
 
   // --- Verlauf (mehrstufig Rückgängig/Wiederherstellen) ---
   const snap=()=>JSON.stringify(strokes);
@@ -166,8 +167,21 @@
     if(mode==="move" && selIdx>=0 && selIdx<strokes.length){
       const b=strokeBBox(strokes[selIdx]);
       ctx.save(); ctx.setLineDash([6,4]); ctx.strokeStyle="rgba(90,169,255,.95)"; ctx.lineWidth=1.5;
-      ctx.strokeRect(b[0]-5,b[1]-5,b[2]-b[0]+10,b[3]-b[1]+10); ctx.restore(); }
+      ctx.strokeRect(b[0]-5,b[1]-5,b[2]-b[0]+10,b[3]-b[1]+10);
+      ctx.setLineDash([]); ctx.fillStyle="rgba(90,169,255,.95)";
+      ctx.fillRect(b[2]+5-6,b[3]+5-6,12,12);   // Anfasser unten rechts zum Skalieren
+      ctx.restore(); }
   }
+  function selHandle(){ if(!(mode==="move"&&selIdx>=0&&selIdx<strokes.length)) return null;
+    const b=strokeBBox(strokes[selIdx]); return [b[2]+5,b[3]+5]; }
+  function scaleStrokeFrom(s,o,a,f){
+    const sx=x=>a[0]+(x-a[0])*f, sy=y=>a[1]+(y-a[1])*f;
+    if(o.pts){ s.pts=o.pts.map(q=>[sx(q[0]),sy(q[1])]); }
+    else if(o.x0!==undefined){ s.x0=sx(o.x0); s.y0=sy(o.y0); s.x1=sx(o.x1); s.y1=sy(o.y1);
+      if('width' in o) s.width=Math.max(1,o.width*f); }
+    else { s.x=sx(o.x); s.y=sy(o.y);
+      if('size' in o) s.size=Math.max(6,o.size*f);
+      if('r' in o) s.r=Math.max(4,o.r*f); } }
   function pos(e){ const r=canvas.getBoundingClientRect();
     return [(e.clientX-r.left)*(canvas.width/r.width),(e.clientY-r.top)*(canvas.height/r.height)]; }
 
@@ -214,7 +228,15 @@
         r:Math.max(16,width*2.2),color:(mode==="home"?HOME_COL:AWAY_COL),textColor:"#fff"});
       redraw(); return; }
     if(mode==="ball"){ pushHistory(); strokes.push({kind:"ball",x:p[0],y:p[1],r:Math.max(10,width*1.6)}); redraw(); return; }
-    if(mode==="move"){ const i=hitStroke(p[0],p[1]); selIdx=i;
+    if(mode==="move"){
+      const hb=selHandle();
+      if(hb && Math.hypot(p[0]-hb[0],p[1]-hb[1])<=12){   // Anfasser gegriffen -> skalieren
+        resizing=true; resizeMoved=false; preDrag=snap();
+        resizeOrig=JSON.parse(JSON.stringify(strokes[selIdx]));
+        const bb=strokeBBox(strokes[selIdx]); resAnchor=[bb[0],bb[1]];
+        resStartDist=Math.max(1,Math.hypot(hb[0]-resAnchor[0],hb[1]-resAnchor[1]));
+        canvas.setPointerCapture(e.pointerId); return; }
+      const i=hitStroke(p[0],p[1]); selIdx=i;
       if(i>=0){ dragIdx=i; dragLast=p; preDrag=snap(); dragMoved=false; canvas.setPointerCapture(e.pointerId); }
       redraw(); return; }
     canvas.setPointerCapture(e.pointerId);
@@ -223,6 +245,9 @@
     else cur={color,width,pts:[p]};
     redraw(); });
   canvas.addEventListener("pointermove",e=>{
+    if(resizing){ const p=pos(e);
+      let f=Math.hypot(p[0]-resAnchor[0],p[1]-resAnchor[1])/resStartDist; f=Math.max(0.1,Math.min(8,f));
+      scaleStrokeFrom(strokes[selIdx],resizeOrig,resAnchor,f); resizeMoved=true; redraw(); return; }
     if(dragIdx>=0){ const p=pos(e); translateStroke(strokes[dragIdx],p[0]-dragLast[0],p[1]-dragLast[1]); dragLast=p; dragMoved=true; redraw(); return; }
     if(!cur)return; const p=pos(e);
     if(cur.pts){ cur.pts.push(p); }
@@ -241,6 +266,7 @@
     if(cur.pts===undefined && Math.hypot(cur.x1-cur.x0,cur.y1-cur.y0)<3){ cur=null; redraw(); return; }  // Form ohne Zug verwerfen
     pushHistory(); strokes.push(cur); cur=null; }
   function onUp(){
+    if(resizing){ if(resizeMoved){ history.push(preDrag); if(history.length>80) history.shift(); future.length=0; } resizing=false; redraw(); return; }
     if(dragIdx>=0 && dragMoved){ history.push(preDrag); if(history.length>80) history.shift(); future.length=0; }
     endStroke(); dragIdx=-1; }
   canvas.addEventListener("pointerup",onUp);
@@ -248,7 +274,9 @@
 
   document.querySelectorAll("#pal .skcol").forEach(s=>s.addEventListener("click",()=>{
     color=s.dataset.c;
-    document.querySelectorAll("#pal .skcol").forEach(x=>x.classList.toggle("on",x===s)); }));
+    document.querySelectorAll("#pal .skcol").forEach(x=>x.classList.toggle("on",x===s));
+    if(mode==="move" && selIdx>=0 && strokes[selIdx] && strokes[selIdx].kind!=="ball"){
+      pushHistory(); strokes[selIdx].color=color; redraw(); } }));
   const wEl=document.getElementById("w"); if(wEl) wEl.addEventListener("input",()=>width=+wEl.value);
   // Werkzeug-Umschaltung (Freihand / Linie / Rechteck / Ellipse / Pfeil / Text)
   function setMode(m){ mode=m;
