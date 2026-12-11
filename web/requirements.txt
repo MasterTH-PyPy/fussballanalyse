@@ -2,5 +2,6 @@
 flask
 gunicorn
 ultralytics[export-openvino]
+lap>=0.5.12   # Tracker-Zuordnung (sonst pip-Nachinstallation bei jedem Lauf)
 opencv-python-headless==4.11.0.86
 numpy
