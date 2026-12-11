@@ -43,7 +43,10 @@
     <button class="atab on" data-pane="benutzer">Benutzer</button>
     <button class="atab" data-pane="vereine">{% if is_admin %}Vereine/Manager{% else %}Mein Verein{% endif %}</button>
     {% if is_admin %}<button class="atab" data-pane="einstellungen">Einstellungen</button>{% endif %}
+    <button class="atab" data-pane="jobs">Analysen</button>
     {% if is_admin %}<button class="atab" data-pane="aktivitaet">Aktivität</button>{% endif %}
+    {% if is_admin %}<button class="atab" data-pane="speicher">Speicher</button>{% endif %}
+    <button class="atab" data-pane="protokoll">Protokoll</button>
     <button class="atab" data-pane="profil">Eigenes Profil</button>
   </div>
 
@@ -61,7 +64,7 @@
     <input id="ufilter" placeholder="Nach Name filtern…" autocomplete="off" style="margin:.4rem 0 .8rem">
 
     <table id="utable">
-      <tr><th>Benutzer</th><th>Rolle</th>{% if is_admin %}<th>Verein</th>{% endif %}<th>Gruppen</th><th></th></tr>
+      <tr><th>Benutzer</th><th>Rolle</th>{% if is_admin %}<th>Verein</th>{% endif %}<th>Gruppen</th><th>Einwilligung</th><th></th></tr>
       {% for u, rec in users.items() %}
       {% set url = user_roles.get(u, []) %}
       <tr data-roles="{{ url|join(' ') }}" data-name="{{ u|lower }}">
@@ -83,14 +86,24 @@
           {% if 'spieler' in url %}{{ player_groups.get(u, [])|join(', ') or '—' }}
           {% else %}—{% endif %}
         </td>
+        <td>
+          {% if 'spieler' in url %}
+          {% set cs = consent.get(u, 'fehlt') %}
+          <select class="consent" data-user="{{ u }}" style="width:auto;padding:.3rem .5rem;font-size:.85rem;
+                  border-color:{{ '#2d8a4e' if cs=='erteilt' else ('#a33' if cs=='widerrufen' else '#8a6d1f') }}">
+            {% for st in consent_states %}<option value="{{ st }}" {{ 'selected' if st==cs }}>{{ st }}</option>{% endfor %}
+          </select>
+          {% else %}<span class="hint">—</span>{% endif %}
+        </td>
         <td style="text-align:right;white-space:nowrap">
+          <a class="hint" href="/admin/export/{{ u }}" title="Auskunft: alle gespeicherten Daten als JSON" style="margin-right:.5rem">⤓ Auskunft</a>
           <details class="trsel" style="display:inline-block;text-align:left;margin-right:.4rem">
             <summary>PW</summary>
             <form method="post" action="/admin/setpw" style="margin:.3rem 0 0"
                   onsubmit="return confirm('Passwort für {{ u }} neu setzen?')">
               <input type="hidden" name="username" value="{{ u }}">
               <div class="row" style="gap:.4rem">
-                <input type="password" name="password" placeholder="neues PW (min. 6)" required autocomplete="new-password" style="width:11rem">
+                <input type="password" name="password" placeholder="neues PW (min. {{ min_pw }})" required minlength="{{ min_pw }}" autocomplete="new-password" style="width:11rem">
                 <button type="submit">setzen</button>
               </div>
             </form>
@@ -108,13 +121,19 @@
       <tr id="unone" style="display:none"><td colspan="5" class="hint">Keine Treffer.</td></tr>
     </table>
     <p class="legend">admin = global, alles · manager = Vereins-Verwaltung (Nutzer/Spiele im eigenen Verein) · trainer = Spiele anlegen/analysieren, eigene + freigegebene · spieler = freigegebene Spiele ansehen + eigene Highlights/Skizzen</p>
+    <p class="legend"><b>Einwilligung</b> (Datenschutz): Ohne „erteilt" bekommt ein Spielerkonto <b>keine</b> Spiele zu sehen —
+      auch nicht über Gruppen — und kann keinem Track zugeordnet werden. Die schriftliche Einwilligung (bei Minderjährigen
+      der Eltern) liegt beim Verein; hier wird nur der Status geführt. Beim Löschen eines Kontos werden Marker, Skizzen,
+      Freigaben und Zuordnungen mit entfernt. <a href="/datenschutz">Datenschutzhinweise</a></p>
 
     <details class="sec"><summary>Neuen Benutzer anlegen</summary>
     <form class="box" method="post" action="/admin/add">
       <label class="f">Benutzername</label>
       <input name="username" required autocomplete="off">
-      <label class="f" style="margin-top:.6rem">Passwort (mind. 6 Zeichen)</label>
-      <input type="password" name="password" required autocomplete="new-password">
+      <label class="f" style="margin-top:.6rem">Passwort (mind. {{ min_pw }} Zeichen)</label>
+      <input type="password" name="password" required minlength="{{ min_pw }}" autocomplete="new-password">
+      <label class="f" style="margin-top:.6rem">E-Mail <span class="hint">(optional — für Benachrichtigung „Analyse fertig")</span></label>
+      <input type="email" name="email" autocomplete="off">
       <label class="f" style="margin-top:.6rem">Rollen <span class="hint">(mehrere möglich)</span></label>
       <div class="row">{% for r in roles %}<label class="ck"><input type="checkbox" name="roles" value="{{ r }}" {{ 'checked' if r=='spieler' }}> {{ r }}</label>{% endfor %}</div>
       {% if is_admin %}
@@ -229,17 +248,90 @@
     <datalist id="yolo_models">{% for mdl in yolo_models %}<option value="{{ mdl }}">{% endfor %}</datalist>
     <form class="box" method="post" action="/admin/presets">
       <table>
-        <tr><th>Stufe</th><th>Modell</th><th>Auflösung</th><th>jeder N-te Frame</th></tr>
+        <tr><th>Stufe</th><th>Modell</th><th>Auflösung</th><th>jeder N-te</th><th>Tracker</th><th>ID-Puffer (s)</th><th>Ball-Zoom</th></tr>
         {% for k in preset_keys %}
         <tr>
           <td><b>{{ preset_labels[k] }}</b></td>
-          <td><input name="{{ k }}_model" value="{{ presets[k].model }}" list="yolo_models" autocomplete="off" style="width:100%"></td>
-          <td><input type="number" name="{{ k }}_imgsz" value="{{ presets[k].imgsz }}" min="320" step="32" style="width:6rem"></td>
-          <td><input type="number" name="{{ k }}_fps_step" value="{{ presets[k].fps_step }}" min="1" style="width:5rem"></td>
+          <td><input name="{{ k }}_model" value="{{ presets[k].model }}" list="yolo_models" autocomplete="off" style="width:100%;min-width:7rem"></td>
+          <td><input type="number" name="{{ k }}_imgsz" value="{{ presets[k].imgsz }}" min="320" step="32" style="width:5.5rem"></td>
+          <td><input type="number" name="{{ k }}_fps_step" value="{{ presets[k].fps_step }}" min="1" style="width:4rem"></td>
+          <td><select name="{{ k }}_tracker" style="width:auto">{% for tr in trackers %}<option value="{{ tr }}" {{ 'selected' if presets[k].tracker==tr }}>{{ tr }}</option>{% endfor %}</select></td>
+          <td><input type="number" name="{{ k }}_track_buffer" value="{{ presets[k].track_buffer }}" min="0.2" max="30" step="0.5" style="width:4.5rem"></td>
+          <td><input type="checkbox" name="{{ k }}_ball_crop" {{ 'checked' if presets[k].ball_crop }}></td>
         </tr>
+        <tr><td></td><td colspan="6"><input name="{{ k }}_ball_model" value="{{ presets[k].ball_model }}" placeholder="Ball-Spezialmodell (optional, Pfad im Container, z. B. /data/balldata/runs/ball/weights/best.pt)" autocomplete="off" style="width:100%;font-size:.85rem"></td></tr>
         {% endfor %}
       </table>
+      <p class="hint" style="margin:.5rem 0 0"><b>ID-Puffer:</b> wie lange ein verlorener Spieler-Track seine ID behält (Verdeckung, Schwenk) — länger = weniger ID-Wechsel.
+        <b>botsort</b> ist bei Verdeckungen stabiler, etwas langsamer. <b>Ball-Zoom:</b> fehlt der Ball, wird der Ausschnitt um die letzte Position
+        hochskaliert nachgeprüft (zweite Inferenz nur in diesen Frames). Ball-Modell: mit <code>train_ball.py</code> aus den Labels trainieren.</p>
       <button type="submit" style="margin-top:.9rem">Speichern</button>
+    </form></details>
+
+    <details class="sec"><summary>Nachlauf: Track-Stitching &amp; Ballspur</summary>
+    <p class="hint">Läuft nach jedem Tracking (und bei „Neu auswerten") auf der CPU: Track-Fragmente werden
+      zusammengeführt, Ball-Ausreißer entfernt und kurze Ball-Lücken interpoliert. Die Rohdaten bleiben erhalten.</p>
+    <form class="box" method="post" action="/admin/settings">
+      <input type="hidden" name="section" value="post">
+      <div class="row" style="gap:1rem;flex-wrap:wrap">
+        <label class="f">Max. Lücke zwischen Fragmenten (s)<input type="number" name="gap_sec" value="{{ post.gap_sec }}" step="0.5" min="0.2" max="15" style="width:6rem"></label>
+        <label class="f">Toleranz je s Lücke (Bildbreiten)<input type="number" name="max_speed" value="{{ post.max_speed }}" step="0.01" min="0.02" max="1" style="width:6rem"></label>
+        <label class="f">Max. Farbabstand (Lab)<input type="number" name="color_max" value="{{ post.color_max }}" step="1" min="5" max="100" style="width:6rem"></label>
+        <label class="f">Max. Balltempo (Bildbreiten/s)<input type="number" name="ball_speed" value="{{ post.ball_speed }}" step="0.1" min="0.2" max="5" style="width:6rem"></label>
+        <label class="f">Ball-Lücke interpolieren bis (s)<input type="number" name="ball_gap" value="{{ post.ball_gap }}" step="0.1" min="0" max="10" style="width:6rem"></label>
+      </div>
+      <button type="submit" style="margin-top:.7rem">Speichern</button>
+    </form></details>
+
+    <details class="sec"><summary>Trefferquote der Automatik (gegen Trainer-Marker)</summary>
+    <p class="hint">Misst je Analyse, wie viele der von Trainern gesetzten Szenen die automatischen Highlight-Kandidaten
+      treffen (Recall) und wie viele Kandidaten wirklich eine Szene treffen (Precision). Nur Spiele mit ≥ 3 markierten
+      Szenen zählen. Erst damit sieht man, ob eine Schwellen-/Modelländerung etwas bringt.</p>
+    <div id="qualOut" class="hint">lädt…</div>
+    </details>
+
+    <details class="sec"><summary>Aufbewahrung &amp; Löschfristen</summary>
+    <p class="hint">Löschkonzept: Spielvideos werden nach der Frist automatisch gelöscht (Marker, Skizzen, Heatmaps und
+      Berichte bleiben). 0 = nie automatisch löschen. Das Zugriffsprotokoll wird auf die eingestellte Frist gekürzt.</p>
+    <form class="box" method="post" action="/admin/settings">
+      <input type="hidden" name="section" value="retention">
+      <div class="row" style="gap:1rem;flex-wrap:wrap">
+        <label class="f">Videos löschen nach (Tage)<input type="number" name="retention_video_days" value="{{ settings.retention_video_days }}" min="0" max="3650" style="width:6rem"></label>
+        <label class="f">Clips löschen nach (Stunden)<input type="number" name="retention_clip_hours" value="{{ settings.retention_clip_hours }}" min="1" max="168" style="width:6rem"></label>
+        <label class="f">Protokoll aufbewahren (Tage)<input type="number" name="audit_retention_days" value="{{ settings.audit_retention_days }}" min="7" max="3650" style="width:6rem"></label>
+      </div>
+      <button type="submit" style="margin-top:.7rem">Speichern</button>
+    </form></details>
+
+    <details class="sec"><summary>E-Mail-Benachrichtigung (SMTP)</summary>
+    <p class="hint">Wer eine Analyse startet und eine E-Mail-Adresse hinterlegt hat, bekommt eine Mail, wenn sie fertig ist
+      (oder fehlschlägt). Passwortfeld leer lassen = gespeichertes Passwort behalten.</p>
+    <form class="box" method="post" action="/admin/settings">
+      <input type="hidden" name="section" value="smtp">
+      <div class="grid">
+        <div><label class="f">SMTP-Server</label><input name="host" value="{{ smtp.host }}" placeholder="smtp.example.de" autocomplete="off"></div>
+        <div><label class="f">Port</label><input type="number" name="port" value="{{ smtp.port or 587 }}" style="width:6rem"></div>
+        <div><label class="f">Benutzer</label><input name="user" value="{{ smtp.user }}" autocomplete="off"></div>
+        <div><label class="f">Passwort</label><input type="password" name="password" autocomplete="new-password" placeholder="{{ '••••••' if smtp.password else '' }}"></div>
+        <div><label class="f">Absender</label><input name="from" value="{{ smtp.from }}" placeholder="analyse@verein.de"></div>
+        <div><label class="ck" style="margin-top:1.6rem"><input type="checkbox" name="tls" {{ 'checked' if smtp.tls is not defined or smtp.tls }}> STARTTLS</label></div>
+      </div>
+      <button type="submit">Speichern</button>
+    </form>
+    <div class="row" style="gap:.5rem;margin:.3rem 0 .8rem">
+      <input id="mailto" placeholder="Testmail an…" style="flex:1 1 220px" autocomplete="off"><button type="button" onclick="mailTest()">Testmail senden</button>
+      <span id="mailres" class="hint"></span>
+    </div></details>
+
+    <details class="sec"><summary>Datenschutzhinweise (Text)</summary>
+    <p class="hint">Wird unter <a href="/datenschutz">/datenschutz</a> angezeigt (vom Login aus erreichbar). HTML erlaubt.
+      Leer = Standardtext. Verantwortlichen (Verein), Ansprechpartner und ggf. Auftragsverarbeiter eintragen!</p>
+    <form class="box" method="post" action="/admin/settings">
+      <input type="hidden" name="section" value="privacy">
+      <textarea name="privacy_text" rows="10" style="width:100%;font-size:.85rem" placeholder="(Standardtext wird verwendet)">{{ settings.privacy_text }}</textarea>
+      <div class="row" style="gap:.6rem;margin-top:.5rem"><button type="submit">Speichern</button>
+        <button type="button" onclick="document.querySelector('[name=privacy_text]').value=document.getElementById('privdef').textContent">Standardtext einfügen</button></div>
+      <pre id="privdef" style="display:none">{{ privacy_default }}</pre>
     </form></details>
 
     <details class="sec"><summary>Detektions-Qualität</summary>
@@ -264,13 +356,59 @@
   </section>
   {% endif %}
 
+  <!-- ── Analysen (alle Jobs) ────────────────────────────────────────────── -->
+  <section class="apane" data-pane="jobs">
+    <p class="hint">Alle Analysen quer über alle Spiele — laufende, wartende, unterbrochene, fehlgeschlagene.
+      Wartende lassen sich abbrechen{% if is_admin %} oder vorziehen{% endif %}; unterbrochene (Server-Neustart) und
+      fehlgeschlagene neu starten. <span id="slotinfo"></span></p>
+    <div id="jobsOut">lädt…</div>
+  </section>
+
+  <!-- ── Speicher (nur Admin) ───────────────────────────────────────────── -->
+  {% if is_admin %}
+  <section class="apane" data-pane="speicher">
+    <div id="diskOut" class="box">lädt…</div>
+    <div class="row" style="gap:.6rem;margin:.4rem 0">
+      <button type="button" onclick="cleanupNow()">🧹 Frist jetzt anwenden</button>
+      <span class="hint">löscht Videos, die älter als die eingestellte Frist sind (Einstellungen → Aufbewahrung)</span>
+    </div>
+    <div id="storOut"></div>
+  </section>
+  {% endif %}
+
+  <!-- ── Zugriffsprotokoll ──────────────────────────────────────────────── -->
+  <section class="apane" data-pane="protokoll">
+    <p class="hint">Wer hat wann was geöffnet oder geändert (Anmeldungen, Video-/Berichtsaufrufe, Clip-Exporte,
+      Freigaben, Nutzerverwaltung, Löschungen). Mehrfachzugriffe desselben Nutzers auf dasselbe Spiel werden
+      stündlich zusammengefasst. Wird nach der eingestellten Frist automatisch gekürzt.</p>
+    <div class="row" style="gap:.5rem;margin:.3rem 0 .6rem;flex-wrap:wrap">
+      <input id="auUser" placeholder="Nutzer" style="width:10rem" autocomplete="off">
+      <select id="auAction" style="width:auto">
+        <option value="">alle Aktionen</option>
+        <option value="login">Anmeldungen</option><option value="video_view">Video geöffnet</option>
+        <option value="analyse">Analysen</option><option value="report_view">Bericht</option>
+        <option value="clip_export">Clip-Export</option><option value="share_change">Freigaben</option>
+        <option value="user_">Nutzerverwaltung</option><option value="consent_change">Einwilligung</option>
+        <option value="player_assign">Spieler-Zuordnung</option><option value="match_delete">Spiel gelöscht</option>
+        <option value="video_retention_delete">Video gelöscht (Frist)</option>
+      </select>
+      <button type="button" onclick="loadAudit()">anzeigen</button>
+    </div>
+    <div id="auOut">lädt…</div>
+  </section>
+
   <!-- ── Eigenes Profil ───────────────────────────────────────────────────── -->
   <section class="apane" data-pane="profil">
     <form class="box" method="post" action="/admin/password">
-      <label class="f">Neues Passwort (mind. 6 Zeichen)</label>
-      <input type="password" name="password" required autocomplete="new-password">
+      <label class="f">Neues Passwort (mind. {{ min_pw }} Zeichen)</label>
+      <input type="password" name="password" required minlength="{{ min_pw }}" autocomplete="new-password">
       <button type="submit" style="margin-top:.9rem">Passwort ändern</button>
     </form>
+    <form class="box" method="post" action="/admin/email">
+      <label class="f">Meine E-Mail <span class="hint">(für „Analyse fertig"-Benachrichtigungen; leer = keine)</span></label>
+      <div class="row" style="gap:.5rem"><input type="email" name="email" value="{{ my_email }}" style="flex:1" autocomplete="email"><button type="submit">speichern</button></div>
+    </form>
+    <p class="hint">Alle zu meinem Konto gespeicherten Daten: <a href="/me/export">⤓ Auskunft als JSON</a></p>
   </section>
 </div>
 
@@ -283,10 +421,121 @@
       const p=b.dataset.pane;
       tabs.forEach(x=>x.classList.toggle("on",x===b));
       panes.forEach(x=>x.classList.toggle("on",x.dataset.pane===p));
-      if(p==="einstellungen" && !detLoaded){ detLoaded=true; loadDet(); }
+      if(p==="einstellungen" && !detLoaded){ detLoaded=true; loadDet(); loadQual(); }
       if(p==="aktivitaet"){ startAct(); } else { stopAct(); }
+      if(p==="jobs"){ startJobs(); } else { stopJobs(); }
+      if(p==="speicher"){ loadStorage(); }
+      if(p==="protokoll"){ loadAudit(); }
     });
   })();
+  const esc=s=>String(s==null?"":s).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+  const fmtB=b=>b>=1e9?(b/1e9).toFixed(1)+" GB":(b>=1e6?(b/1e6).toFixed(0)+" MB":(b/1e3).toFixed(0)+" kB");
+  const fmtTs=t=>{ const d=new Date(t*1000); return d.toLocaleDateString("de-DE")+" "+d.toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"}); };
+
+  // Einwilligung per Dropdown (AJAX)
+  document.querySelectorAll("select.consent").forEach(sel=>sel.addEventListener("change",async()=>{
+    const fd=new FormData(); fd.append("username",sel.dataset.user); fd.append("status",sel.value); fd.append("ajax","1");
+    const r=await fetch("/admin/consent",{method:"POST",body:fd});
+    if(!r.ok){ alert("Konnte Einwilligung nicht speichern."); return; }
+    sel.style.borderColor = sel.value==="erteilt"?"#2d8a4e":(sel.value==="widerrufen"?"#a33":"#8a6d1f");
+  }));
+
+  // Jobs (alle Analysen)
+  let jobsTimer=null;
+  function startJobs(){ loadJobs(); if(!jobsTimer) jobsTimer=setInterval(loadJobs,4000); }
+  function stopJobs(){ if(jobsTimer){ clearInterval(jobsTimer); jobsTimer=null; } }
+  const ST={running:"läuft",paused:"pausiert",queued:"wartet",interrupted:"unterbrochen",error:"Fehler",cancelled:"abgebrochen",done:"fertig"};
+  async function loadJobs(){
+    const out=document.getElementById("jobsOut"); if(!out) return;
+    try{
+      const d=await (await fetch("/admin/jobs")).json();
+      const si=document.getElementById("slotinfo"); if(si&&d.slots) si.textContent="GPU-Streams frei: "+d.slots.free+" / "+d.slots.total;
+      if(!d.rows.length){ out.innerHTML="<p class='hint'>Keine Analysen.</p>"; return; }
+      let h="<table><tr><th>Spiel</th><th>Analyse</th><th>von</th><th>Status</th><th>Tracks</th><th></th></tr>";
+      d.rows.forEach(r=>{
+        const st = r.status==="queued"?("wartet #"+r.queue):(r.status==="running"?(r.stage+" "+r.progress+" %"):(ST[r.status]||r.status));
+        const po=r.post||{}, tr=(po.tracks_before?po.tracks_before+" → "+po.tracks_after:"—");
+        let act="";
+        if(r.status==="queued"||r.status==="running"||r.status==="paused") act+=`<button class="del" onclick="jobAct('${r.jid}','cancel')">abbrechen</button> `;
+        if(r.status==="queued" && {{ 'true' if is_admin else 'false' }}) act+=`<button class="del" style="color:#9fc6ff;border-color:#2e4a63" onclick="jobAct('${r.jid}','prioritize')">vorziehen</button> `;
+        if(r.status==="interrupted"||r.status==="error"||r.status==="cancelled") act+=`<button class="del" style="color:#b7f0c4;border-color:#2d8a4e" onclick="jobAct('${r.jid}','restart')">neu starten</button> `;
+        act+=`<a class="hint" href="/job/${r.jid}/log" target="_blank">Log</a>`;
+        h+=`<tr><td><a href="/match/${r.mid}">${esc(r.match)}</a><br><span class="hint">${esc(r.verein)}</span></td><td><a href="/job/${r.jid}">${esc(r.label)}</a></td><td class="hint">${esc(r.by)}</td><td class="${r.status==='error'?'bad':''}" title="${esc(r.error||'')}">${esc(st)}</td><td class="hint">${tr}</td><td style="white-space:nowrap">${act}</td></tr>`;
+      });
+      out.innerHTML=h+"</table>";
+    }catch(e){ out.innerHTML="<p class='bad'>Fehler beim Laden.</p>"; }
+  }
+  async function jobAct(jid,what){
+    if(what==="cancel" && !confirm("Analyse abbrechen?")) return;
+    const r=await fetch("/job/"+jid+"/"+what,{method:"POST"});
+    if(!r.ok){ const d=await r.json().catch(()=>({})); alert(d.error||("Fehler "+r.status)); }
+    loadJobs();
+  }
+
+  // Speicher
+  async function loadStorage(){
+    const disk=document.getElementById("diskOut"), out=document.getElementById("storOut"); if(!disk) return;
+    try{
+      const d=await (await fetch("/admin/storage")).json();
+      const pct=Math.round(d.disk.used/d.disk.total*100);
+      disk.innerHTML=`<b>Platte:</b> ${fmtB(d.disk.used)} von ${fmtB(d.disk.total)} belegt (${pct} %) · frei ${fmtB(d.disk.free)}
+        <div class="bar"><div style="width:${pct}%"></div></div>
+        <span class="hint">Aufbewahrung: ${d.retention_days?("Videos "+d.retention_days+" Tage"):"Videos werden nicht automatisch gelöscht"} · sonstige Dateien ${fmtB(d.other)}</span>`;
+      let h="<table><tr><th>Spiel</th><th>Datum</th><th>Alter</th><th>gesamt</th><th>Video</th><th></th></tr>";
+      d.matches.forEach(m=>{
+        const due = m.due_in!=null ? (m.due_in<=0?"<span class='bad'>fällig</span>":(m.due_in<=7?"<span class='warn'>in "+m.due_in+" Tagen</span>":"in "+m.due_in+" Tagen")) : "";
+        const vid = m.has_video ? fmtB(m.video) : (m.deleted?"<span class='hint'>gelöscht "+esc(m.deleted.when)+"</span>":"—");
+        h+=`<tr><td><a href="/match/${m.mid}">${esc(m.match)}</a></td><td class="hint">${esc(m.date)}</td><td class="hint">${m.age} d ${due}</td><td>${fmtB(m.total)}</td><td>${vid}</td>
+          <td>${m.has_video?`<button class="del" onclick="delVideo('${m.mid}','${esc(m.match)}')">Video löschen</button>`:""}</td></tr>`;
+      });
+      out.innerHTML=h+"</table>";
+    }catch(e){ disk.innerHTML="<p class='bad'>Fehler beim Laden.</p>"; }
+  }
+  async function delVideo(mid,name){
+    if(!confirm("Video von "+name+" löschen? Marker, Skizzen und Ergebnisse bleiben.")) return;
+    const fd=new FormData(); fd.append("mid",mid);
+    await fetch("/admin/cleanup",{method:"POST",body:fd}); loadStorage();
+  }
+  async function cleanupNow(){
+    if(!confirm("Alle Videos löschen, die älter als die eingestellte Frist sind?")) return;
+    const r=await (await fetch("/admin/cleanup",{method:"POST",body:new FormData()})).json();
+    alert((r.videos||0)+" Video(s) gelöscht."); loadStorage();
+  }
+
+  // Protokoll
+  async function loadAudit(){
+    const out=document.getElementById("auOut"); if(!out) return;
+    const u=(document.getElementById("auUser").value||"").trim(), a=document.getElementById("auAction").value;
+    try{
+      const d=await (await fetch("/admin/audit?limit=400&user="+encodeURIComponent(u)+"&action="+encodeURIComponent(a))).json();
+      if(!d.rows.length){ out.innerHTML="<p class='hint'>Keine Einträge.</p>"; return; }
+      let h="<table><tr><th>Zeit</th><th>Nutzer</th><th>Aktion</th><th>Ziel</th><th>Details</th><th>IP</th></tr>";
+      d.rows.forEach(r=>{ h+=`<tr><td class="hint" style="white-space:nowrap">${fmtTs(r.ts)}</td><td>${esc(r.user)}</td><td>${esc(r.action)}</td><td class="hint">${esc(r.target)}</td><td class="hint">${esc(r.detail)}</td><td class="hint">${esc(r.ip)}</td></tr>`; });
+      out.innerHTML=h+"</table>";
+    }catch(e){ out.innerHTML="<p class='bad'>Fehler beim Laden.</p>"; }
+  }
+
+  // Trefferquote
+  async function loadQual(){
+    const out=document.getElementById("qualOut"); if(!out) return;
+    try{
+      const d=await (await fetch("/admin/quality")).json();
+      if(!d.rows.length){ out.innerHTML="<p class='hint'>Noch keine Analyse mit ≥ 3 markierten Szenen — erst Marker setzen, dann wird hier gemessen.</p>"; return; }
+      let h="<table><tr><th>Stufe</th><th>Spiele</th><th>Szenen gefunden</th><th>Kandidaten treffend</th><th>F1</th><th>Schüsse gef./treffend</th><th>Tore gefunden</th></tr>";
+      (d.by_preset||[]).forEach(r=>{ h+=`<tr><td><b>${esc(r.preset)}</b></td><td>${r.n}</td><td class="${cls(r.recall,70,45)}">${r.recall??'—'} %</td><td class="${cls(r.precision,50,30)}">${r.precision??'—'} %</td><td>${r.f1??'—'}</td><td>${r.shot_recall??'—'} / ${r.shot_precision??'—'} %</td><td>${r.goals_hit}/${r.goals}</td></tr>`; });
+      h+="</table><table style='margin-top:.6rem'><tr><th>Spiel</th><th>Analyse</th><th>Szenen</th><th>gefunden</th><th>Kandidaten treffend</th><th>Schüsse</th></tr>";
+      d.rows.forEach(r=>{ h+=`<tr><td><a href="/match/${r.mid}">${esc(r.match)}</a></td><td><a href="/job/${r.jid}">${esc(r.analysis)}</a></td><td>${r.n_scenes}</td><td class="${cls(r.recall,70,45)}">${r.scenes_hit}/${r.n_scenes} (${r.recall} %)</td><td class="${cls(r.precision,50,30)}">${r.highlights_hit}/${r.n_highlights} (${r.precision??'—'} %)</td><td class="hint">${r.shot_recall??'—'} / ${r.shot_precision??'—'} %</td></tr>`; });
+      out.innerHTML=h+"</table>";
+    }catch(e){ out.innerHTML="<p class='bad'>Fehler beim Laden.</p>"; }
+  }
+  async function mailTest(){
+    const to=document.getElementById("mailto").value.trim(), res=document.getElementById("mailres");
+    if(!to){ res.textContent="Adresse eingeben."; return; }
+    res.textContent="sende…";
+    const fd=new FormData(); fd.append("to",to);
+    const r=await fetch("/admin/mailtest",{method:"POST",body:fd}); const d=await r.json().catch(()=>({}));
+    res.textContent = r.ok ? "gesendet ✓" : ("Fehler: "+(d.error||r.status));
+  }
 
   // Live-Aktivität
   let actTimer=null;

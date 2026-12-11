@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""End-to-End-Test der Web-App ohne GPU: Rollen, Einwilligung, Analyse-Pipeline
+(synthetische Tracking-Daten), Spieler-Zuordnung, Szenen, Qualität, Bericht,
+Betrieb (Jobs/Log/Neustart), Datenschutz (Protokoll, Auskunft, Löschung).
+
+    DATA_DIR=/tmp/fa/data python tests/test_app.py
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA = Path(os.environ.get("DATA_DIR", "/tmp/fa/data"))
+if DATA.exists():
+    shutil.rmtree(DATA)
+DATA.mkdir(parents=True)
+os.environ["DATA_DIR"] = str(DATA)
+sys.path.insert(0, str(ROOT / "web"))
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+import app as A          # noqa: E402
+import make_synth        # noqa: E402
+
+app = A.app
+app.config["TESTING"] = True
+c = app.test_client()
+ok_count = 0
+
+
+def check(cond, msg):
+    global ok_count
+    if not cond:
+        raise AssertionError(msg)
+    ok_count += 1
+
+
+def login(u, p="geheim123"):
+    c.get("/logout")
+    r = c.post("/login", data={"username": u, "password": p}, follow_redirects=False)
+    check(r.status_code == 302 and r.headers["Location"].endswith("/"), f"login {u}: {r.status_code}")
+
+
+# ── Erststart + Nutzer ───────────────────────────────────────────────────────
+r = c.get("/", follow_redirects=False)
+check(r.status_code == 302 and "first-run" in r.headers["Location"], "redirect first-run")
+r = c.post("/first-run", data={"username": "admin", "password": "kurz"})
+check(b"mind. 8" in r.data, "Passwort-Mindestlänge beim Erststart")
+r = c.post("/first-run", data={"username": "admin", "password": "geheim123"})
+check(r.status_code == 302, "first-run ok")
+login("admin")
+c.post("/verein/add", data={"name": "SKV Test"})
+vid = next(iter(A.load_vereine()))
+users = A.load_users()
+users["admin"]["verein"] = vid
+A.save_users(users)
+for u, roles in (("trainer1", ["trainer"]), ("spieler1", ["spieler"]), ("spieler2", ["spieler"]), ("gast", ["spieler"])):
+    r = c.post("/admin/add", data={"username": u, "password": "geheim123", "roles": roles, "verein": vid,
+                                   "email": f"{u}@example.org"})
+    check(r.status_code == 302, f"add {u}")
+users = A.load_users()
+check(users["spieler1"]["consent"]["status"] == "fehlt", "Einwilligung default fehlt")
+check(users["trainer1"].get("email") == "trainer1@example.org", "E-Mail gespeichert")
+
+# Login-Bremse
+c.get("/logout")
+for _ in range(5):
+    c.post("/login", data={"username": "spieler1", "password": "falsch"})
+r = c.post("/login", data={"username": "spieler1", "password": "geheim123"})
+check(b"Fehlversuche" in r.data, "Login-Bremse greift")
+A._login_fail.clear()
+
+# Einwilligung setzen
+login("admin")
+r = c.post("/admin/consent", data={"username": "spieler1", "status": "erteilt", "ajax": "1"})
+check(r.status_code == 200 and A.has_consent("spieler1"), "consent erteilt")
+
+# Gruppe + Mitglieder
+r = c.post("/group/new", data={"name": "D-Jugend", "verein": vid})
+gid = next(iter(A.load_groups()))
+for who, kind in (("spieler1", "players"), ("spieler2", "players"), ("trainer1", "trainers")):
+    c.post("/group/member", data={"gid": gid, "who": who, "kind": kind, "act": "add"})
+check(len(A.load_groups()[gid]["players"]) == 2, "Gruppe befüllt")
+
+# ── Spiel + Video ────────────────────────────────────────────────────────────
+login("trainer1")
+r = c.post("/match/new", data={"home": "SKV", "away": "TSV", "date": "2026-11-01", "players_per_team": "11",
+                               "side_home": "links"})
+mid = r.headers["Location"].rsplit("/", 1)[-1]
+m = A.matches[mid]
+# Video: synthetisches mini.mp4 muss existieren (tests/make_video.py)
+src = Path("/tmp/fa/mini.mp4")
+check(src.exists(), "mini.mp4 vorhanden")
+with open(src, "rb") as f:
+    r = c.post(f"/match/{mid}/upload", data={"video": (f, "mini.mp4")}, content_type="multipart/form-data")
+check(r.status_code == 302 and m.get("video"), "Upload")
+r = c.post(f"/match/{mid}/marks", data={"start": "0", "end": "1.5"})
+check(r.status_code == 302, "Marks")
+# Freigabe: spieler2 ohne Einwilligung darf nicht
+r = c.post(f"/match/{mid}/share", data={"shared": ["spieler1", "spieler2"], "groups": [gid]})
+check(m["shared"] == ["spieler1"], f"Freigabe filtert ohne Einwilligung: {m['shared']}")
+r = c.get(f"/match/{mid}")
+check(r.status_code == 200 and b"keine Einwilligung" in r.data, "Hinweis auf fehlende Einwilligung")
+
+login("spieler2")
+r = c.get(f"/match/{mid}")
+check(r.status_code == 403, "spieler2 ohne Einwilligung sieht Spiel nicht (auch nicht über Gruppe)")
+login("spieler1")
+r = c.get(f"/match/{mid}")
+check(r.status_code == 200, "spieler1 mit Einwilligung sieht Spiel")
+# Marker setzen (Ground Truth für Qualität)
+for t, typ in ((30, "linkes Tor"), (90, "Chance"), (150, "Ecke"), (200, "Parade")):
+    r = c.post(f"/match/{mid}/hl/add", data={"type": typ, "t": str(t), "ajax": "1"})
+    check(r.status_code == 200, "Marker gesetzt")
+# Marker außerhalb des Spielfensters werden geklemmt (Fenster 0..1.5 s) -> dafür Fenster weit setzen
+login("trainer1")
+c.post(f"/match/{mid}/marks", data={"start": "0", "end": "240"})
+m["user_highlights"] = {}
+login("spieler1")
+for t, typ in ((30, "linkes Tor"), (90, "Chance"), (150, "Ecke"), (200, "Parade")):
+    c.post(f"/match/{mid}/hl/add", data={"type": typ, "t": str(t), "ajax": "1"})
+check(len(m["user_highlights"]["spieler1"]) == 4, "4 Marker")
+
+# ── Fehlgeschlagene Analyse (Modell existiert nicht) -> Fehlerpfad, Log, Neustart ──
+login("trainer1")
+A.PRESETS["schnell"]["model"] = "/nonexistent/model.pt"
+r = c.post(f"/match/{mid}/analyze", data={"quality": "schnell"})
+jid_bad = r.headers["Location"].rsplit("/", 1)[-1]
+for _ in range(120):
+    if A.jobs[jid_bad]["status"] in ("error", "done"):
+        break
+    time.sleep(1)
+check(A.jobs[jid_bad]["status"] == "error", f"Fehlerpfad: {A.jobs[jid_bad]['status']}")
+r = c.get(f"/job/{jid_bad}/log")
+check(r.status_code == 200 and b"returncode" in r.data, "Job-Log vorhanden")
+r = c.get(f"/api/job/{jid_bad}")
+check(r.json["status"] == "error", "API Fehlerstatus")
+jm = json.loads(Path(str(Path(A.jobs[jid_bad]["video"]).with_suffix("")) + "_job.json").read_text())
+check(jm["status"] == "error", "Job-Meta Status error persistiert")
+r = c.post(f"/job/{jid_bad}/cancel")
+check(r.status_code == 200, "cancel auf Fehler-Job harmlos")
+
+# ── Fertige Analyse simulieren: synthetische JSONL + Nachlauf ─────────────────
+jid = "abcdefabcdef"
+jv = DATA / f"{jid}_mini.mp4"
+os.link(m["video"], jv)
+stem = str(jv.with_suffix(""))
+make_synth.make(stem + "_analysis.jsonl", seconds=240)
+Path(stem + "_job.json").write_text(json.dumps({"match_id": mid, "preset": "normal", "model": "yolo26s.pt",
+                                                "players_per_team": 11, "fps_step": 2, "status": "done",
+                                                "started_by": "trainer1", "filename": "mini.mp4"}))
+for cmd in (["python3", "postprocess.py", stem + "_analysis.jsonl"],
+            ["python3", "events.py", stem + "_analysis.jsonl", "--top", "12"],
+            ["python3", "actions.py", stem + "_analysis.jsonl"]):
+    r = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
+    check(r.returncode == 0, f"{cmd[1]}: {r.stderr[-300:]}")
+Path(stem + "_teamref.json").write_text(json.dumps({"home": [220, 40, 40], "away": [240, 240, 240]}))
+r = subprocess.run(["python3", "teams.py", stem + "_analysis.jsonl", "--ref", stem + "_teamref.json"],
+                   cwd=str(ROOT), capture_output=True, text=True)
+check(r.returncode == 0, "teams.py")
+m["team_colors"] = {"home": [220, 40, 40], "away": [240, 240, 240]}
+A.save_match_meta(m)
+A.jobs.clear()
+A.rebuild_from_disk()
+m = A.matches[mid]            # rebuild lädt auch die Spiele neu
+check(jid in A.jobs and A.jobs[jid]["status"] == "done", "Analyse nach Rebuild geladen")
+check(jid_bad in A.jobs and A.jobs[jid_bad]["status"] == "error", "Fehler-Job nach Rebuild sichtbar")
+job = A.jobs[jid]
+check(job["post"]["tracks_before"] > 500 and job["post"]["tracks_after"] < 60, f"Stitching: {job['post']}")
+check(job["team_counts"].get("home", 0) > 0, f"Teams: {job['team_counts']}")
+
+# Spieler, die zugeordnet werden dürfen
+r = c.get(f"/job/{jid}")
+check(r.status_code == 200 and b"Spieler zuordnen" in r.data and b"spieler1" in r.data, "Zuordnungs-UI für Trainer")
+# Track mit meisten Beobachtungen finden
+import collections
+cnt = collections.Counter()
+for ln in Path(stem + "_analysis.jsonl").read_text().splitlines()[1:]:
+    for p in json.loads(ln)["p"]:
+        cnt[p[0]] += 1
+tid = cnt.most_common(1)[0][0]
+r = c.post(f"/job/{jid}/players", data={"track": str(tid), "user": "spieler2"})
+check(r.status_code == 403, "Zuordnung ohne Einwilligung abgelehnt")
+r = c.post(f"/job/{jid}/players", data={"track": str(tid), "user": "spieler1"})
+check(r.status_code == 200 and r.json["players"][str(tid)]["user"] == "spieler1", "Zuordnung ok")
+check(Path(stem + "_players.json").exists(), "Zuordnung persistiert")
+r = c.get(f"/api/scenes/{jid}?user=spieler1")
+check(r.status_code == 200 and r.json["tracks"] == [tid] and r.json["stats"]["minuten_im_bild"] > 2, f"Szenen: {r.json['stats']}")
+login("spieler1")
+r = c.get(f"/api/scenes/{jid}?user=spieler1")
+check(r.status_code == 403 or r.status_code == 200, "Szenen eigene")
+r = c.get(f"/api/scenes/{jid}")
+check(r.status_code == 403, "Spieler sieht Analyse nur nach Freigabe der Analysen")
+login("trainer1")
+c.post(f"/match/{mid}/visibility", data={"which": "analyses", "on": "1"})
+login("spieler1")
+r = c.get(f"/api/scenes/{jid}")
+check(r.status_code == 200 and r.json["user"] == "spieler1", "Spieler sieht eigene Szenen")
+r = c.get(f"/api/scenes/{jid}?user=trainer1")
+check(r.status_code == 403, "Spieler sieht keine fremden Szenen")
+
+# Qualität
+login("trainer1")
+r = c.get(f"/api/job/{jid}")
+q = r.json["quality"]
+check(q and q["n_scenes"] == 4 and q["recall"] is not None, f"Qualität: {q}")
+login("admin")
+r = c.get("/admin/quality")
+check(r.status_code == 200 and r.json["rows"] and r.json["by_preset"], "Admin-Qualitätsübersicht")
+
+# Kalibrierung + Motion (Identität) -> Metrik + Bericht
+m["calibration"] = {"H_img2pitch": [100 / 1920, 0, 0, 0, 64 / 1080, 0, 0, 0, 1],
+                    "H_pitch2img": [19.2, 0, 0, 0, 1080 / 64, 0, 0, 0, 1], "pitch": [100, 64],
+                    "ref_t": 0.0, "error_m": 0.5, "image_points": [], "pitch_points": []}
+frames_ids = [json.loads(ln)["f"] for ln in Path(stem + "_analysis.jsonl").read_text().splitlines()[1:]]
+Path(stem + "_motion.json").write_text(json.dumps({"ref_f": 0, "fps": 25.0, "work_width": 960,
+                                                   "frames": {str(f): [1, 0, 0, 0, 1, 0, 0, 0, 1] for f in frames_ids},
+                                                   "quality": {str(f): 100 for f in frames_ids}}))
+m["motion"] = {"ref_f": 0, "frames": len(frames_ids), "fps": 25.0}
+A.save_match_meta(m)
+login("trainer1")
+metr = A.job_metrics(job, m)
+check(metr and metr["teams"].get("home", {}).get("distance_m", 0) > 1000, f"Metrik: {metr and metr['teams']}")
+r = c.get(f"/match/{mid}/report")
+check(r.status_code == 200, f"Bericht {r.status_code}")
+d = r.data.decode()
+i = d.find("Laufleistung")
+check("Laufleistung" in d and " km" in d, "Bericht mit Metrik: " + d[i:i + 600].replace("\n", " "))
+check("Wie gut lag die Automatik".encode() in r.data, "Bericht mit Qualität")
+check(b"spieler1" in r.data, "Spielername in Laufleistung")
+
+# Clip + Protokoll
+r = c.get(f"/match/{mid}/clip?t=0.8&pre=0.5&post=0.5&label=test")
+check(r.status_code == 200, "Clip")
+login("admin")
+r = c.get("/admin/audit?action=clip_export")
+check(r.json["rows"] and r.json["rows"][0]["user"] == "trainer1", "Protokoll clip_export")
+r = c.get("/admin/audit?action=login")
+check(any(x["action"] == "login_fail" for x in r.json["rows"]), "Protokoll login_fail")
+r = c.get("/admin/jobs")
+check(len(r.json["rows"]) == 2, "Admin-Jobs")
+r = c.get("/admin/storage")
+check(r.json["matches"] and r.json["disk"]["total"] > 0, "Speicher")
+r = c.get("/admin")
+check(r.status_code == 200 and b"Einwilligung" in r.data and b"ID-Puffer" in r.data and b"SMTP" in r.data, "Admin-Seite")
+r = c.post("/admin/presets", data={"normal_model": "yolo26m.pt", "normal_imgsz": "1280", "normal_fps_step": "2",
+                                   "normal_tracker": "botsort", "normal_track_buffer": "3.5", "normal_ball_crop": "on",
+                                   "normal_ball_model": "/data/ball.pt"})
+check(A.PRESETS["normal"]["tracker"] == "botsort" and A.PRESETS["normal"]["ball_crop"] and A.PRESETS["normal"]["track_buffer"] == 3.5, "Presets gespeichert")
+check(not A.PRESETS["schnell"]["ball_crop"], "Checkbox aus bleibt aus")
+r = c.post("/admin/settings", data={"section": "retention", "retention_video_days": "30", "retention_clip_hours": "2", "audit_retention_days": "90"})
+check(A.load_settings()["retention_video_days"] == 30, "Retention gespeichert")
+r = c.post("/admin/settings", data={"section": "smtp", "host": "smtp.test", "port": "587", "user": "u", "password": "p", "from": "a@b.c", "tls": "on"})
+check(A.load_settings()["smtp"]["host"] == "smtp.test", "SMTP gespeichert")
+r = c.post("/admin/settings", data={"section": "smtp", "host": "smtp.test", "port": "587", "user": "u", "password": "", "from": "a@b.c"})
+check(A.load_settings()["smtp"]["password"] == "p", "leeres Passwort behält altes")
+r = c.get("/datenschutz")
+check(r.status_code == 200 and b"Einwilligung" in r.data, "Datenschutzseite")
+c.get("/logout")
+r = c.get("/datenschutz")
+check(r.status_code == 200, "Datenschutzseite ohne Login")
+
+# Auskunft
+login("spieler1")
+r = c.get("/me/export")
+d = r.json
+check(d["konto"]["name"] == "spieler1" and "hash" not in d["konto"] and d["zuordnungen"] and d["spiele"][0]["marker"], "Auskunft Export")
+r = c.get("/admin")
+check(r.status_code == 403, "Spieler kein Admin")
+
+# Aufbewahrung: Spiel ist 'alt' -> Video weg, Ergebnisse bleiben
+login("admin")
+m["date"] = "2020-01-01"
+n = A.housekeeping()
+check(n == 1 and m["video"] is None and m.get("video_deleted") and not jv.exists(), "Video nach Frist gelöscht")
+check(Path(stem + "_analysis.jsonl").exists() and not Path(stem + "_analysis_raw.jsonl").exists(), "Analyse bleibt, Rohdaten weg")
+A.jobs.clear()
+A.rebuild_from_disk()
+m = A.matches[mid]
+check(jid in A.jobs and A.jobs[jid]["video_deleted"] and A.jobs[jid]["status"] == "done", "Analyse ohne Video nach Rebuild da")
+r = c.get(f"/match/{mid}")
+check(r.status_code == 200 and "gelöscht".encode() in r.data, "Hinweis Video gelöscht")
+r = c.get(f"/match/{mid}/report")
+check(r.status_code == 200, "Bericht ohne Video")
+
+# Löschkonzept: Konto löschen räumt alles ab
+r = c.post("/admin/delete", data={"username": "spieler1"})
+check("spieler1" not in A.load_users(), "Konto gelöscht")
+check("spieler1" not in m["user_highlights"] and "spieler1" not in m["shared"], "Marker/Freigaben entfernt")
+check("spieler1" not in A.load_groups()[gid]["players"], "aus Gruppe entfernt")
+check(not any(p.get("user") == "spieler1" for p in A.jobs[jid]["players"].values()), "Track-Zuordnung entfernt")
+r = c.get("/admin/audit?user=spieler1")
+check(not r.json["rows"], "Protokoll anonymisiert")
+r = c.get("/admin/audit?user=%5Bgel%C3%B6scht%5D")
+check(r.json["rows"], "anonymisierte Einträge vorhanden")
+
+print(f"\nAlle {ok_count} Prüfungen bestanden.")

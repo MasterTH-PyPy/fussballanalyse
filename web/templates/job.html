@@ -7,7 +7,13 @@
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/branding.css">
 <style>
-#skList li, #umarks li{cursor:pointer}
+#skList li, #umarks li, #scenes li{cursor:pointer}
+#assignbox{position:absolute;z-index:6;background:var(--surface);border:1px solid var(--accent2);border-radius:9px;padding:.5rem .6rem;display:none;min-width:200px}
+#assignbox select{width:100%;margin:.3rem 0}
+.qgrid{display:flex;gap:1rem;flex-wrap:wrap;margin:.3rem 0}
+.qgrid .q{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:.5rem .8rem;min-width:120px}
+.qgrid .q b{font-size:1.3rem}
+.hl li.scene{border-left:3px solid #38bdf8}
 </style>
 </head>
 <body>
@@ -30,6 +36,11 @@
     <div class="pr">
       <button id="pause" style="display:none">⏸ Pause</button>
       <button id="resume" style="display:none">▶ Fortsetzen</button>
+      {% if can_manage or is_admin or job.started_by == me %}
+      <button id="cancel" class="del" style="display:none">✕ Abbrechen</button>
+      <button id="restart" style="display:none">↻ Neu starten</button>
+      {% endif %}
+      <a id="loglink" class="hint" href="/job/{{ job.id }}/log" target="_blank" style="align-self:center;display:none">Job-Log</a>
     </div>
     <div id="livewrap" style="display:none">
       <h3>Bereits erkannt</h3>
@@ -40,13 +51,20 @@
   <div id="result" style="display:none">
     <div class="info" id="modelinfo"></div>
     <div class="info" id="ballinfo"></div>
+    <div class="info" id="trackinfo"></div>
     <div class="info" id="teaminfo"></div>
+    {% if job.video_deleted %}<p class="err">Das Video dieser Analyse wurde gelöscht (Aufbewahrungsfrist). Ergebnisse, Marker und Heatmaps sind noch da.</p>{% endif %}
     <div id="marks"></div>
     <div class="jobview" id="viewer">
       <div>
         <div class="vidbox">
           <video id="player" controls src="/video/{{ job.id }}"></video>
           <canvas id="overlay"></canvas>
+          <div id="assignbox">
+            <div class="hint" id="assignttl">Track #?</div>
+            <select id="assignsel"><option value="">— niemand —</option>{% for u in assignable %}<option value="{{ u }}">{{ u }}</option>{% endfor %}</select>
+            <div class="row" style="gap:.4rem"><button type="button" id="assignok">zuordnen</button><button type="button" class="del" id="assigncancel">abbrechen</button></div>
+          </div>
           <div id="skView" style="display:none;position:absolute;inset:0;background:#000;z-index:4">
             <img id="skViewImg" alt="Skizze" style="width:100%;height:100%;object-fit:contain;background:#000">
             <div style="position:absolute;left:8px;bottom:8px;display:flex;gap:6px">
@@ -68,6 +86,7 @@
         </div>
         <div class="ctrl">
           <label><input type="checkbox" id="ovtoggle"> Tracking-Overlay</label>
+          {% if assignable %}<label title="Overlay einschalten, Video pausieren, auf einen Spieler klicken und Namen wählen"><input type="checkbox" id="assignmode"> Spieler zuordnen</label>{% endif %}
           <button type="button" id="fs">⛶ Vollbild</button>
           {% if can_recompute %}<button type="button" id="recompute" title="Highlights, Pässe/Schüsse und Team-Zuordnung neu berechnen — schnell, ohne das Video erneut zu verarbeiten">↻ Neu auswerten</button>{% endif %}
         </div>
@@ -83,6 +102,7 @@
           <button type="button" class="htab on" data-tab="marker">Marker</button>
           <button type="button" class="htab" data-tab="highlights">Highlights</button>
           <button type="button" class="htab" data-tab="aktionen">Aktionen</button>
+          <button type="button" class="htab" data-tab="szenen">Meine Szenen</button>
           <button type="button" class="htab" data-tab="skizzen">Skizzieren</button>
         </div>
 
@@ -111,8 +131,25 @@
         </div>
 
         <div class="hpane" data-pane="highlights" style="display:none">
+          <div id="qualbox" style="display:none">
+            <strong>Trefferquote</strong> <span class="hint">(Automatik gegen gesetzte Marker, ±6 s)</span>
+            <div class="qgrid" id="qgrid"></div>
+            <p class="hint" id="qmissed" style="margin:.2rem 0 .6rem"></p>
+          </div>
           <strong>Highlight-Kandidaten</strong>
           <ul id="list"></ul>
+        </div>
+
+        <div class="hpane" data-pane="szenen" style="display:none">
+          <div class="row" style="gap:.5rem;align-items:center;flex-wrap:wrap">
+            <strong>Szenen von</strong>
+            <select id="sceneuser" style="width:auto"><option value="{{ me }}">{{ me }}</option></select>
+            <button type="button" id="sceneload">laden</button>
+          </div>
+          <div id="scenestats" class="hint" style="margin:.3rem 0"></div>
+          <ul id="scenes"></ul>
+          <p class="hint" id="sceneempty">Szenen erscheinen, sobald ein Trainer dem Spieler einen Track zugeordnet hat
+            („Spieler zuordnen" beim Overlay). Ein Ballkontakt = eine Szene; Clips lassen sich direkt herunterladen.</p>
         </div>
 
         <div class="hpane" data-pane="aktionen" style="display:none">
@@ -150,6 +187,8 @@ function teamColor(id){
   if(t==="home")return "#38bdf8"; if(t==="away")return "#f87171"; if(t==="ref")return "#eab308";
   return idColor(id);
 }
+let playersMap={};     // track-id -> {user}
+function labelOf(id){ const p=playersMap[String(id)]; return p&&p.user ? p.user : ("#"+id); }
 function hz(h){ return h ? ("HZ"+h+" · ") : ""; }
 const player=()=>document.getElementById("player");
 
@@ -175,7 +214,9 @@ function drawLoop(){
     const fr=nearest(p.currentTime);
     if(fr){ const sx=W/meta.width,sy=H/meta.height; ctx.lineWidth=2; ctx.font="11px system-ui";
       (fr.p||[]).forEach(([id,x,y])=>{ const px=x*sx,py=y*sy; ctx.strokeStyle=ctx.fillStyle=teamColor(id);
-        ctx.beginPath();ctx.arc(px,py,5,0,6.283);ctx.stroke(); ctx.fillText("#"+id,px+6,py-6); });
+        const named=!!playersMap[String(id)];
+        ctx.lineWidth=named?3:2; ctx.beginPath();ctx.arc(px,py,named?7:5,0,6.283);ctx.stroke();
+        ctx.font=named?"bold 12px system-ui":"11px system-ui"; ctx.fillText(labelOf(id),px+8,py-7); });
       if(fr.b){ ctx.strokeStyle="#ffdd33";ctx.lineWidth=3; ctx.beginPath();ctx.arc(fr.b[0]*sx,fr.b[1]*sy,8,0,6.283);ctx.stroke(); }
     }
   }
@@ -200,7 +241,7 @@ function renderActions(list, counts){
   list.forEach(a=>{
     const li=document.createElement("li");
     const shot=/Schuss|Chance/.test(a.type); if(shot) li.className="shot";
-    const who=(a.from!=null&&a.to!=null)?` <span class='hint'>#${a.from}→#${a.to}</span>`:"";
+    const who=(a.from!=null&&a.to!=null)?` <span class='hint'>${labelOf(a.from)}→${labelOf(a.to)}</span>`:"";
     li.innerHTML="<span>"+hz(a.half)+a.type+who+"</span><span><span class='t'>"+mmss(a.t)+"</span>"+clipLink(a.t,a.type)+"</span>";
     li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,a.t-3); };
     ul.appendChild(li);
@@ -279,10 +320,103 @@ document.querySelectorAll(".htab").forEach(t=>t.addEventListener("click",()=>{
 (function(){ const sel=document.getElementById("umarkfilter");
   if(sel) sel.addEventListener("change",()=>renderUmarks()); })();
 
+// ── Spieler zuordnen: Klick ins Overlay ─────────────────────────────────────
+(function(){
+  const am=document.getElementById("assignmode"), cv=document.getElementById("overlay"),
+        box=document.getElementById("assignbox"), sel=document.getElementById("assignsel");
+  if(!am||!cv) return;
+  let curTid=null;
+  am.addEventListener("change",()=>{ cv.style.pointerEvents=am.checked?"auto":"none";
+    if(am.checked){ document.getElementById("ovtoggle").checked=true; const p=player(); if(p) p.pause(); }
+    else box.style.display="none"; });
+  cv.addEventListener("click",(e)=>{
+    if(!am.checked||!meta||!tracks) return;
+    const p=player(), fr=nearest(p.currentTime); if(!fr) return;
+    const r=cv.getBoundingClientRect(), mx=e.clientX-r.left, my=e.clientY-r.top;
+    const sx=cv.width/meta.width, sy=cv.height/meta.height;
+    let best=null, bd=1e9;
+    (fr.p||[]).forEach(([id,x,y])=>{ const d=Math.hypot(x*sx-mx,y*sy-my); if(d<bd){bd=d;best=id;} });
+    if(best==null||bd>28) return;
+    curTid=best;
+    document.getElementById("assignttl").textContent="Track #"+best+(playersMap[String(best)]?" · "+playersMap[String(best)].user:"");
+    sel.value=(playersMap[String(best)]||{}).user||"";
+    box.style.left=Math.min(cv.width-220,Math.max(0,mx+10))+"px"; box.style.top=Math.max(0,my-10)+"px"; box.style.display="block";
+  });
+  document.getElementById("assigncancel").onclick=()=>box.style.display="none";
+  document.getElementById("assignok").onclick=async()=>{
+    if(curTid==null) return;
+    const fd=new FormData(); fd.append("track",curTid); fd.append("user",sel.value);
+    const r=await fetch("/job/"+JID+"/players",{method:"POST",body:fd});
+    if(r.ok){ playersMap=(await r.json()).players||{}; box.style.display="none"; fillSceneUsers(); }
+    else { const t=await r.text(); alert("Zuordnung nicht möglich: "+t.replace(/<[^>]+>/g," ").trim().slice(0,160)); }
+  };
+})();
+
+// ── Meine Szenen ────────────────────────────────────────────────────────────
+function fillSceneUsers(){
+  const sel=document.getElementById("sceneuser"); if(!sel) return;
+  const me="{{ me }}", names=[...new Set(Object.values(playersMap).map(p=>p.user))].sort();
+  const cur=sel.value;
+  const opts=[me,...names.filter(n=>n!==me)];
+  sel.innerHTML=opts.map(n=>`<option value="${n}">${n}</option>`).join("");
+  sel.value=opts.includes(cur)?cur:me;
+}
+async function loadScenes(){
+  const sel=document.getElementById("sceneuser"), ul=document.getElementById("scenes"),
+        st=document.getElementById("scenestats"), em=document.getElementById("sceneempty");
+  if(!ul) return;
+  ul.innerHTML=""; st.textContent="lädt…";
+  try{
+    const d=await (await fetch("/api/scenes/"+JID+"?user="+encodeURIComponent(sel.value))).json();
+    const s=d.stats||{};
+    if(!d.tracks.length){ st.textContent=""; em.style.display="block"; return; }
+    em.style.display="none";
+    st.textContent=`Tracks ${d.tracks.map(t=>"#"+t).join(", ")} · ${s.minuten_im_bild} min im Bild · ${s.ballkontakte} Ballkontakte · Pässe ${s.paesse_gespielt} gespielt / ${s.paesse_erhalten} erhalten`
+      +(s.distanz_m!=null?` · ${s.distanz_m} m gelaufen · max ${s.top_kmh} km/h · ${s.sprints} Sprints`:"");
+    (d.scenes||[]).forEach(sc=>{
+      const li=document.createElement("li"); li.className="scene";
+      const mid=(sc.t0+sc.t1)/2;
+      li.innerHTML=`<span>⚽ Ballkontakt${sc.n>1?" ×"+sc.n:""}</span><span><span class='t'>${mmss(sc.t0)}–${mmss(sc.t1)}</span>${clipLink(mid,"szene")}</span>`;
+      li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,sc.t0-2); p.play(); };
+      ul.appendChild(li);
+    });
+    (d.actions||[]).forEach(a=>{
+      const li=document.createElement("li"); if(/Schuss|Chance/.test(a.type)) li.className="shot";
+      li.innerHTML=`<span>${hz(a.half)}${a.type}${a.from!=null?` <span class='hint'>${labelOf(a.from)}→${labelOf(a.to)}</span>`:""}</span><span><span class='t'>${mmss(a.t)}</span>${clipLink(a.t,a.type)}</span>`;
+      li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,a.t-3); };
+      ul.appendChild(li);
+    });
+  }catch(e){ st.textContent="Fehler beim Laden."; }
+}
+(function(){ const b=document.getElementById("sceneload"); if(b) b.onclick=loadScenes;
+  document.querySelectorAll('.htab[data-tab="szenen"]').forEach(t=>t.addEventListener("click",()=>{ fillSceneUsers(); loadScenes(); })); })();
+
+function renderQuality(q){
+  const box=document.getElementById("qualbox"); if(!box||!q||!q.n_scenes){ if(box) box.style.display="none"; return; }
+  box.style.display="block";
+  const g=document.getElementById("qgrid");
+  const cell=(v,l,s)=>`<div class="q"><b>${v}</b><br><span class="hint">${l}</span>${s?`<br><span class="hint">${s}</span>`:""}</div>`;
+  g.innerHTML=cell(q.recall!=null?q.recall+" %":"—","Szenen gefunden",`${q.scenes_hit} von ${q.n_scenes}`)
+    +cell(q.precision!=null?q.precision+" %":"—","Kandidaten treffend",`${q.highlights_hit} von ${q.n_highlights}`)
+    +(q.goals.n?cell(`${q.goals.hit}/${q.goals.n}`,"Tore gefunden"):"")
+    +(q.shots.n_scenes?cell(q.shots.recall!=null?q.shots.recall+" %":"—","Schüsse erkannt",`${q.shots.n_auto} erkannt / ${q.shots.n_scenes} markiert`):"");
+  const m=document.getElementById("qmissed");
+  m.textContent = q.missed.length ? ("Verpasst: "+q.missed.map(x=>x.type+" "+mmss(x.t)).join(" · ")) : (q.enough?"Alle markierten Szenen wurden gefunden.":"Für eine belastbare Aussage mind. 3 Marker setzen.");
+}
+
 function showResult(j){
   document.getElementById("progress").style.display="none";
   document.getElementById("result").style.display="block";
-  if(j.ball_pct!=null) document.getElementById("ballinfo").textContent="Ball in "+j.ball_pct+"% der Frames erkannt.";
+  document.getElementById("loglink").style.display="inline";
+  playersMap=j.players||{}; fillSceneUsers(); renderQuality(j.quality);
+  const po=j.post||{};
+  if(po.tracks_before){
+    document.getElementById("trackinfo").textContent=
+      `Tracks: ${po.tracks_before} Fragmente → ${po.tracks_after} nach Zusammenführen (${po.merges} Verbindungen; ≥30 s: ${po.over_30s_before} → ${po.over_30s_after})`
+      +(po.ball_outliers!=null?` · Ball: ${po.ball_outliers} Ausreißer entfernt, ${po.ball_interp} Frames interpoliert`:"");
+  }
+  if(j.ball_pct!=null) document.getElementById("ballinfo").textContent="Ball in "+j.ball_pct+"% der Frames erkannt"
+    +((j.post&&j.post.ball_pct_interp!=null)?" ("+j.post.ball_pct_interp+"% mit Interpolation).":".");
   if(j.preset||j.model) document.getElementById("modelinfo").textContent=
     "Qualität: "+(j.preset||"—")+(j.model?" (Modell "+j.model+")":"");
   const tc=j.team_counts||{};
@@ -305,10 +439,16 @@ function showResult(j){
   loadTracks().then(()=>requestAnimationFrame(drawLoop));
 }
 
+function showBtn(id,on){ const b=document.getElementById(id); if(b) b.style.display=on?"inline-block":"none"; }
 async function poll(){
   const j = await (await fetch("/api/job/"+JID)).json();
-  if(j.status==="error"){ document.getElementById("progress").style.display="none";
-    const e=document.getElementById("error"); e.style.display="block"; e.textContent="Fehler: "+(j.error||"unbekannt"); return; }
+  document.getElementById("loglink").style.display="inline";
+  if(j.status==="error"||j.status==="interrupted"||j.status==="cancelled"){
+    fill.style.width="0%";
+    stage.textContent = j.status==="error" ? ("Fehler: "+(j.error||"unbekannt")) : (j.status==="interrupted" ? "Unterbrochen durch Server-Neustart — neu starten?" : "Abgebrochen.");
+    showBtn("pause",false); showBtn("resume",false); showBtn("cancel",false); showBtn("restart",true);
+    document.getElementById("threads").innerHTML="";
+    setTimeout(poll, 4000); return; }
   fill.style.width=(j.progress||0)+"%";
   if(j.status==="queued" && j.queue_pos>0)
     stage.textContent="In Warteschlange — Position "+j.queue_pos;
@@ -317,6 +457,7 @@ async function poll(){
   document.getElementById("threads").innerHTML=(j.threads||[]).map(t=>`${t.label}: ${t.pct}% · ${t.fps} fps`+(t.eta?` · ETA ${t.eta}`:"")).join("<br>");
   document.getElementById("pause").style.display  = (j.status==="running")?"inline-block":"none";
   document.getElementById("resume").style.display = (j.status==="paused") ?"inline-block":"none";
+  showBtn("cancel", j.status==="running"||j.status==="paused"||j.status==="queued"); showBtn("restart",false);
   const pv=j.preview||[], lw=document.getElementById("livewrap");
   if(pv.length){ lw.style.display="block";
     document.getElementById("live").innerHTML=pv.map(h=>`<li><span>${hz(h.half)}${h.type}</span><span class='t'>${mmss(h.peak)}</span></li>`).join(""); }
@@ -325,6 +466,10 @@ async function poll(){
 }
 document.getElementById("pause").onclick  = ()=>fetch("/pause/"+JID,{method:"POST"});
 document.getElementById("resume").onclick = ()=>fetch("/resume/"+JID,{method:"POST"});
+(function(){ const c=document.getElementById("cancel"), r=document.getElementById("restart");
+  if(c) c.onclick=()=>{ if(confirm("Analyse abbrechen?")) fetch("/job/"+JID+"/cancel",{method:"POST"}); };
+  if(r) r.onclick=async()=>{ const x=await fetch("/job/"+JID+"/restart",{method:"POST"});
+    if(!x.ok){ const d=await x.json().catch(()=>({})); alert(d.error||"Fehler"); } }; })();
 document.getElementById("fs").onclick = ()=>{ const v=document.getElementById("viewer");
   if(document.fullscreenElement) document.exitFullscreen(); else v.requestFullscreen(); };
 

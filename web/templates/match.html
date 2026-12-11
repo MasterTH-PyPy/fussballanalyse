@@ -67,6 +67,7 @@
   {% endif %}
 
   {% if not m.video %}
+    {% if m.video_deleted %}<p class="err">Das Video wurde am {{ m.video_deleted.when }} gelöscht ({{ m.video_deleted.reason }}). Marker, Skizzen und Berichte sind erhalten; ein erneuter Upload ist möglich.</p>{% endif %}
     {% if can_edit %}
     <form id="upform" class="box" action="/match/{{ m.id }}/upload" method="post" enctype="multipart/form-data">
       <strong>Video hochladen</strong>
@@ -267,10 +268,15 @@
     {% if share_players|length > 12 %}<input id="sharefilter" placeholder="Spieler suchen…" autocomplete="off" style="margin:.3rem 0">{% endif %}
     <div class="row" style="margin:.4rem 0" id="sharelist">
       {% for u in share_players %}
+      {% if u in no_consent %}
+      <label class="ck" data-name="{{ u|lower }}" style="opacity:.55" title="Keine Einwilligung hinterlegt — Freigabe nicht möglich (Admin → Benutzer → Einwilligung)"><input type="checkbox" disabled> {{ u }} <span class="hint">⚠ keine Einwilligung</span></label>
+      {% else %}
       <label class="ck" data-name="{{ u|lower }}"><input type="checkbox" name="shared" value="{{ u }}" {{ 'checked' if u in m.shared }}> {{ u }}</label>
+      {% endif %}
       {% endfor %}
     </div>
     <p class="hint" id="sharenone" style="display:none">keine Treffer</p>
+    {% if no_consent %}<p class="hint">Spieler ohne Einwilligung sehen das Spiel auch über Gruppen nicht — erst den Status auf „erteilt" setzen.</p>{% endif %}
     {% endif %}
     {% if share_groups %}
     <strong>Gruppen</strong> <span class="hint">(dynamisch — immer die aktuellen Mitglieder)</span>

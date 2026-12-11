@@ -21,12 +21,14 @@ import queue
 import re
 import signal
 import shutil
+import smtplib
 import statistics
 import subprocess
 import sys
 import threading
 import time
 import uuid
+from email.message import EmailMessage
 from pathlib import Path
 
 import cv2
@@ -42,6 +44,9 @@ import calib as calib_mod               # noqa: E402  (Feldkalibrierung)
 import motion as motion_mod             # noqa: E402  (Kamerabewegung ausgleichen)
 import measure as measure_mod           # noqa: E402  (Detektions-Qualität auswerten)
 import teams as teams_mod               # noqa: E402  (Team-/unklar-Quote)
+import quality as quality_mod           # noqa: E402  (Automatik gegen Trainer-Marker messen)
+import metrics as metrics_mod           # noqa: E402  (Laufleistung in Metern)
+import actions as actions_mod           # noqa: E402  (Ballbesitz-Segmente für "Meine Szenen")
 DATA = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
 
@@ -49,6 +54,13 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024 * 1024  # 8 GB
 app.config["MAX_FORM_MEMORY_SIZE"] = None   # kein 500-KB-Limit für Textfelder (neuere Werkzeug)
 app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(32)
+# Sitzungen: nach 12 h Inaktivität abgemeldet; Cookie nur per HTTP, nicht cross-site;
+# "Secure" sobald HTTPS davor steht (COOKIE_SECURE=1 in .env)
+app.config["PERMANENT_SESSION_LIFETIME"] = datetime.timedelta(hours=int(os.environ.get("SESSION_HOURS", "12")))
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("COOKIE_SECURE", "0") in ("1", "true", "yes")
+MIN_PW = 8                        # Mindestlänge neuer Passwörter (Bestandskonten bleiben gültig)
 
 USERS_FILE = DATA / "users.json"
 VEREINE_FILE = DATA / "vereine.json"
@@ -103,11 +115,17 @@ TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
 # Vom Admin editierbar und in presets.json persistiert.
 PRESET_KEYS = ("schnell", "normal", "gruendlich")
 PRESET_LABELS = {"schnell": "schnell", "normal": "normal", "gruendlich": "gründlich"}
+# tracker: bytetrack | botsort · track_buffer: Sekunden, die ein verlorener Track seine ID
+# behält · ball_crop: Zoom-Pass für den Ball · ball_model: optionales Ball-Spezialmodell (Pfad)
 DEFAULT_PRESETS = {
-    "schnell":    {"model": "yolo26n.pt", "imgsz": 960,  "fps_step": 3},
-    "normal":     {"model": "yolo26s.pt", "imgsz": 1280, "fps_step": 2},
-    "gruendlich": {"model": "yolo26l.pt", "imgsz": 1280, "fps_step": 1},
+    "schnell":    {"model": "yolo26n.pt", "imgsz": 960,  "fps_step": 3,
+                   "tracker": "bytetrack", "track_buffer": 2.0, "ball_crop": False, "ball_model": ""},
+    "normal":     {"model": "yolo26s.pt", "imgsz": 1280, "fps_step": 2,
+                   "tracker": "bytetrack", "track_buffer": 2.5, "ball_crop": True, "ball_model": ""},
+    "gruendlich": {"model": "yolo26l.pt", "imgsz": 1280, "fps_step": 1,
+                   "tracker": "botsort", "track_buffer": 3.0, "ball_crop": True, "ball_model": ""},
 }
+TRACKERS = ("bytetrack", "botsort")
 PRESETS_FILE = DATA / "presets.json"
 # Bekannte YOLO26-Modelle (klein -> groß); eigener Pfad bleibt zusätzlich möglich.
 YOLO_MODELS = ("yolo26n.pt", "yolo26s.pt", "yolo26m.pt", "yolo26l.pt", "yolo26x.pt")
@@ -123,6 +141,11 @@ def load_presets():
                 pr[k]["model"] = str(s.get("model", pr[k]["model"])).strip() or pr[k]["model"]
                 pr[k]["imgsz"] = int(s.get("imgsz", pr[k]["imgsz"]))
                 pr[k]["fps_step"] = max(1, int(s.get("fps_step", pr[k]["fps_step"])))
+                tr = str(s.get("tracker", pr[k]["tracker"])).replace(".yaml", "")
+                pr[k]["tracker"] = tr if tr in TRACKERS else pr[k]["tracker"]
+                pr[k]["track_buffer"] = max(0.2, float(s.get("track_buffer", pr[k]["track_buffer"])))
+                pr[k]["ball_crop"] = bool(s.get("ball_crop", pr[k]["ball_crop"]))
+                pr[k]["ball_model"] = str(s.get("ball_model", pr[k]["ball_model"]) or "").strip()
     except Exception:
         pass
     return pr
@@ -135,11 +158,30 @@ def save_presets(pr):
 SETTINGS_FILE = DATA / "settings.json"
 
 
+DEFAULT_SETTINGS = {
+    "base_domain": "",
+    "retention_video_days": 0,      # 0 = Videos nie automatisch löschen
+    "retention_clip_hours": 1,
+    "audit_retention_days": 180,
+    "smtp": {"host": "", "port": 587, "user": "", "password": "", "from": "", "tls": True},
+    "privacy_text": "",
+    "post": {"gap_sec": 2.5, "max_speed": 0.12, "color_max": 30.0,
+             "ball_speed": 1.0, "ball_gap": 1.2},
+}
+
+
 def load_settings():
+    s = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAULT_SETTINGS.items()}
     try:
-        return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        for k, v in saved.items():
+            if isinstance(v, dict) and isinstance(s.get(k), dict):
+                s[k].update(v)
+            else:
+                s[k] = v
     except Exception:
-        return {}
+        pass
+    return s
 
 
 def save_settings(s):
@@ -158,7 +200,20 @@ TOTAL_SLOTS = NUM_GPUS * SLOTS_PER_GPU                         # gleichzeitige T
 
 jobs = {}        # analysis-id -> job dict (hat match_id)
 matches = {}     # match-id -> match dict
-jobq = queue.Queue()
+# Warteschlange mit Priorität: (prio, eingereiht, token, jid). Admin kann einen Job
+# "vorziehen" (neues Ticket mit niedrigerer prio); das alte Ticket wird beim Ziehen
+# als veraltet erkannt und übersprungen. Abbrechen = Status setzen, Worker überspringt.
+jobq = queue.PriorityQueue()
+_qseq = [0]
+
+
+def enqueue(job, prio=0):
+    _qseq[0] += 1
+    token = uuid.uuid4().hex[:8]
+    job["_qtoken"] = token
+    job["status"], job["stage"] = "queued", "In Warteschlange"
+    job["_qprio"] = prio
+    jobq.put((prio, _qseq[0], token, job["id"]))
 
 # GPU-Slot-Scheduler: jede GPU trägt SLOTS_PER_GPU gleichzeitige Streams.
 # Ein Spiel ohne Split belegt 1 Slot, mit Halbzeit-Split 2 Slots. Mehr Spiele
@@ -492,14 +547,19 @@ def can_analyze():
 
 
 def _in_shared_group(obj, user):
-    """Ist 'user' Spieler oder Trainer einer Gruppe, mit der 'obj' geteilt ist?"""
+    """Ist 'user' Spieler oder Trainer einer Gruppe, mit der 'obj' geteilt ist?
+    Spieler zählen nur mit Einwilligung (Trainer der Gruppe immer)."""
     sg = obj.get("shared_groups") or []
     if not sg:
         return False
     g = load_groups()
     for gid in sg:
         grp = g.get(gid) if isinstance(gid, str) else None   # alte (owner,gruppe)-Paare: ignorieren
-        if grp and (user in (grp.get("players") or []) or user in (grp.get("trainers") or [])):
+        if not grp:
+            continue
+        if user in (grp.get("trainers") or []):
+            return True
+        if user in (grp.get("players") or []) and player_allowed(user):
             return True
     return False
 
@@ -507,7 +567,8 @@ def _in_shared_group(obj, user):
 def can_view(obj):
     return (is_admin() or (is_manager() and same_verein(obj))
             or cur() == obj.get("owner")
-            or cur() in (obj.get("shared") or []) or _in_shared_group(obj, cur()))
+            or (cur() in (obj.get("shared") or []) and player_allowed(cur()))
+            or _in_shared_group(obj, cur()))
 
 
 def can_manage(m):
@@ -525,10 +586,156 @@ def require(cond):
         abort(403)
 
 
+# ── Zugriffsprotokoll (Datenschutz: wer hat wann was gesehen/geändert) ───────
+AUDIT_FILE = DATA / "audit.jsonl"
+_audit_lock = threading.Lock()
+_audit_seen = {}      # (user, action, target) -> ts  — Mehrfachzugriffe (Video-Streaming) nur 1x/Stunde
+
+
+def _client_ip():
+    xf = request.headers.get("X-Forwarded-For", "")
+    return (xf.split(",")[0].strip() if xf else request.remote_addr) or ""
+
+
+def audit(action, target="", detail="", user=None, once_per=0):
+    """Eintrag ins Protokoll. once_per>0: gleicher (Nutzer, Aktion, Ziel) nur alle n Sekunden."""
+    try:
+        u = user if user is not None else (session.get("user") or "")
+        if once_per:
+            key = (u, action, str(target))
+            now = time.time()
+            if now - _audit_seen.get(key, 0) < once_per:
+                return
+            _audit_seen[key] = now
+            if len(_audit_seen) > 5000:
+                for k in [k for k, v in _audit_seen.items() if now - v > once_per]:
+                    _audit_seen.pop(k, None)
+        rec = {"ts": round(time.time(), 1), "user": u, "ip": _client_ip(),
+               "action": action, "target": str(target), "detail": str(detail)[:200]}
+        with _audit_lock:
+            with open(AUDIT_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def read_audit(limit=500, user="", action="", target=""):
+    if not AUDIT_FILE.exists():
+        return []
+    out = []
+    for line in AUDIT_FILE.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if user and r.get("user") != user:
+            continue
+        if action and not r.get("action", "").startswith(action):
+            continue
+        if target and r.get("target") != target:
+            continue
+        out.append(r)
+    return out[-limit:][::-1]
+
+
+def prune_audit(days):
+    """Protokoll auf die Aufbewahrungsfrist kürzen (Minimierung)."""
+    if not AUDIT_FILE.exists() or not days:
+        return 0
+    cut = time.time() - days * 86400
+    keep, dropped = [], 0
+    for line in AUDIT_FILE.read_text(encoding="utf-8").splitlines():
+        try:
+            if json.loads(line).get("ts", 0) >= cut:
+                keep.append(line)
+            else:
+                dropped += 1
+        except Exception:
+            pass
+    if dropped:
+        with _audit_lock:
+            AUDIT_FILE.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+    return dropped
+
+
+def anonymize_audit(user):
+    """Beim Löschen eines Kontos: Name im Protokoll durch Platzhalter ersetzen."""
+    if not AUDIT_FILE.exists():
+        return
+    out = []
+    for line in AUDIT_FILE.read_text(encoding="utf-8").splitlines():
+        try:
+            r = json.loads(line)
+        except Exception:
+            continue
+        if r.get("user") == user:
+            r["user"] = "[gelöscht]"
+        if r.get("target") == user:
+            r["target"] = "[gelöscht]"
+        out.append(json.dumps(r, ensure_ascii=False))
+    with _audit_lock:
+        AUDIT_FILE.write_text("\n".join(out) + ("\n" if out else ""), encoding="utf-8")
+
+
+# ── Einwilligung (Datenschutz: ohne Einwilligung keine Freigabe, keine Namenszuordnung) ──
+CONSENT_STATES = ("fehlt", "erteilt", "widerrufen")
+
+
+def consent_of(name, users=None):
+    rec = (users or load_users()).get(name) or {}
+    c = rec.get("consent") or {}
+    return c.get("status") if c.get("status") in CONSENT_STATES else "fehlt"
+
+
+def has_consent(name, users=None):
+    return consent_of(name, users) == "erteilt"
+
+
+def is_staff_user(name, users=None):
+    """Trainer/Manager/Admin brauchen keine Spieler-Einwilligung (keine Videoaufnahme von ihnen)."""
+    rec = (users or load_users()).get(name) or {}
+    return bool({"admin", "manager", "trainer", "analyst"} & set(_rec_roles(rec)))
+
+
+def player_allowed(name, users=None):
+    """Darf dieser Nutzer freigegebene Spiele sehen? Staff immer, Spieler nur mit Einwilligung."""
+    users = users or load_users()
+    return is_staff_user(name, users) or has_consent(name, users)
+
+
+# ── Login-Bremse (gegen Passwort-Raten) ───────────────────────────────────────
+_login_fail = {}     # (user, ip) -> [count, blocked_until]
+_login_lock = threading.Lock()
+
+
+def login_blocked(user, ip):
+    with _login_lock:
+        rec = _login_fail.get((user, ip))
+        if rec and rec[1] > time.time():
+            return int(rec[1] - time.time()) + 1
+        return 0
+
+
+def login_failed(user, ip):
+    with _login_lock:
+        rec = _login_fail.setdefault((user, ip), [0, 0.0])
+        rec[0] += 1
+        if rec[0] >= 5:
+            rec[1] = time.time() + min(900, 30 * (2 ** (rec[0] - 5)))   # 30 s, 60 s, ... max 15 min
+
+
+def login_ok(user, ip):
+    with _login_lock:
+        _login_fail.pop((user, ip), None)
+
+
 # Admin-Endpunkte, die auch ein Manager (für den eigenen Verein) nutzen darf:
 MANAGER_ADMIN_EPS = {"admin", "admin_add", "admin_role", "admin_delete",
                      "admin_trainer", "admin_password", "admin_setpw",
-                     "verein_style", "verein_logo", "verein_colors"}
+                     "verein_style", "verein_logo", "verein_colors",
+                     "admin_jobs", "admin_audit", "admin_consent", "admin_email", "admin_export"}
 LOGO_DIR = DATA / "logos"
 LOGO_EXT = {"png", "jpg", "jpeg", "webp", "gif", "svg"}
 
@@ -621,12 +828,13 @@ def _record_activity():
 @app.before_request
 def gate():
     ep = request.endpoint or ""
-    if ep in ("login", "first_run") or ep.startswith("static"):
+    if ep in ("login", "first_run", "datenschutz") or ep.startswith("static"):
         return
     if not load_users():
         return redirect(url_for("first_run"))
     if "user" not in session:
         return redirect(url_for("login"))
+    session.permanent = True            # Ablauf nach PERMANENT_SESSION_LIFETIME Inaktivität
     _record_activity()
     if ep.startswith("admin") or ep.startswith("verein"):
         if is_admin():
@@ -664,33 +872,114 @@ def probe_video(path):
 
 
 # ── Analyse-Engine (Queue, Worker) ───────────────────────────────────────────
+def job_log_path(job):
+    return str(Path(job["video"]).with_suffix("")) + "_job.log"
+
+
+def job_log(job, text):
+    """Zeile ins Job-Log (zum Debuggen fehlgeschlagener Läufe)."""
+    try:
+        with open(job_log_path(job), "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.datetime.now():%Y-%m-%d %H:%M:%S}] {text}\n")
+    except OSError:
+        pass
+
+
 def _run_tracker(job, half, gpu, slot):
     cmd = ["python", str(ROOT / "tracker_core.py"),
            "--video", str(job["video"]),
            "--players-per-team", str(job["players_per_team"]),
            "--model", job["model"], "--imgsz", str(job.get("imgsz", 1280)),
            "--fps-step", str(job["fps_step"]),
+           "--tracker", str(job.get("tracker") or "bytetrack"),
+           "--track-buffer-sec", str(job.get("track_buffer") or 2.0),
            "--gpu-id", str(gpu), "--no-preview", "--progress"]
+    if job.get("ball_crop"):
+        cmd.append("--ball-crop")
+    if job.get("ball_model"):
+        cmd += ["--ball-model", str(job["ball_model"])]
     if half:
         cmd += ["--half", str(half)]
+    job_log(job, f"[{slot}] start: {' '.join(cmd)}")
     proc = subprocess.Popen(cmd, cwd=str(DATA), text=True, start_new_session=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     job["_procs"][slot] = proc
-    buf = ""
-    while True:
-        chunk = proc.stdout.read(128)
-        if not chunk:
-            break
-        buf += chunk
-        if (m := PCT_RE.findall(buf)):
-            job["_prog"][slot] = float(m[-1])
-        if (m := FPS_RE.findall(buf)):
-            job["_fps"][slot] = float(m[-1])
-        if (m := ETA_RE.findall(buf)):
-            job["_eta"][slot] = m[-1]
-        buf = buf[-200:]
+    buf, line = "", ""
+    logf = open(job_log_path(job), "a", encoding="utf-8")
+    try:
+        while True:
+            chunk = proc.stdout.read(128)
+            if not chunk:
+                break
+            buf += chunk
+            if (m := PCT_RE.findall(buf)):
+                job["_prog"][slot] = float(m[-1])
+            if (m := FPS_RE.findall(buf)):
+                job["_fps"][slot] = float(m[-1])
+            if (m := ETA_RE.findall(buf)):
+                job["_eta"][slot] = m[-1]
+            buf = buf[-200:]
+            # Fortschrittsbalken (\r) nicht ins Log, alles andere zeilenweise
+            line += chunk
+            while "\n" in line or "\r" in line:
+                cut = min(i for i in (line.find("\n"), line.find("\r")) if i >= 0)
+                part, line = line[:cut], line[cut + 1:]
+                if part.strip() and not part.lstrip().startswith("["):
+                    logf.write(f"[{slot}] {part.rstrip()}\n")
+                elif part.strip() and not PCT_RE.search(part):
+                    logf.write(f"[{slot}] {part.rstrip()}\n")
+            logf.flush()
+    finally:
+        logf.close()
     proc.wait()
+    job_log(job, f"[{slot}] ende: returncode {proc.returncode}")
     return proc.returncode
+
+
+def _run_post(job, stem):
+    """Nachlauf: Track-Stitching + Ballbereinigung (CPU). Fehler brechen die Analyse nicht ab."""
+    po = load_settings().get("post") or {}
+    cmd = ["python", str(ROOT / "postprocess.py"), stem + "_analysis.jsonl",
+           "--gap-sec", str(po.get("gap_sec", 2.5)), "--max-speed", str(po.get("max_speed", 0.12)),
+           "--color-max", str(po.get("color_max", 30.0)),
+           "--ball-speed", str(po.get("ball_speed", 1.0)), "--ball-gap", str(po.get("ball_gap", 1.2))]
+    try:
+        r = subprocess.run(cmd, cwd=str(DATA), text=True, capture_output=True)
+        job_log(job, "[post] " + (r.stdout or "").strip().replace("\n", " | "))
+        if r.returncode != 0:
+            job_log(job, "[post] FEHLER " + (r.stderr or "")[-800:])
+            return {}
+        return json.loads(Path(stem + "_analysis_post.json").read_text(encoding="utf-8"))
+    except Exception as e:
+        job_log(job, f"[post] Ausnahme: {e}")
+        return {}
+
+
+def _merge_post(parts):
+    """Stitch-/Ball-Statistik über Halbzeiten zusammenfassen."""
+    out = {"tracks_before": 0, "tracks_after": 0, "merges": 0, "over_30s_before": 0,
+           "over_30s_after": 0, "ball_outliers": 0, "ball_interp": 0, "ball_pct_real": [], "ball_pct_interp": []}
+    any_ = False
+    for p in parts:
+        st, bl = (p or {}).get("stitch") or {}, (p or {}).get("ball") or {}
+        if st:
+            any_ = True
+            out["tracks_before"] += st["before"]["tracks"]
+            out["tracks_after"] += st["after"]["tracks"]
+            out["merges"] += st["merges"]
+            out["over_30s_before"] += st["before"]["over_30s"]
+            out["over_30s_after"] += st["after"]["over_30s"]
+        if bl:
+            any_ = True
+            out["ball_outliers"] += bl.get("outliers_removed", 0)
+            out["ball_interp"] += bl.get("interpolated", 0)
+            out["ball_pct_real"].append(bl.get("ball_pct_real", 0))
+            out["ball_pct_interp"].append(bl.get("ball_pct_with_interp", 0))
+    if not any_:
+        return {}
+    for k in ("ball_pct_real", "ball_pct_interp"):
+        out[k] = round(sum(out[k]) / len(out[k])) if out[k] else None
+    return out
 
 
 def _run_events(stem, top):
@@ -750,13 +1039,19 @@ def _parallel(tasks, job):
     return res
 
 
-def save_job_meta(job):
+def save_job_meta(job, status=None):
     stem = str(Path(job["video"]).with_suffix(""))
     Path(stem + "_job.json").write_text(json.dumps({
         "model": job.get("model", ""), "players_per_team": job.get("players_per_team", 0),
         "fps_step": job.get("fps_step", 1), "imgsz": job.get("imgsz", 1280),
         "preset": job.get("preset", ""), "split": job.get("split", False),
         "match_id": job.get("match_id", ""), "started_by": job.get("started_by", ""),
+        "tracker": job.get("tracker", ""), "track_buffer": job.get("track_buffer"),
+        "ball_crop": job.get("ball_crop", False), "ball_model": job.get("ball_model", ""),
+        "top": job.get("top", 12), "created": job.get("created"),
+        "status": status or job.get("status", ""), "error": job.get("error"),
+        "filename": job.get("filename", ""), "fps": job.get("fps"), "total": job.get("total"),
+        "width": job.get("width"), "height": job.get("height"),
     }), encoding="utf-8")
 
 
@@ -792,16 +1087,23 @@ def run_job(job):
     job["preview"] = []
     split = job.get("split") and job.get("has_ht")
     gpus = acquire_slots(2 if split else 1)          # wartet, bis Streams frei sind
+    if job.get("status") == "cancelled":             # in der Wartezeit abgebrochen
+        release_slots(gpus)
+        return
     try:
-        save_job_meta(job)
+        save_job_meta(job, "running")
         threading.Thread(target=preview_loop, args=(job, stem), daemon=True).start()
         if split:
             g1, g2 = gpus[0], (gpus[1] if len(gpus) > 1 else gpus[0])
             job["gpu_id"], job["gpu_id2"] = g1, g2
             job["status"], job["stage"] = "running", "Analysiere: beide Halbzeiten (parallel)"
             res = _parallel([(1, g1, "h1"), (2, g2, "h2")], job)
+            if job.get("status") == "cancelled":
+                raise RuntimeError("abgebrochen")
             if any(rc != 0 for rc in res.values()):
-                raise RuntimeError("Analyse einer Halbzeit fehlgeschlagen — siehe Server-Log.")
+                raise RuntimeError("Analyse einer Halbzeit fehlgeschlagen — siehe Job-Log.")
+            job["stage"], job["progress"] = "Tracks zusammenführen", 82.0
+            job["post"] = _merge_post([_run_post(job, stem + "_h1"), _run_post(job, stem + "_h2")])
             job["stage"], job["progress"] = "Highlights filtern", 85.0
             hls, acts, counts = [], [], {}
             for h in (1, 2):
@@ -834,8 +1136,12 @@ def run_job(job):
             job["gpu_id"] = gpus[0]
             job["status"], job["stage"] = "running", "Analysiere: Tracking (GPU)"
             res = _parallel([(None, gpus[0], "h1")], job)
+            if job.get("status") == "cancelled":
+                raise RuntimeError("abgebrochen")
             if res["h1"] != 0:
-                raise RuntimeError("Analyse (tracker_core) fehlgeschlagen — siehe Server-Log.")
+                raise RuntimeError("Analyse (tracker_core) fehlgeschlagen — siehe Job-Log.")
+            job["stage"], job["progress"] = "Tracks zusammenführen", 82.0
+            job["post"] = _merge_post([_run_post(job, stem)])
             job["stage"], job["progress"] = "Highlights filtern", 85.0
             d = _run_events(stem, job["top"])
             job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
@@ -845,22 +1151,115 @@ def run_job(job):
             job["teams"], job["team_counts"], job["team_mode"] = (
                 tr.get("tracks", {}), tr.get("counts", {}), tr.get("mode", "leer"))
         job["progress"], job["stage"], job["status"] = 100.0, "Fertig", "done"
+        save_job_meta(job, "done")
     except Exception as e:
-        job["status"], job["error"] = "error", str(e)
+        if job.get("status") == "cancelled":
+            job["stage"], job["error"] = "Abgebrochen", None
+            save_job_meta(job, "cancelled")
+        else:
+            job["status"], job["error"] = "error", str(e)
+            job_log(job, f"FEHLER: {e}")
+            save_job_meta(job, "error")
     finally:
         release_slots(gpus)
     # Kamerabewegungs-Ausgleich automatisch nachgelagert (CPU, GPU-Slot ist frei)
     if job.get("status") == "done" and job.get("match_id") in matches:
         _start_motion(job["match_id"])
+    if job.get("status") in ("done", "error"):
+        threading.Thread(target=notify_job, args=(job,), daemon=True).start()
 
 
 def worker():
     while True:
-        job = jobq.get()
+        prio, seq, token, jid = jobq.get()
         try:
+            job = jobs.get(jid)
+            if not job or job.get("_qtoken") != token:      # veraltetes Ticket (vorgezogen/gelöscht)
+                continue
+            if job.get("status") != "queued":                 # z. B. abgebrochen
+                continue
             run_job(job)
         finally:
             jobq.task_done()
+
+
+def cancel_job(job):
+    """Wartenden Job aus der Reihe nehmen bzw. laufenden Tracker-Prozess beenden."""
+    st = job.get("status")
+    if st == "queued":
+        job["status"], job["stage"] = "cancelled", "Abgebrochen"
+        save_job_meta(job, "cancelled")
+        return True
+    if st in ("running", "paused"):
+        job["status"], job["stage"] = "cancelled", "Abgebrochen"
+        _signal_job(job, signal.SIGCONT)
+        _signal_job(job, signal.SIGTERM)
+        return True
+    return False
+
+
+def restart_job(job):
+    """Unterbrochenen/fehlgeschlagenen/abgebrochenen Job von vorn in die Reihe stellen."""
+    stem = str(Path(job["video"]).with_suffix(""))
+    for suf in ("_analysis.jsonl", "_analysis_raw.jsonl", "_h1_analysis.jsonl", "_h2_analysis.jsonl",
+                "_h1_analysis_raw.jsonl", "_h2_analysis_raw.jsonl"):
+        try:
+            Path(stem + suf).unlink()
+        except OSError:
+            pass
+    job.update(progress=0.0, error=None, highlights=[], actions=[], action_counts={},
+               teams={}, team_counts={}, team_mode="leer", post={}, preview=[])
+    job["created"] = time.time()
+    job_log(job, "neu gestartet")
+    enqueue(job)
+
+
+def notify_job(job):
+    """E-Mail an den Starter, wenn eine Analyse fertig oder gescheitert ist (SMTP in den Einstellungen)."""
+    try:
+        st = load_settings().get("smtp") or {}
+        if not st.get("host"):
+            return
+        users = load_users()
+        to = (users.get(job.get("started_by") or "") or {}).get("email")
+        if not to:
+            return
+        m = matches.get(job.get("match_id")) or {}
+        name = f"{m.get('home', '?')} vs {m.get('away', '?')}"
+        if job.get("status") == "done":
+            subj, body = f"Analyse fertig: {name}", f"Die Analyse '{job_label(job)}' von {name} ist fertig."
+        else:
+            subj, body = f"Analyse fehlgeschlagen: {name}", f"Die Analyse von {name} ist fehlgeschlagen: {job.get('error')}"
+        bd = base_domain()
+        if bd:
+            body += f"\n\nhttps://{bd}/job/{job['id']}"
+        send_mail(to, subj, body)
+    except Exception as e:
+        job_log(job, f"[mail] {e}")
+
+
+def send_mail(to, subject, body):
+    st = load_settings().get("smtp") or {}
+    if not st.get("host"):
+        raise RuntimeError("Kein SMTP-Server eingestellt.")
+    msg = EmailMessage()
+    msg["From"] = st.get("from") or st.get("user") or "fussballanalyse@localhost"
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(body)
+    port = int(st.get("port") or 587)
+    if port == 465:
+        srv = smtplib.SMTP_SSL(st["host"], port, timeout=20)
+    else:
+        srv = smtplib.SMTP(st["host"], port, timeout=20)
+        if st.get("tls", True):
+            srv.starttls()
+    try:
+        if st.get("user"):
+            srv.login(st["user"], st.get("password") or "")
+        srv.send_message(msg)
+    finally:
+        srv.quit()
 
 
 for _ in range(TOTAL_SLOTS):            # so viele Worker wie Streams -> echte Parallelität
@@ -890,7 +1289,7 @@ def save_match_meta(m):
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
             "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
             "calibration", "motion", "sketches", "verein",
-            "show_analyses", "show_report", "sport")
+            "show_analyses", "show_report", "sport", "video_deleted")
     (DATA / f"{m['id']}_match.json").write_text(
         json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
 
@@ -929,19 +1328,32 @@ def rebuild_from_disk():
                 {".mp4", ".mkv", ".avi", ".mov", ".m4v"}]
         m["video"] = str(vids[0]) if vids else None
         matches[mid] = m
-    # Analysen laden (Hardlink-Videos <jid>_name mit Highlights)
+    # Analysen laden (Hardlink-Videos <jid>_name mit Highlights) — plus Analysen,
+    # deren Video schon gelöscht wurde (Aufbewahrungsfrist): die hängen nur noch an
+    # <jid>_<name>_job.json und behalten ihre Ergebnisse (Heatmaps, Highlights).
     VIDEO_EXT = {".mp4", ".mkv", ".avi", ".mov", ".m4v"}
+    entries = []
     for p in sorted(DATA.iterdir()):
-        if not p.is_file() or p.suffix.lower() not in VIDEO_EXT or "_" not in p.name:
+        if not p.is_file() or "_" not in p.name:
             continue
+        if p.suffix.lower() in VIDEO_EXT:
+            entries.append((p, False))
+        elif p.name.endswith("_job.json"):
+            try:
+                jm0 = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            jid0 = p.name.split("_", 1)[0]
+            fn0 = jm0.get("filename") or ""
+            if fn0 and not (DATA / f"{jid0}_{fn0}").exists():
+                entries.append((DATA / f"{jid0}_{fn0}", True))
+    for p, gone in entries:
         jid, filename = p.name.split("_", 1)
         if len(jid) != 12 or jid in jobs or jid in matches:
             continue
         stem = str(p.with_suffix(""))
         single = Path(stem + "_analysis_highlights.json")
         split = Path(stem + "_h1_analysis_highlights.json").exists()
-        if not single.exists() and not split:
-            continue
 
         def _read(fn):
             f = Path(fn)
@@ -950,8 +1362,17 @@ def rebuild_from_disk():
             except Exception:
                 return {}
         jm, mk = _read(stem + "_job.json"), _read(stem + "_marks.json")
+        finished = single.exists() or split
+        if not finished and not jm:
+            continue
+        # Analyse war beim Neustart noch nicht fertig (lief/wartete) -> "unterbrochen",
+        # kann per Knopf neu gestartet werden; abgebrochene/fehlgeschlagene bleiben sichtbar
+        interrupted = not finished
+        if gone and interrupted:
+            continue                        # weder Video noch Ergebnis: nichts zu zeigen
         try:
-            fps, total, w, h = video_meta(p)
+            fps, total, w, h = (video_meta(p) if not gone else
+                                (jm.get("fps") or 25.0, jm.get("total") or 0, jm.get("width") or 1920, jm.get("height") or 1080))
         except Exception:
             fps, total, w, h = 25.0, 0, 1920, 1080
         mid = jm.get("match_id", "")
@@ -962,14 +1383,31 @@ def rebuild_from_disk():
             "players_per_team": jm.get("players_per_team", 0),
             "model": jm.get("model", ""), "fps_step": jm.get("fps_step", 1),
             "imgsz": jm.get("imgsz", 1280), "preset": jm.get("preset", ""),
-            "gpu_id": 0, "gpu_id2": min(1, NUM_GPUS - 1), "top": 12,
+            "tracker": jm.get("tracker", ""), "track_buffer": jm.get("track_buffer"),
+            "ball_crop": jm.get("ball_crop", False), "ball_model": jm.get("ball_model", ""),
+            "gpu_id": 0, "gpu_id2": min(1, NUM_GPUS - 1), "top": jm.get("top", 12),
             "status": "done", "stage": "Fertig (geladen)", "progress": 100.0,
             "highlights": [], "ball_pct": None, "error": None,
-            "created": p.stat().st_mtime, "split": jm.get("split", split),
-            "has_ht": split, "marks": mk, "started_by": jm.get("started_by", ""),
+            "created": jm.get("created") or (p.stat().st_mtime if p.exists() else time.time()),
+            "split": jm.get("split", split),
+            "has_ht": split or (mk.get("ht_start") is not None and mk.get("ht_end") is not None),
+            "marks": mk, "started_by": jm.get("started_by", ""),
             "owner": parent.get("owner", ""), "shared": parent.get("shared", []),
             "shared_groups": parent.get("shared_groups", []),
+            "post": {}, "players": _read(stem + "_players.json"), "video_deleted": gone,
         }
+        if interrupted:
+            st = jm.get("status", "")
+            if st == "error":
+                job.update(status="error", stage="Fehlgeschlagen", progress=0.0, error=jm.get("error"))
+            elif st == "cancelled":
+                job.update(status="cancelled", stage="Abgebrochen", progress=0.0)
+            else:
+                job.update(status="interrupted", stage="Unterbrochen (Server-Neustart)", progress=0.0)
+            jobs[jid] = job
+            continue
+        job["post"] = _merge_post([_read(stem + f"_h{hh}_analysis_post.json") for hh in (1, 2)]
+                                  if split else [_read(stem + "_analysis_post.json")])
         try:
             if split:
                 hls, acts, counts = [], [], {}
@@ -1111,11 +1549,13 @@ def first_run():
         return redirect(url_for("login"))
     if request.method == "POST":
         u, p = request.form.get("username", "").strip(), request.form.get("password", "")
-        if u and len(p) >= 6:
+        if u and len(p) >= MIN_PW:
             save_users({u: {"hash": generate_password_hash(p), "role": "admin"}})
             session["user"] = u
+            session.permanent = True
+            audit("login", u, "erstes Konto angelegt", user=u)
             return redirect(url_for("index"))
-        return render_template("login.html", first=True, err="Benutzername und Passwort (mind. 6 Zeichen) nötig.")
+        return render_template("login.html", first=True, err=f"Benutzername und Passwort (mind. {MIN_PW} Zeichen) nötig.")
     return render_template("login.html", first=True)
 
 
@@ -1123,18 +1563,55 @@ def first_run():
 def login():
     if request.method == "POST":
         u, p = request.form.get("username", "").strip(), request.form.get("password", "")
+        ip = _client_ip()
+        wait = login_blocked(u, ip)
+        if wait:
+            audit("login_blocked", u, f"{wait}s", user=u)
+            return render_template("login.html", err=f"Zu viele Fehlversuche — bitte {wait} s warten.")
         users = load_users()
         if u in users and check_password_hash(users[u]["hash"], p):
+            session.clear()
             session["user"] = u
+            session.permanent = True
+            login_ok(u, ip)
+            audit("login", u, user=u)
             return redirect(url_for("index"))
+        login_failed(u, ip)
+        audit("login_fail", u, user=u)
         return render_template("login.html", err="Login fehlgeschlagen.")
     return render_template("login.html")
 
 
 @app.route("/logout")
 def logout():
+    audit("logout", cur() or "")
     session.pop("user", None)
     return redirect(url_for("login"))
+
+
+DEFAULT_PRIVACY = """<h2>Datenschutzhinweise</h2>
+<p>Diese Plattform dient der sportlichen Analyse von Spielen des Vereins. Verantwortlich im Sinne der DSGVO ist der
+Verein; Betreiber der Technik ist der auf der Admin-Seite genannte Ansprechpartner.</p>
+<p><b>Was wird gespeichert?</b> Spielvideos, daraus berechnete Positions-/Bewegungsdaten (ohne Gesichtserkennung),
+von Trainern und Spielern gesetzte Marker und Skizzen, Benutzerkonten (Name, Rolle, Verein, optional E-Mail) sowie
+ein Zugriffsprotokoll (wer hat wann welches Spiel/Video geöffnet).</p>
+<p><b>Rechtsgrundlage</b> ist die Einwilligung der Spielerinnen und Spieler bzw. ihrer Erziehungsberechtigten.
+Ohne erteilte Einwilligung werden Spiele für ein Spielerkonto nicht freigegeben und keine Namen mit
+Bewegungsdaten verknüpft. Gegnerische Spieler werden nie namentlich erfasst.</p>
+<p><b>Wer sieht was?</b> Nur angemeldete Nutzer des eigenen Vereins, und nur die Spiele, die ein Trainer ausdrücklich
+freigegeben hat. Es gibt keine öffentlichen Links. Clips werden nur auf ausdrücklichen Wunsch erzeugt und nach kurzer
+Zeit automatisch gelöscht.</p>
+<p><b>Speicherdauer:</b> Videos werden nach der vom Verein festgelegten Frist automatisch gelöscht; das Zugriffsprotokoll
+nach der eingestellten Frist. Beim Löschen eines Kontos werden alle damit verknüpften Marker, Skizzen und Zuordnungen
+entfernt.</p>
+<p><b>Deine Rechte:</b> Auskunft (Export aller zu dir gespeicherten Daten), Berichtigung, Löschung und Widerruf der
+Einwilligung — jederzeit beim Trainer oder Verein.</p>"""
+
+
+@app.route("/datenschutz")
+def datenschutz():
+    txt = (load_settings().get("privacy_text") or "").strip() or DEFAULT_PRIVACY
+    return render_template("datenschutz.html", text=txt, logged=bool(cur()))
 
 
 # ── Admin ────────────────────────────────────────────────────────────────────
@@ -1147,15 +1624,20 @@ def admin():
     user_roles = {u: _rec_roles(r) for u, r in mu.items()}
     role_counts = {r: sum(1 for rl in user_roles.values() if r in rl) for r in ROLES}
     player_groups = {u: groups_of_player(u) for u, r in mu.items() if _rec_has(r, "spieler")}
-    return render_template("admin.html", users=mu, me=cur(),
+    consent = {u: consent_of(u, mu) for u, r in mu.items() if _rec_has(r, "spieler")}
+    st = load_settings()
+    allu = load_users()
+    return render_template("admin.html", users=mu, me=cur(), my_email=(allu.get(cur()) or {}).get("email", ""),
                            roles=assignable_roles(), trainers=trs, player_groups=player_groups,
-                           user_roles=user_roles, role_counts=role_counts,
+                           user_roles=user_roles, role_counts=role_counts, consent=consent,
+                           consent_states=CONSENT_STATES,
                            vereine=(allv if is_admin() else {}),
                            my_verein=mv, my_v=(allv.get(mv) or {}),
-                           is_admin=is_admin(),
-                           presets=PRESETS, preset_keys=PRESET_KEYS,
+                           is_admin=is_admin(), min_pw=MIN_PW,
+                           presets=PRESETS, preset_keys=PRESET_KEYS, trackers=TRACKERS,
                            preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS,
-                           base_domain=base_domain())
+                           base_domain=base_domain(), settings=st, smtp=st.get("smtp") or {},
+                           post=st.get("post") or {}, privacy_default=DEFAULT_PRIVACY)
 
 
 # ── Admin: Detektions-Qualität (Basis für den späteren Ball-Labeling-Loop) ─────
@@ -1203,7 +1685,7 @@ def _write_candidates(job, hf, expect):
     cands = []
     for name, frames in hf:
         for fr in frames:
-            if not fr.get("b") and len(fr.get("p") or []) >= expect * 0.5:
+            if (not fr.get("b") or fr.get("bi")) and len(fr.get("p") or []) >= expect * 0.5:
                 cands.append({"t": fr.get("t", fr["f"]), "f": fr["f"], "file": name})
     cands.sort(key=lambda c: c["t"])
     if len(cands) > CAND_MAX:
@@ -1276,12 +1758,12 @@ def admin_detection_run(jid):
             continue
         hf.append((Path(fp).name, frames))
         n = len(frames)
-        with_ball = sum(1 for fr in frames if fr.get("b"))
+        with_ball = sum(1 for fr in frames if fr.get("b") and not fr.get("bi"))   # echte Detektionen
         counts = [len(fr.get("p") or []) for fr in frames]
         thin = sum(1 for c in counts if c < expect * 0.6)
         fps = (meta or {}).get("fps") or 0
         gap = measure_mod.longest_gap(frames)
-        miss_all += [fr["f"] for fr in frames if not fr.get("b")]
+        miss_all += [fr["f"] for fr in frames if not fr.get("b") or fr.get("bi")]
         tot_n += n
         tot_ball += with_ball
         half = {
@@ -1644,6 +2126,15 @@ def admin_presets():
             pr[k]["fps_step"] = max(1, int(request.form.get(f"{k}_fps_step", pr[k]["fps_step"])))
         except (TypeError, ValueError):
             pass
+        tr = request.form.get(f"{k}_tracker", "")
+        if tr in TRACKERS:
+            pr[k]["tracker"] = tr
+        try:
+            pr[k]["track_buffer"] = max(0.2, min(30.0, float(request.form.get(f"{k}_track_buffer", pr[k]["track_buffer"]))))
+        except (TypeError, ValueError):
+            pass
+        pr[k]["ball_crop"] = request.form.get(f"{k}_ball_crop") is not None
+        pr[k]["ball_model"] = (request.form.get(f"{k}_ball_model") or "").strip()[:300]
     save_presets(pr)
     PRESETS = pr
     return redirect(url_for("admin"))
@@ -1651,12 +2142,60 @@ def admin_presets():
 
 @app.route("/admin/settings", methods=["POST"])
 def admin_settings():
-    """Globale Einstellungen (nur Admin): aktuell die Basis-Domain fürs Subdomain-Matching."""
+    """Globale Einstellungen (nur Admin): je nach Formular-Abschnitt."""
     s = load_settings()
-    bd = (request.form.get("base_domain") or "").strip().lower().lstrip(".")
-    s["base_domain"] = re.sub(r"[^a-z0-9.\-]", "", bd)
+    sec = request.form.get("section", "domain")
+    if sec == "domain":
+        bd = (request.form.get("base_domain") or "").strip().lower().lstrip(".")
+        s["base_domain"] = re.sub(r"[^a-z0-9.\-]", "", bd)
+    elif sec == "retention":
+        def _i(k, d, lo, hi):
+            try:
+                return max(lo, min(hi, int(request.form.get(k, d))))
+            except (TypeError, ValueError):
+                return d
+        s["retention_video_days"] = _i("retention_video_days", 0, 0, 3650)
+        s["retention_clip_hours"] = _i("retention_clip_hours", 1, 1, 168)
+        s["audit_retention_days"] = _i("audit_retention_days", 180, 7, 3650)
+    elif sec == "smtp":
+        sm = s.get("smtp") or {}
+        sm["host"] = (request.form.get("host") or "").strip()[:200]
+        try:
+            sm["port"] = int(request.form.get("port") or 587)
+        except ValueError:
+            sm["port"] = 587
+        sm["user"] = (request.form.get("user") or "").strip()[:200]
+        pw = request.form.get("password") or ""
+        if pw:                                   # leer lassen = Passwort behalten
+            sm["password"] = pw
+        sm["from"] = (request.form.get("from") or "").strip()[:200]
+        sm["tls"] = request.form.get("tls") is not None
+        s["smtp"] = sm
+    elif sec == "privacy":
+        s["privacy_text"] = (request.form.get("privacy_text") or "")[:20000]
+    elif sec == "post":
+        po = s.get("post") or {}
+        for k, d, lo, hi in (("gap_sec", 2.5, 0.2, 15.0), ("max_speed", 0.12, 0.02, 1.0),
+                             ("color_max", 30.0, 5.0, 100.0), ("ball_speed", 1.0, 0.2, 5.0),
+                             ("ball_gap", 1.2, 0.0, 10.0)):
+            try:
+                po[k] = max(lo, min(hi, float(request.form.get(k, d))))
+            except (TypeError, ValueError):
+                po[k] = d
+        s["post"] = po
     save_settings(s)
+    audit("settings_change", sec)
     return redirect(url_for("admin"))
+
+
+@app.route("/admin/mailtest", methods=["POST"])
+def admin_mailtest():
+    to = (request.form.get("to") or "").strip()
+    try:
+        send_mail(to, "Testmail Spielanalyse", "Wenn diese Mail ankommt, passt die SMTP-Einstellung.")
+        return jsonify(ok=True)
+    except Exception as e:
+        return jsonify(error=str(e)), 400
 
 
 @app.route("/admin/add", methods=["POST"])
@@ -1677,10 +2216,16 @@ def admin_add():
     else:
         vid = verein_of(cur())      # Manager: immer eigener Verein
     users = load_users()
-    if u and len(p) >= 6 and u not in users and vid:
+    if u and len(p) >= MIN_PW and u not in users and vid:
         users[u] = {"hash": generate_password_hash(p),
                     "roles": sorted(set(roles), key=ROLES.index), "verein": vid}
+        email = (request.form.get("email") or "").strip()[:200]
+        if email:
+            users[u]["email"] = email
+        if "spieler" in roles:
+            users[u]["consent"] = {"status": "fehlt"}
         save_users(users)
+        audit("user_add", u, ",".join(roles))
     return redirect(url_for("admin"))
 
 
@@ -1715,6 +2260,57 @@ def admin_role():
         users[u]["roles"] = roles
         users[u].pop("role", None)      # Alt-Feld entfernen, 'roles' ist maßgeblich
         save_users(users)
+        audit("role_change", u, ",".join(roles))
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/consent", methods=["POST"])
+def admin_consent():
+    """Einwilligungsstatus eines Spielers setzen (Admin/Manager im eigenen Verein)."""
+    u = request.form.get("username", "")
+    if not can_manage_user(u):
+        abort(403)
+    st = request.form.get("status", "")
+    if st not in CONSENT_STATES:
+        abort(400)
+    users = load_users()
+    if u in users:
+        users[u]["consent"] = {"status": st, "date": datetime.date.today().isoformat(),
+                               "by": cur(), "note": (request.form.get("note") or "").strip()[:200]}
+        save_users(users)
+        audit("consent_change", u, st)
+        if st != "erteilt":
+            # Widerruf/fehlend: Einzel-Freigaben und Track-Zuordnungen sofort entfernen
+            for mm in matches.values():
+                if u in (mm.get("shared") or []):
+                    mm["shared"] = [x for x in mm["shared"] if x != u]
+                    save_match_meta(mm)
+            for j in jobs.values():
+                pl = j.get("players") or {}
+                hit = [tid for tid, rec in pl.items() if rec.get("user") == u]
+                if hit:
+                    for tid in hit:
+                        pl.pop(tid, None)
+                    _save_players(j)
+    if request.form.get("ajax"):
+        return jsonify(ok=True, status=st)
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/email", methods=["POST"])
+def admin_email():
+    """E-Mail-Adresse setzen (eigene, oder als Admin/Manager für verwaltete Nutzer)."""
+    u = request.form.get("username", "") or cur()
+    if u != cur() and not can_manage_user(u):
+        abort(403)
+    users = load_users()
+    if u in users:
+        email = (request.form.get("email") or "").strip()[:200]
+        if email:
+            users[u]["email"] = email
+        else:
+            users[u].pop("email", None)
+        save_users(users)
     return redirect(url_for("admin"))
 
 
@@ -1734,28 +2330,143 @@ def admin_delete():
             elif rec.get("trainer") == u:
                 rec["trainer"] = ""
         save_users(users)
-        g = load_groups()
-        gch = False
-        for grps in g.values():
-            for members in grps.values():
-                if u in members:
-                    members.remove(u)
-                    gch = True
-        if gch:
-            save_groups(g)
+        purge_user_data(u)
+        audit("user_delete", u)
         if u == cur():
             session.pop("user", None)
             return redirect(url_for("login"))
     return redirect(url_for("admin"))
 
 
+def purge_user_data(u):
+    """Löschkonzept: alles entfernen, was an einem Konto hängt (Gruppen, Freigaben,
+    Marker, Skizzen, Track-Zuordnungen); Ball-Labels und Protokoll werden anonymisiert."""
+    g = load_groups()
+    gch = False
+    for grp in g.values():
+        for kind in ("players", "trainers"):
+            lst = grp.get(kind) or []
+            if u in lst:
+                grp[kind] = [x for x in lst if x != u]
+                gch = True
+    if gch:
+        save_groups(g)
+    for mm in matches.values():
+        ch = False
+        if u in (mm.get("shared") or []):
+            mm["shared"] = [x for x in mm["shared"] if x != u]
+            ch = True
+        if u in (mm.get("user_highlights") or {}):
+            mm["user_highlights"].pop(u, None)
+            ch = True
+        sk = (mm.get("sketches") or {}).get(u)
+        if sk:
+            for x in sk:
+                for ext in ("jpg", "png"):
+                    try:
+                        (SKETCH_DIR / f"{mm['id']}_{x['id']}.{ext}").unlink()
+                    except OSError:
+                        pass
+            mm["sketches"].pop(u, None)
+            ch = True
+        if ch:
+            save_match_meta(mm)
+    for j in jobs.values():
+        pl = j.get("players") or {}
+        hit = [tid for tid, rec in pl.items() if rec.get("user") == u]
+        if hit:
+            for tid in hit:
+                pl.pop(tid, None)
+            _save_players(j)
+        if j.get("started_by") == u:
+            j["started_by"] = "[gelöscht]"
+        # Ball-Labels: Inhalt bleibt (Trainingsdaten ohne Personenbezug), Name weg
+        lp = Path(_label_file(j))
+        if lp.exists():
+            try:
+                lines = lp.read_text(encoding="utf-8").splitlines()
+                out = []
+                for ln in lines:
+                    try:
+                        r = json.loads(ln)
+                        if r.get("user") == u:
+                            r["user"] = "[gelöscht]"
+                        out.append(json.dumps(r))
+                    except Exception:
+                        pass
+                lp.write_text("\n".join(out) + ("\n" if out else ""), encoding="utf-8")
+            except OSError:
+                pass
+    ACTIVITY.pop(u, None)
+    anonymize_audit(u)
+
+
+def user_data_export(u):
+    """Auskunft: alles, was zu einem Konto gespeichert ist (ohne Passwort-Hash)."""
+    users = load_users()
+    rec = dict(users.get(u) or {})
+    rec.pop("hash", None)
+    out = {"konto": {"name": u, **rec}, "exportiert": datetime.datetime.now().isoformat(timespec="seconds"),
+           "gruppen": [{"name": g.get("name"), "verein": verein_name(g.get("verein")),
+                        "als": "Trainer" if u in (g.get("trainers") or []) else "Spieler"}
+                       for g in load_groups().values()
+                       if u in (g.get("players") or []) or u in (g.get("trainers") or [])],
+           "spiele": [], "zuordnungen": [], "ball_labels": 0, "protokoll": read_audit(100000, user=u)[::-1]}
+    for mm in matches.values():
+        entry = {}
+        if mm.get("owner") == u:
+            entry["besitzer"] = True
+        if u in (mm.get("shared") or []):
+            entry["freigegeben"] = True
+        hl = (mm.get("user_highlights") or {}).get(u)
+        if hl:
+            entry["marker"] = hl
+        sk = (mm.get("sketches") or {}).get(u)
+        if sk:
+            entry["skizzen"] = sk
+        if entry:
+            entry.update(spiel=f"{mm.get('home')} vs {mm.get('away')}", datum=mm.get("date"), id=mm["id"])
+            out["spiele"].append(entry)
+    for j in jobs.values():
+        for tid, r in (j.get("players") or {}).items():
+            if r.get("user") == u:
+                mm = matches.get(j.get("match_id")) or {}
+                out["zuordnungen"].append({"analyse": j["id"], "spiel": f"{mm.get('home')} vs {mm.get('away')}",
+                                           "track": tid, "durch": r.get("by"), "wann": r.get("ts")})
+        lp = Path(_label_file(j))
+        if lp.exists():
+            out["ball_labels"] += sum(1 for ln in lp.read_text(encoding="utf-8").splitlines()
+                                      if f'"user": "{u}"' in ln)
+    return out
+
+
+@app.route("/admin/export/<name>")
+def admin_export(name):
+    if not can_manage_user(name):
+        abort(403)
+    audit("user_export", name)
+    data = json.dumps(user_data_export(name), indent=2, ensure_ascii=False)
+    return app.response_class(data, mimetype="application/json",
+                              headers={"Content-Disposition": f'attachment; filename="auskunft_{secure_filename(name)}.json"'})
+
+
+@app.route("/me/export")
+def me_export():
+    """Jeder Nutzer kann seine eigenen Daten exportieren (Recht auf Auskunft)."""
+    audit("self_export", cur())
+    data = json.dumps(user_data_export(cur()), indent=2, ensure_ascii=False)
+    return app.response_class(data, mimetype="application/json",
+                              headers={"Content-Disposition": f'attachment; filename="meine_daten_{secure_filename(cur())}.json"'})
+
+
 @app.route("/admin/password", methods=["POST"])
 def admin_password():
     me, p = cur(), request.form.get("password", "")
     users = load_users()
-    if me in users and len(p) >= 6:
+    if me in users and len(p) >= MIN_PW:
         users[me]["hash"] = generate_password_hash(p)
         save_users(users)
+        audit("password_change", me)
     return redirect(url_for("admin"))
 
 
@@ -1766,9 +2477,10 @@ def admin_setpw():
     if not can_manage_user(u):
         abort(403)
     users = load_users()
-    if u in users and len(p) >= 6:
+    if u in users and len(p) >= MIN_PW:
         users[u]["hash"] = generate_password_hash(p)
         save_users(users)
+        audit("password_reset", u)
     return redirect(url_for("admin"))
 
 
@@ -2005,7 +2717,10 @@ def match_page(mid):
     staff = can_analyze()
     see_analyses = staff or bool(m.get("show_analyses"))
     see_report = staff or bool(m.get("show_report"))
+    _users = load_users()
+    no_consent = {u for u in share_players if not has_consent(u, _users)}
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
+                           no_consent=no_consent,
                            server_videos=(_importable_videos() if is_admin() else []),
                            can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
                            see_analyses=see_analyses, see_report=see_report, is_admin=is_admin(),
@@ -2381,6 +3096,87 @@ def _team_heatmap_halves(job, m):
     return {"mode": "camera", "halves": out}
 
 
+def match_markers(m):
+    return [{"t": h["t"], "type": h["type"], "user": u}
+            for u, lst in (m.get("user_highlights") or {}).items() for h in (lst or [])]
+
+
+def job_quality(job, m):
+    """Automatik gegen Trainer-Marker messen (billig, nur fertige Ergebnisse)."""
+    if not job or not m or job.get("status") != "done":
+        return None
+    return quality_mod.evaluate(match_markers(m), job.get("highlights") or [], job.get("actions") or [])
+
+
+_METRICS_CACHE = {}     # jid -> (signature, result)
+
+
+def _pitch_setup(m):
+    """(motion, M_of, H0, L, W) oder None, wenn Kalibrierung oder Ausgleich fehlen."""
+    cal = m.get("calibration") or {}
+    if not (cal.get("H_img2pitch") and cal.get("ref_t") is not None):
+        return None
+    motion = _load_motion(m)
+    if not motion:
+        return None
+    frames = motion["frames"]
+    fps = motion.get("fps") or (m.get("fps") or 25.0)
+
+    def M_of(f):
+        return frames[str(_nearest_frame(motion, f))]
+    try:
+        H0 = calib_mod.anchor_img2pitch(cal["H_img2pitch"], M_of(int(round(cal["ref_t"] * fps))))
+        L, W = float(cal["pitch"][0]), float(cal["pitch"][1])
+    except Exception:
+        return None
+    return motion, M_of, H0, L, W
+
+
+def job_metrics(job, m):
+    """Laufleistung/Tempo in Metern (gecacht je Analyse-/Kalibrier-/Ausgleichsstand)."""
+    if not job or job.get("status") != "done":
+        return None
+    setup = _pitch_setup(m)
+    if not setup:
+        return None
+    motion, M_of, H0, L, W = setup
+    stem, files = _analysis_files(job)
+    if not files:
+        return None
+    sig = (tuple(Path(f).stat().st_mtime for f in files), Path(_motion_path(_motion_job(m))).stat().st_mtime,
+           json.dumps(m.get("calibration", {}).get("H_img2pitch")), json.dumps(sorted((job.get("teams") or {}).items())))
+    cached = _METRICS_CACHE.get(job["id"])
+    if cached and cached[0] == sig:
+        return cached[1]
+    mp = Path(stem + "_metrics.json")
+    try:
+        saved = json.loads(mp.read_text(encoding="utf-8"))
+        if saved.get("_sig") == list(map(str, sig)):
+            _METRICS_CACHE[job["id"]] = (sig, saved)
+            return saved
+    except Exception:
+        pass
+    frames = []
+    for fp in files:
+        try:
+            _, fr = events_mod.load(fp)
+            frames += fr
+        except Exception:
+            continue
+    frames.sort(key=lambda x: x.get("t", 0))
+    try:
+        res = metrics_mod.compute(frames, M_of, H0, L, W, job.get("teams") or {})
+    except Exception:
+        return None
+    res["_sig"] = list(map(str, sig))
+    try:
+        mp.write_text(json.dumps(res), encoding="utf-8")
+    except OSError:
+        pass
+    _METRICS_CACHE[job["id"]] = (sig, res)
+    return res
+
+
 def build_report(m):
     uh = m.get("user_highlights", {})
     markers = []
@@ -2443,8 +3239,20 @@ def build_report(m):
 
     heat = _heatmap_halves(job, m) if job else {"mode": "none", "halves": []}
     pheat = _team_heatmap_halves(job, m) if job else {"mode": "none", "halves": []}
+    qual = job_quality(job, m)
+    metr = job_metrics(job, m)
+    players = (job.get("players") or {}) if job else {}
+    run_rows = []
+    if metr:
+        for r in metr.get("top_distance", [])[:12]:
+            run_rows.append({"id": r["id"], "name": (players.get(r["id"]) or {}).get("user") or f"Track #{r['id']}",
+                             "team": {"home": m.get("home"), "away": m.get("away")}.get(r.get("team"), "—"),
+                             "distance_m": r["distance_m"], "top_kmh": r["top_kmh"], "sprints": r["sprints"],
+                             "minutes": round(r["duration_s"] / 60)})
 
     return {
+        "quality": qual, "metrics": metr, "run_rows": run_rows,
+        "calibrated": bool((m.get("calibration") or {}).get("H_img2pitch")),
         "mom_halves": mom_halves, "home_col": home_col, "away_col": away_col,
         "has_momentum": bool(mom_halves), "heat": heat, "pheat": pheat,
         "home_name": m.get("home") or "Heim", "away_name": m.get("away") or "Gast",
@@ -2475,6 +3283,7 @@ def match_report(mid):
     require(can_view(m))
     # Spieler nur, wenn der Trainer den Bericht freigegeben hat
     require(can_analyze() or m.get("show_report"))
+    audit("report_view", mid, f"{m.get('home')} vs {m.get('away')}", once_per=3600)
     return render_template("report.html", m=m, r=build_report(m))
 
 
@@ -2499,6 +3308,7 @@ def match_video(mid):
     if not m or not m.get("video"):
         abort(404)
     require(can_view(m))
+    audit("video_view", mid, f"{m.get('home')} vs {m.get('away')}", once_per=3600)
     return send_file(m["video"], conditional=True)
 
 
@@ -2570,6 +3380,7 @@ def match_clip(mid):
     mm, ss = int(t // 60), int(t % 60)
     teams = secure_filename(f"{m.get('home', 'Heim')}-{m.get('away', 'Gast')}")
     name = f"{teams}_{label}_{mm:02d}-{ss:02d}.mp4"
+    audit("clip_export", mid, f"{label} @ {mm:02d}:{ss:02d}")
     return send_file(str(out), as_attachment=True, download_name=name, conditional=False)
 
 
@@ -2608,9 +3419,17 @@ def match_calibrate(mid):
         res = calib_mod.build(ip, pp, float(pitch[0]), float(pitch[1]))
     except Exception as e:
         return jsonify(error=str(e)), 400
+    def _num(k, d):
+        try:
+            v = float(data.get(k, d))
+            return v if v > 0 else d
+        except (TypeError, ValueError):
+            return d
     m["calibration"] = {"image_points": ip, "pitch_points": pp, "pitch": [pitch[0], pitch[1]],
                         "H_img2pitch": res["H_img2pitch"], "H_pitch2img": res["H_pitch2img"],
-                        "error_m": res["error_m"], "ref_t": round(ref_t, 3)}
+                        "error_m": res["error_m"], "ref_t": round(ref_t, 3),
+                        "box_depth": _num("box_depth", 16.5), "box_width": _num("box_width", 40.32),
+                        "pen_dist": _num("pen_dist", 11.0)}
     save_match_meta(m)
     return jsonify(ok=True, error_m=res["error_m"], H_pitch2img=res["H_pitch2img"])
 
@@ -3285,14 +4104,19 @@ def match_analyze(mid):
         "fps": m["fps"], "total": m["total"], "width": m["width"], "height": m["height"],
         "players_per_team": m["players_per_team"],
         "model": pr["model"], "imgsz": pr["imgsz"], "fps_step": pr["fps_step"], "preset": quality,
+        "tracker": pr.get("tracker", "bytetrack"), "track_buffer": pr.get("track_buffer", 2.0),
+        "ball_crop": bool(pr.get("ball_crop")), "ball_model": pr.get("ball_model") or "",
         "gpu_id": 0, "gpu_id2": min(1, NUM_GPUS - 1), "top": int(request.form.get("top", 12)),
         "split": split, "has_ht": has_ht, "marks": marks,
         "owner": m.get("owner", ""), "shared": m.get("shared", []),
         "shared_groups": m.get("shared_groups", []), "started_by": cur(),
         "status": "queued", "stage": "In Warteschlange", "progress": 0.0,
         "highlights": [], "ball_pct": None, "error": None, "created": time.time(),
+        "post": {}, "players": {},
     }
-    jobq.put(jobs[jid])
+    save_job_meta(jobs[jid], "queued")
+    enqueue(jobs[jid])
+    audit("analyse_start", jid, f"{m.get('home')} vs {m.get('away')} · {quality}")
     return redirect(url_for("job_page", jid=jid))
 
 
@@ -3309,9 +4133,12 @@ def match_share(mid):
         controllable = set(coaches_in_verein(vv)) | set(players_in_verein(vv))
     else:
         controllable = set(players_of(cur())) | set(coaches_in_verein(vv))
-    picked = set(request.form.getlist("shared")) & controllable
+    _users = load_users()
+    picked = {u for u in set(request.form.getlist("shared")) & controllable
+              if is_staff_user(u, _users) or has_consent(u, _users)}
     existing = set(m.get("shared") or [])
     m["shared"] = sorted((existing - controllable) | picked)
+    audit("share_change", mid, f"{len(picked)} Personen, {len(request.form.getlist('groups'))} Gruppen")
     # Gruppen-Freigaben (gid): nur Gruppen im Verein des Spiels, die der Nutzer freigeben darf
     controllable_gids = {gid for gid, grp in my_groups().items() if grp.get("verein") == vv}
     picked_gids = set(request.form.getlist("groups")) & controllable_gids
@@ -3329,24 +4156,39 @@ def match_delete(mid):
     if not m:
         return redirect(url_for("index"))
     require(is_admin() or cur() == m.get("owner") or (is_manager() and same_verein(m)))
+    audit("match_delete", mid, f"{m.get('home')} vs {m.get('away')}")
     delete_match(m)
     return redirect(url_for("index"))
 
 
 # ── Analyse-Ergebnis / Steuerung ─────────────────────────────────────────────
+def can_open_job(job):
+    """Sehen darf, wer das Spiel sehen darf — Spieler zusätzlich nur, wenn der
+    Trainer die Analysen für Spieler freigegeben hat (gilt für Seite UND APIs)."""
+    if not can_view(job):
+        return False
+    mm = matches.get(job.get("match_id"))
+    return can_analyze() or bool(mm and mm.get("show_analyses"))
+
+
 @app.route("/job/<jid>")
 def job_page(jid):
     job = jobs.get(jid)
     if not job:
         abort(404)
-    require(can_view(job))
+    require(can_open_job(job))
     mm = matches.get(job.get("match_id"))
-    # Spieler dürfen die Analyse nur öffnen, wenn der Trainer die Analysen freigegeben hat
-    require(can_analyze() or (mm and mm.get("show_analyses")))
     can_rc = is_admin() or cur() == job.get("owner") or cur() == job.get("started_by")
+    audit("analyse_view", jid, f"{mm.get('home', '?')} vs {mm.get('away', '?')}" if mm else "", once_per=3600)
+    # Spieler, die Tracks zugeordnet werden dürfen: Spieler im Verein des Spiels MIT Einwilligung
+    users = load_users()
+    assignable = []
+    if mm and can_manage(mm):
+        assignable = [u for u in players_in_verein(mm.get("verein")) if has_consent(u, users)]
     return render_template("job.html", job=job, match=mm,
                            hl_types=sport_cfg(sport_of_match(mm))["hl"], can_recompute=can_rc,
-                           can_manage=(can_manage(mm) if mm else False))
+                           can_manage=(can_manage(mm) if mm else False), assignable=assignable,
+                           is_admin=is_admin(), me=cur())
 
 
 @app.route("/api/job/<jid>")
@@ -3354,7 +4196,7 @@ def api_job(jid):
     job = jobs.get(jid)
     if not job:
         abort(404)
-    require(can_view(job))
+    require(can_open_job(job))
     keys = ("id", "status", "stage", "progress", "highlights", "error", "filename")
     threads = [{"label": job.get("_label", {}).get(s, s),
                 "pct": round(job.get("_prog", {}).get(s, 0.0), 1),
@@ -3384,6 +4226,8 @@ def api_job(jid):
                     "actions": job.get("actions", []), "action_counts": job.get("action_counts", {}),
                     "team_counts": job.get("team_counts", {}), "team_mode": job.get("team_mode", ""),
                     "team_colors": _match_colors(job),
+                    "post": job.get("post") or {}, "quality": job_quality(job, mm),
+                    "players": job.get("players") or {},
                     "queue_pos": queue_position(job), "preview": job.get("preview", [])})
 
 
@@ -3392,7 +4236,7 @@ def api_tracks(jid):
     job = jobs.get(jid)
     if not job:
         abort(404)
-    require(can_view(job))
+    require(can_open_job(job))
     stem = str(Path(job["video"]).with_suffix(""))
     files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
              if job.get("split") and job.get("has_ht") else [stem + "_analysis.jsonl"])
@@ -3410,7 +4254,8 @@ def api_tracks(jid):
     frames.sort(key=lambda x: x["t"])
     step = max(1, len(frames) // 4000)
     return jsonify({"width": job["width"], "height": job["height"], "frames": frames[::step],
-                    "teams": job.get("teams", {}), "team_colors": _match_colors(job)})
+                    "teams": job.get("teams", {}), "team_colors": _match_colors(job),
+                    "players": job.get("players") or {}})
 
 
 @app.route("/video/<jid>")
@@ -3418,7 +4263,10 @@ def video(jid):
     job = jobs.get(jid)
     if not job:
         abort(404)
-    require(can_view(job))
+    require(can_open_job(job))
+    if not Path(job["video"]).exists():
+        abort(404)
+    audit("video_view", job.get("match_id") or jid, "Analyse-Video", once_per=3600)
     return send_file(job["video"], conditional=True)
 
 
@@ -3447,16 +4295,22 @@ def job_delete(jid):
         return redirect(url_for("index"))
     require(is_admin() or cur() == job.get("owner") or cur() == job.get("started_by"))
     mid = job.get("match_id")
+    if job.get("status") in ("queued", "running", "paused"):
+        cancel_job(job)
+        time.sleep(0.5)
     jobs.pop(jid, None)
+    _METRICS_CACHE.pop(jid, None)
+    audit("analyse_delete", jid)
     delete_prefix(jid)
     return redirect(url_for("match_page", mid=mid) if mid in matches else url_for("index"))
 
 
 def _recompute_cpu(job):
-    """Nur den CPU-Teil neu rechnen: Highlights (events) + Pässe/Schüsse (actions).
-    Nutzt die vorhandene Tracking-JSONL, keine GPU."""
+    """Nur den CPU-Teil neu rechnen: Stitching/Ball (post), Highlights (events),
+    Pässe/Schüsse (actions), Teams. Nutzt die vorhandene Tracking-JSONL, keine GPU."""
     stem = str(Path(job["video"]).with_suffix(""))
     if job.get("split") and job.get("has_ht"):
+        job["post"] = _merge_post([_run_post(job, stem + "_h1"), _run_post(job, stem + "_h2")])
         hls, acts, counts = [], [], {}
         for h in (1, 2):
             d = _run_events(stem + f"_h{h}", job.get("top", 12))
@@ -3485,6 +4339,7 @@ def _recompute_cpu(job):
             tmode = tr.get("mode", tmode)
         job["teams"], job["team_counts"], job["team_mode"] = tmap, tcounts, tmode
     else:
+        job["post"] = _merge_post([_run_post(job, stem)])
         d = _run_events(stem, job.get("top", 12))
         job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
         a = _run_actions(stem)
@@ -3492,6 +4347,7 @@ def _recompute_cpu(job):
         tr = _run_teams(stem, _match_colors(job))
         job["teams"], job["team_counts"], job["team_mode"] = (
             tr.get("tracks", {}), tr.get("counts", {}), tr.get("mode", "leer"))
+    _METRICS_CACHE.pop(job["id"], None)
 
 
 @app.route("/job/<jid>/recompute", methods=["POST"])
@@ -3510,6 +4366,367 @@ def job_recompute(jid):
     except Exception as e:
         return jsonify(error=str(e)), 500
     return jsonify(ok=True)
+
+
+# ── Spieler <-> Track (Namen an verfolgte Spieler hängen) ────────────────────
+def _players_file(job):
+    return str(Path(job["video"]).with_suffix("")) + "_players.json"
+
+
+def _save_players(job):
+    try:
+        Path(_players_file(job)).write_text(json.dumps(job.get("players") or {}, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+
+@app.route("/job/<jid>/players", methods=["GET", "POST"])
+def job_players(jid):
+    """GET: Zuordnung Track-ID -> Spieler. POST: setzen/entfernen (nur Trainer/Verwalter,
+    nur Spieler des eigenen Vereins mit Einwilligung — Gastspieler bleiben anonym)."""
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    mm = matches.get(job.get("match_id"))
+    if not mm:
+        abort(404)
+    if request.method == "GET":
+        require(can_open_job(job))
+        return jsonify(players=job.get("players") or {})
+    require(can_manage(mm))
+    tid = str(request.form.get("track", "")).strip()
+    if not re.fullmatch(r"-?\d+", tid):
+        abort(400)
+    user = (request.form.get("user") or "").strip()
+    pl = job.setdefault("players", {})
+    if not user:
+        pl.pop(tid, None)
+    else:
+        users = load_users()
+        rec = users.get(user)
+        if not rec or rec.get("verein") != mm.get("verein") or not _rec_has(rec, "spieler"):
+            abort(400, "Nur Spieler des eigenen Vereins.")
+        if not has_consent(user, users):
+            abort(403, "Keine Einwilligung — Zuordnung nicht erlaubt.")
+        # ein Spieler kann in einer Analyse mehrere Tracks haben (Fragmente), ein Track nur einen Spieler
+        pl[tid] = {"user": user, "by": cur(), "ts": round(time.time())}
+        audit("player_assign", jid, f"Track {tid} -> {user}")
+    _save_players(job)
+    _METRICS_CACHE.pop(jid, None)
+    return jsonify(ok=True, players=pl)
+
+
+@app.route("/api/scenes/<jid>")
+def api_scenes(jid):
+    """„Meine Szenen": Ballbesitz-Abschnitte + Aktionen der Tracks eines Spielers.
+    Spieler sehen nur sich selbst; Trainer/Verwalter jeden zugeordneten Spieler."""
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    require(can_open_job(job))
+    mm = matches.get(job.get("match_id")) or {}
+    who = (request.args.get("user") or cur()).strip()
+    if who != cur() and not can_manage(mm):
+        abort(403)
+    tids = {int(t) for t, r in (job.get("players") or {}).items() if r.get("user") == who}
+    if not tids:
+        return jsonify(user=who, tracks=[], scenes=[], actions=[], stats={})
+    stem, files = _analysis_files(job)
+    frames, w = [], float(job.get("width") or 1920)
+    for fp in files:
+        try:
+            meta, fr = actions_mod.load(fp)
+            frames += fr
+        except Exception:
+            continue
+    frames.sort(key=lambda x: x.get("t", 0))
+    segs = [sg for sg in actions_mod.possession_segments(frames, w)
+            if sg["owner"] in tids and (sg["t1"] - sg["t0"] >= 0.4 or sg["n"] >= 3)]
+    # dicht aufeinanderfolgende Besitzabschnitte zu Szenen verschmelzen
+    scenes = []
+    for sg in segs:
+        if scenes and sg["t0"] - scenes[-1]["t1"] <= 4.0:
+            scenes[-1]["t1"] = sg["t1"]
+            scenes[-1]["n"] += 1
+        else:
+            scenes.append({"t0": round(sg["t0"], 1), "t1": round(sg["t1"], 1), "n": 1})
+    acts = [a for a in (job.get("actions") or []) if a.get("from") in tids or a.get("to") in tids]
+    # Sichtbarkeitsminuten + (falls Metern) Laufleistung
+    seen = {}
+    for fr in frames:
+        for pp in fr.get("p") or []:
+            if int(pp[0]) in tids:
+                seen[int(pp[0])] = seen.get(int(pp[0]), 0) + 1
+    dt = ((frames[-1]["t"] - frames[0]["t"]) / max(1, len(frames) - 1)) if len(frames) > 1 else 0
+    stats = {"minuten_im_bild": round(sum(seen.values()) * dt / 60, 1), "ballkontakte": len(segs),
+             "paesse_gespielt": sum(1 for a in acts if a.get("from") in tids and "Pass" in a.get("type", "")),
+             "paesse_erhalten": sum(1 for a in acts if a.get("to") in tids and "Pass" in a.get("type", ""))}
+    metr = job_metrics(job, mm)
+    if metr:
+        mine = [metr["tracks"][str(t)] for t in tids if str(t) in metr.get("tracks", {})]
+        if mine:
+            stats["distanz_m"] = round(sum(x["distance_m"] for x in mine))
+            stats["top_kmh"] = max(x["top_kmh"] for x in mine)
+            stats["sprints"] = sum(x["sprints"] for x in mine)
+    return jsonify(user=who, tracks=sorted(tids), scenes=scenes, actions=acts, stats=stats)
+
+
+# ── Job-Steuerung (Betrieb) ───────────────────────────────────────────────────
+def _can_control(job):
+    return is_admin() or cur() == job.get("owner") or cur() == job.get("started_by") \
+        or (is_manager() and same_verein(matches.get(job.get("match_id")) or {}))
+
+
+@app.route("/job/<jid>/cancel", methods=["POST"])
+def job_cancel(jid):
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    require(_can_control(job))
+    ok = cancel_job(job)
+    audit("analyse_cancel", jid)
+    return jsonify(ok=ok, status=job.get("status"))
+
+
+@app.route("/job/<jid>/restart", methods=["POST"])
+def job_restart(jid):
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    require(_can_control(job))
+    if job.get("status") not in ("interrupted", "error", "cancelled"):
+        return jsonify(error="Nur unterbrochene, fehlgeschlagene oder abgebrochene Analysen."), 400
+    if not Path(job["video"]).exists():
+        return jsonify(error="Das Video dieser Analyse ist nicht mehr vorhanden."), 400
+    restart_job(job)
+    audit("analyse_restart", jid)
+    return jsonify(ok=True)
+
+
+@app.route("/job/<jid>/prioritize", methods=["POST"])
+def job_prioritize(jid):
+    """Admin: wartenden Job an den Anfang der Warteschlange ziehen."""
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    require(is_admin())
+    if job.get("status") != "queued":
+        return jsonify(error="Nur wartende Analysen lassen sich vorziehen."), 400
+    enqueue(job, prio=-int(time.time()))     # je später vorgezogen, desto weiter vorn
+    audit("analyse_prioritize", jid)
+    return jsonify(ok=True)
+
+
+@app.route("/job/<jid>/log")
+def job_log_view(jid):
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    require(_can_control(job))
+    p = Path(job_log_path(job))
+    txt = p.read_text(encoding="utf-8")[-200000:] if p.exists() else "(kein Log vorhanden)"
+    return app.response_class(txt, mimetype="text/plain; charset=utf-8")
+
+
+def _job_row(j):
+    mm = matches.get(j.get("match_id")) or {}
+    return {"jid": j["id"], "mid": j.get("match_id"), "match": f"{mm.get('home', '?')} vs {mm.get('away', '?')}",
+            "label": job_label(j), "by": j.get("started_by", ""), "status": j.get("status"),
+            "stage": j.get("stage", ""), "progress": round(j.get("progress", 0)),
+            "queue": queue_position(j), "created": j.get("created", 0), "error": j.get("error"),
+            "verein": verein_name(mm.get("verein")) if mm else "",
+            "post": j.get("post") or {}}
+
+
+@app.route("/admin/jobs")
+def admin_jobs():
+    """Alle Analysen quer über alle Spiele (Admin global, Manager im Verein)."""
+    rows = []
+    for j in jobs.values():
+        mm = matches.get(j.get("match_id")) or {}
+        if not is_admin() and not (is_manager() and same_verein(mm)):
+            continue
+        rows.append(_job_row(j))
+    order = {"running": 0, "paused": 0, "queued": 1, "interrupted": 2, "error": 3, "cancelled": 4, "done": 5}
+    rows.sort(key=lambda r: (order.get(r["status"], 9), -(r["created"] or 0)))
+    return jsonify(rows=rows[:300], slots={"total": TOTAL_SLOTS, "free": sum(_gpu_cap.values())})
+
+
+# ── Speicher + Aufräumen (Löschkonzept) ───────────────────────────────────────
+def _size(paths):
+    tot = 0
+    for p in paths:
+        try:
+            tot += p.stat().st_size
+        except OSError:
+            pass
+    return tot
+
+
+def match_storage(m):
+    """Belegung je Spiel: Video + Analysen (Hardlinks zählen einmal über inode)."""
+    seen, tot, video = set(), 0, 0
+    for p in DATA.glob(m["id"] + "_*"):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        if st.st_ino in seen:
+            continue
+        seen.add(st.st_ino)
+        tot += st.st_size
+        if p.suffix.lower() in _VIDEO_EXT:
+            video += st.st_size
+    for j in match_analyses(m["id"]):
+        for p in DATA.glob(j["id"] + "_*"):
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if st.st_ino in seen:
+                continue
+            seen.add(st.st_ino)
+            tot += st.st_size
+    return tot, video
+
+
+def match_age_days(m):
+    """Alter in Tagen ab Spieldatum (sonst Anlagedatum)."""
+    d = m.get("date")
+    try:
+        if d:
+            return (datetime.date.today() - datetime.date.fromisoformat(d)).days
+    except ValueError:
+        pass
+    return int((time.time() - (m.get("created") or time.time())) / 86400)
+
+
+def delete_match_video(m, reason="Aufbewahrungsfrist"):
+    """Video eines Spiels (+ Analyse-Hardlinks + Roh-JSONL) löschen; Marker, Skizzen,
+    Ergebnisse und Heatmap-Daten bleiben. Das Spiel bleibt sichtbar, nur ohne Video."""
+    n = 0
+    for p in list(DATA.glob(m["id"] + "_*")):
+        if p.suffix.lower() in _VIDEO_EXT:
+            try:
+                p.unlink()
+                n += 1
+            except OSError:
+                pass
+    for j in match_analyses(m["id"]):
+        for p in list(DATA.glob(j["id"] + "_*")):
+            if p.suffix.lower() in _VIDEO_EXT or p.name.endswith("_raw.jsonl"):
+                try:
+                    p.unlink()
+                    n += 1
+                except OSError:
+                    pass
+        j["video_deleted"] = True
+    m["video"] = None
+    m["video_deleted"] = {"when": datetime.date.today().isoformat(), "reason": reason}
+    save_match_meta(m)
+    audit("video_retention_delete", m["id"], f"{m.get('home')} vs {m.get('away')} · {reason}", user="system")
+    return n
+
+
+def housekeeping():
+    """Täglich: Videos nach Frist löschen, Protokoll kürzen, Clips aufräumen."""
+    st = load_settings()
+    days = int(st.get("retention_video_days") or 0)
+    done = 0
+    if days > 0:
+        for m in list(matches.values()):
+            if m.get("video") and match_age_days(m) > days:
+                delete_match_video(m)
+                done += 1
+    prune_audit(int(st.get("audit_retention_days") or 180))
+    _cleanup_clips(int(st.get("retention_clip_hours") or 1) * 3600)
+    return done
+
+
+def _housekeeping_loop():
+    time.sleep(120)
+    while True:
+        try:
+            housekeeping()
+        except Exception as e:
+            print(f"[housekeeping] {e}")
+        time.sleep(6 * 3600)
+
+
+threading.Thread(target=_housekeeping_loop, daemon=True).start()
+
+
+@app.route("/admin/storage")
+def admin_storage():
+    require(is_admin())
+    du = shutil.disk_usage(str(DATA))
+    st = load_settings()
+    days = int(st.get("retention_video_days") or 0)
+    rows = []
+    for m in matches.values():
+        tot, vid = match_storage(m)
+        age = match_age_days(m)
+        rows.append({"mid": m["id"], "match": f"{m.get('home', '?')} vs {m.get('away', '?')}",
+                     "date": m.get("date") or "", "age": age, "total": tot, "video": vid,
+                     "has_video": bool(m.get("video")), "deleted": m.get("video_deleted"),
+                     "due_in": (days - age) if (days and m.get("video")) else None})
+    rows.sort(key=lambda r: -r["total"])
+    other = _size(p for p in DATA.iterdir() if p.is_file() and "_" in p.name
+                  and p.name.split("_", 1)[0] not in matches and p.name.split("_", 1)[0] not in jobs)
+    return jsonify(disk={"total": du.total, "used": du.used, "free": du.free},
+                   matches=rows, other=other, retention_days=days)
+
+
+@app.route("/admin/cleanup", methods=["POST"])
+def admin_cleanup():
+    """Jetzt aufräumen (Frist anwenden) oder ein bestimmtes Video löschen."""
+    require(is_admin())
+    mid = request.form.get("mid")
+    if mid:
+        m = matches.get(mid)
+        if not m or not m.get("video"):
+            abort(404)
+        n = delete_match_video(m, reason=f"manuell durch {cur()}")
+        return jsonify(ok=True, deleted=n)
+    n = housekeeping()
+    return jsonify(ok=True, videos=n)
+
+
+@app.route("/admin/quality")
+def admin_quality():
+    """Trefferquote der Automatik über alle Spiele mit genug Trainer-Markern."""
+    require(is_admin())
+    rows, per = [], {}
+    for j in jobs.values():
+        mm = matches.get(j.get("match_id"))
+        q = job_quality(j, mm)
+        if not q or not q.get("enough"):
+            continue
+        rows.append({"jid": j["id"], "mid": mm["id"], "match": f"{mm.get('home', '?')} vs {mm.get('away', '?')}",
+                     "analysis": job_label(j), "preset": j.get("preset", ""),
+                     "n_scenes": q["n_scenes"], "scenes_hit": q["scenes_hit"], "recall": q["recall"],
+                     "n_highlights": q["n_highlights"], "highlights_hit": q["highlights_hit"],
+                     "precision": q["precision"], "f1": q["f1"],
+                     "shot_recall": q["shots"]["recall"], "shot_precision": q["shots"]["precision"]})
+        per.setdefault(j.get("preset") or "—", []).append(q)
+    rows.sort(key=lambda r: r["match"])
+    by_preset = []
+    for k, lst in per.items():
+        a = quality_mod.aggregate(lst)
+        if a:
+            by_preset.append({"preset": PRESET_LABELS.get(k, k), **a})
+    return jsonify(rows=rows, by_preset=by_preset)
+
+
+@app.route("/admin/audit")
+def admin_audit():
+    require(is_admin() or is_manager())
+    rows = read_audit(limit=int(request.args.get("limit", 300)), user=request.args.get("user", ""),
+                      action=request.args.get("action", ""), target=request.args.get("target", ""))
+    if not is_admin():                      # Manager: nur Nutzer des eigenen Vereins
+        mine = set(manageable_users()) | {cur()}
+        rows = [r for r in rows if r.get("user") in mine]
+    return jsonify(rows=rows)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Datenschutz — {{ sport_name }}analyse</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/branding.css">
+<style>.privacy h2{color:var(--text);font-size:1.3rem;margin:.2rem 0 .8rem}.privacy p{margin:.6rem 0;line-height:1.6}</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}{{ sport_icon }} {{ sport_name }}<b>analyse</b></div>
+  <div class="right">{% if logged %}{% include "_nav.html" %}{% else %}<a href="/login">Anmelden</a>{% endif %}</div>
+</div>
+<div class="wrap" style="max-width:760px">
+  <div class="box privacy">{{ text|safe }}</div>
+  {% if logged %}
+  <p class="hint">Deine gespeicherten Daten als Datei: <a href="/me/export">Auskunft herunterladen (JSON)</a></p>
+  {% endif %}
+</div>
+</body>
+</html>

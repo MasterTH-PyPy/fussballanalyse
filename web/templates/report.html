@@ -207,6 +207,49 @@
     </div>
   </div>
 
+  <!-- Laufleistung (nur mit Feldkalibrierung) -->
+  <div class="box">
+    <strong>Laufleistung &amp; Tempo</strong>
+    {% if r.metrics and r.metrics.teams %}
+    <div class="tiles" style="margin-top:.5rem">
+      {% for key, name in [('home', r.home_name), ('away', r.away_name)] %}{% set tm = r.metrics.teams.get(key) %}{% if tm %}
+      <div class="tile"><div class="n" style="color:{{ r.home_col if key=='home' else r.away_col }}">{{ (tm.distance_m / 1000)|round(1) }} km</div><div>{{ name }} · gesamt<br><span class="hint">{{ tm.km_per_hour }} km je Stunde Tracking</span></div></div>
+      <div class="tile"><div class="n" style="color:{{ r.home_col if key=='home' else r.away_col }}">{{ tm.sprints }}</div><div>Sprints · {{ name }}<br><span class="hint">max {{ tm.top_kmh }} km/h</span></div></div>
+      {% endif %}{% endfor %}
+    </div>
+    {% if r.run_rows %}
+    <table style="margin-top:.4rem">
+      <tr><th>Spieler / Track</th><th>Team</th><th style="text-align:right">Minuten</th><th style="text-align:right">Distanz</th><th style="text-align:right">Top</th><th style="text-align:right">Sprints</th></tr>
+      {% for x in r.run_rows %}
+      <tr><td>{{ x.name }}</td><td class="hint">{{ x.team }}</td><td style="text-align:right">{{ x.minutes }}</td><td style="text-align:right">{{ x.distance_m }} m</td><td style="text-align:right">{{ x.top_kmh }} km/h</td><td style="text-align:right">{{ x.sprints }}</td></tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+    <p class="legend">Aus Feldkalibrierung + Kamera-Ausgleich: Pixel → Meter. Nur Tracks ab 20 s; ein Spieler kann aus mehreren
+      Tracks bestehen (Namen erscheinen, wenn der Trainer Tracks zugeordnet hat). Sprint = ≥ 1 s über 20 km/h. Grobe
+      Orientierung, keine GPS-Genauigkeit.</p>
+    {% elif r.calibrated %}
+    <p class="hint">Erscheint nach Analyse, Kamera-Ausgleich und Teamfarben (für die Team-Summen).</p>
+    {% else %}
+    <p class="hint">Dafür das Spiel kalibrieren („Feld kalibrieren" auf der Spielseite) — dann gibt es Distanzen, Tempo
+      und Sprints in echten Metern.</p>
+    {% endif %}
+  </div>
+
+  <!-- Trefferquote der Automatik -->
+  {% if r.quality and r.quality.n_scenes %}
+  <div class="box">
+    <strong>Wie gut lag die Automatik?</strong>
+    <div class="tiles" style="margin-top:.5rem">
+      <div class="tile"><div class="n" style="color:#22c55e">{{ r.quality.recall if r.quality.recall is not none else '—' }} %</div><div>markierte Szenen gefunden<br><span class="hint">{{ r.quality.scenes_hit }} von {{ r.quality.n_scenes }}</span></div></div>
+      <div class="tile"><div class="n" style="color:#3b82f6">{{ r.quality.precision if r.quality.precision is not none else '—' }} %</div><div>Kandidaten treffend<br><span class="hint">{{ r.quality.highlights_hit }} von {{ r.quality.n_highlights }}</span></div></div>
+      {% if r.quality.goals.n %}<div class="tile"><div class="n" style="color:#f59e0b">{{ r.quality.goals.hit }}/{{ r.quality.goals.n }}</div><div>Tore gefunden</div></div>{% endif %}
+      {% if r.quality.shots.n_scenes %}<div class="tile"><div class="n" style="color:#a78bfa">{{ r.quality.shots.recall if r.quality.shots.recall is not none else '—' }} %</div><div>Schüsse erkannt<br><span class="hint">{{ r.quality.shots.n_auto }} erkannt / {{ r.quality.shots.n_scenes }} markiert</span></div></div>{% endif %}
+    </div>
+    <p class="legend">Die gesetzten Marker sind der Maßstab (±{{ r.quality.tol_sec|int }} s). {% if not r.quality.enough %}Für eine belastbare Aussage mindestens 3 Szenen markieren.{% endif %}</p>
+  </div>
+  {% endif %}
+
   <!-- Volle Marker-Zählung -->
   <div class="box">
     <strong>Gesetzte Marker ({{ r.n_markers }})</strong>

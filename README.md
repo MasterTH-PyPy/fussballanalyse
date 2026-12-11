@@ -149,7 +149,23 @@ Schreibt die Analyse nach `spiel_analysis.jsonl` (Spieler + Ball pro Frame):
 python tracker_core.py --video spiel.mp4 --progress --no-preview
 ```
 
-**5. Highlights herausfiltern** (CPU, Sekunden, ohne GPU — beliebig wiederholbar):
+**5. Nachlauf: Tracks zusammenführen + Ballspur bereinigen** (CPU, Sekunden):
+
+```bash
+python postprocess.py spiel_analysis.jsonl
+```
+
+ByteTrack/BoT-SORT vergeben bei jeder Verdeckung eine neue ID — ein Spieler
+zerfällt pro Spiel in dutzende Fragmente (7.000+ IDs sind normal). `stitch.py`
+klebt Fragmente zusammen, wenn das zweite dort beginnt, wo das erste (mit seiner
+Bewegung fortgeschrieben) aufgehört hat, die Zeitlücke klein ist und die
+Trikotfarben passen; mehrdeutige Fälle (Zweikampf, Überkreuzen) bleiben bewusst
+getrennt. `ball.py` entfernt Ball-Ausreißer (Stutzen, Schilder) und interpoliert
+kurze Lücken (Flag `bi`, zählt nicht in die Erkennungsrate). Der Tracker-Rohstand
+bleibt als `*_analysis_raw.jsonl` erhalten; jeder weitere Lauf setzt darauf auf.
+Die Web-App macht das automatisch nach jedem Tracking und bei „Neu auswerten".
+
+**5b. Highlights herausfiltern** (CPU, Sekunden, ohne GPU — beliebig wiederholbar):
 
 ```bash
 python events.py spiel_analysis.jsonl --top 12 --clip-pad 4
@@ -172,6 +188,59 @@ Ergebnis: `spiel_analysis_actions.txt`/`.json` mit erkannten Pässen
 Ballerkennung, kennt (noch) keine Teamzuordnung — Gegner-Ballgewinne zählen
 wie Pässe, Schüsse sind eine Heuristik. Als grobe Orientierung gedacht, nicht
 als exakte Statistik. Schwellen per `--poss-radius` / `--shot-speed` anpassbar.
+
+### Ball besser finden
+
+Drei Stufen, von billig nach aufwendig:
+
+1. **Zoom-Pass** (`--ball-crop`, in den Qualitätsstufen „normal/gründlich" an):
+   Findet das Hauptmodell keinen Ball, wird der Ausschnitt um die letzte bekannte
+   Ballposition hochskaliert noch einmal durch das Modell geschickt — ein
+   20-Pixel-Ball wird zu 40–60 Pixeln. Kostet eine zweite Inferenz nur in Frames
+   ohne Ball, gibt nach `--ball-lost-max-sec` (4 s) auf.
+2. **Nachlauf** (`ball.py`, automatisch): Ausreißer raus, Lücken bis 1,2 s interpoliert.
+3. **Eigenes Ball-Modell**: Im Web unter „Ball-Labeling" Frames bewerten (Ball
+   anklicken / „nicht im Bild"), dann
+
+   ```bash
+   python train_ball.py data --model yolo26s.pt --epochs 60 --device xpu
+   ```
+
+   baut aus allen gelabelten Spielen ein Datenset (`export_balldata.py`) und
+   trainiert. Das Ergebnis (`…/runs/ball/weights/best.pt`) im Admin unter
+   „Qualitätsstufen → Ball-Modell" eintragen; `tracker_core` nutzt es als zweiten
+   Pass nur für den Ball (`--ball-model`).
+
+### Tracking stabiler machen
+
+* `--track-buffer-sec` (Standard 2,0; je Qualitätsstufe im Admin einstellbar):
+  wie lange ein verlorener Track seine ID behält — in Sekunden, unabhängig von
+  fps und `--fps-step`. Länger = weniger ID-Wechsel bei Verdeckung.
+* `--tracker botsort`: bei Verdeckungen stabiler als ByteTrack, etwas langsamer.
+* Den Rest erledigt `stitch.py` nachträglich (siehe oben). Auf der Analyseseite
+  steht, wie viele Fragmente zu wie vielen Tracks wurden.
+
+### Laufleistung in Metern
+
+Mit Feldkalibrierung (Spielseite → „Feld kalibrieren", jetzt auch mit
+Strafraum-Ecken und Elfmeterpunkt als Referenzpunkte) und Kamera-Ausgleich
+rechnet `metrics.py` Pixel in Meter um: Distanz, Durchschnitts-/Spitzentempo,
+Sprints (≥ 1 s über 20 km/h) je Track und Team — im Technischen Bericht und bei
+„Meine Szenen". Positionen werden vorher geglättet, Punkte außerhalb des Feldes
+ignoriert. Grobe Orientierung, keine GPS-Genauigkeit.
+
+```bash
+python metrics.py spiel_analysis.jsonl spiel_motion.json spiel_match.json
+```
+
+### Trefferquote messen (statt nach Gefühl zu tunen)
+
+Die von Trainern gesetzten Marker sind die Ground Truth. `quality.py` misst je
+Analyse, wie viele markierte Szenen ein automatischer Highlight-Kandidat trifft
+(Recall) und wie viele Kandidaten eine Szene treffen (Precision), dazu Schüsse
+und Tore. Sichtbar auf der Analyseseite (Reiter Highlights), im Bericht und als
+Übersicht je Qualitätsstufe im Admin (Einstellungen → Trefferquote). Erst damit
+sieht man, ob eine Schwellen- oder Modelländerung etwas bringt.
 
 ### Kamerabewegung ausgleichen — schwenkende Kamera
 
@@ -288,6 +357,48 @@ GPU-Scheduler-State ist prozessweit, mehrere Worker würden ihn zerreißen). Fü
 Zugriff von außen gehört **HTTPS davor** (z. B. Nginx Proxy Manager / Reverse-Proxy
 auf `:8000`); den Container nicht ungeschützt ins Internet stellen.
 
+### Spieler ↔ Track („Meine Szenen")
+
+Auf der Analyseseite: Tracking-Overlay einschalten, „Spieler zuordnen"
+anhaken, auf einen Spieler klicken und den Namen wählen (nur Spieler des
+eigenen Vereins mit erteilter Einwilligung — Gastspieler bleiben anonym). Der
+Name erscheint im Overlay, bei Pässen und in der Laufleistung; der Spieler sieht
+im Reiter „Meine Szenen" seine Ballkontakte, Pässe und Schüsse mit Clip-Download.
+Durch das Stitching sind Tracks lang genug, dass eine Zuordnung über weite
+Teile des Spiels hält; ein Spieler kann trotzdem mehrere Tracks haben.
+
+### Betrieb
+
+* **Admin → Analysen:** alle Jobs quer über alle Spiele — abbrechen, vorziehen,
+  nach Server-Neustart unterbrochene oder fehlgeschlagene neu starten.
+* **Job-Log** je Analyse (`<jid>_…_job.log`, Link auf der Analyseseite) mit der
+  kompletten Tracker-Ausgabe — für fehlgeschlagene Läufe.
+* **Benachrichtigung:** SMTP im Admin eintragen, E-Mail am Nutzerkonto hinterlegen
+  → Mail bei „fertig" / „fehlgeschlagen".
+* **Speicher:** Admin → Speicher zeigt Platte und Belegung je Spiel; Aufbewahrungs-
+  frist für Videos (Einstellungen) löscht täglich automatisch — Marker, Skizzen,
+  Berichte und Heatmap-Daten bleiben, das Spiel bleibt sichtbar.
+
+### Datenschutz
+
+Technisch umgesetzt (das Organisatorische — Einwilligungen einholen, Verantwortlicher
+Verein, ggf. Auftragsverarbeitungsvertrag mit dem Betreiber — bleibt beim Verein):
+
+* **Einwilligung je Spieler** (Admin → Benutzer): ohne „erteilt" bekommt ein
+  Spielerkonto keine Spiele zu sehen (auch nicht über Gruppen) und kann keinem
+  Track zugeordnet werden. Widerruf entfernt Freigaben und Zuordnungen sofort.
+* **Löschkonzept:** Aufbewahrungsfrist für Videos; Clips werden nach kurzer Zeit
+  gelöscht; Konto löschen entfernt Marker, Skizzen, Freigaben, Zuordnungen und
+  anonymisiert Protokoll und Ball-Labels.
+* **Auskunft:** jeder Nutzer kann unter „Datenschutz" alle zu ihm gespeicherten
+  Daten als JSON laden; Admin/Manager je Nutzer in der Benutzerliste.
+* **Zugriffsprotokoll** (Admin → Protokoll): Anmeldungen, Video-/Berichtsaufrufe,
+  Clip-Exporte, Freigaben, Nutzerverwaltung — mit eigener Aufbewahrungsfrist.
+* **Härtung:** Session-Ablauf nach Inaktivität, Cookie-Flags (`COOKIE_SECURE=1`
+  hinter HTTPS), Login-Bremse nach Fehlversuchen, Mindestpasswortlänge 8.
+* **Datenschutzhinweise** unter `/datenschutz` (vom Login aus erreichbar), Text im
+  Admin anpassbar — Verein, Ansprechpartner und Fristen eintragen.
+
 ### Upgrade / Migration
 
 Datenschema wird versioniert (`data/meta.json`). Beim Start laufen nötige
@@ -309,4 +420,6 @@ rekonstruiert. Für alte Analysen ohne Pässe/Schüsse auf der Analyseseite einm
 - **Phase 1 — GPU-Kern (erledigt):** Detection + Tracking auf der B60 via OpenVINO, Benchmark, Timeline-Picker, einstellbares Spielformat.
 - **Phase 2 — Team-Klassifikation:** Heim/Gast/Torwart/Schiri per Embedding-Clustering statt HSV.
 - **Phase 3 — Event-Erkennung (erweitert):** `events.py` filtert Highlight-Kandidaten aus Ball + Spielerverteilung; `actions.py` leitet Pässe (Ballbesitzwechsel) und Schüsse (Balltrajektorie Richtung Tor) ab. Offen: Teamzuordnung (Trikot/Seite), echtes Aktionsmodell, Feldkalibrierung.
-- **Phase 4 — Web-Oberfläche (erweitert):** Flask + Docker, Upload → Analyse → Highlights/Aktionen im Browser, Rollen/Freigaben, Marker + Vollbild, technischer Bericht, GPU-Slot-Scheduler (mehrere Spiele parallel, Warteschlange am Spieltag). Offen: Team-Ansicht/Live-Streaming, Phase-2-Teamklassifikation.
+- **Phase 4 — Web-Oberfläche (erweitert):** Flask + Docker, Upload → Analyse → Highlights/Aktionen im Browser, Rollen/Freigaben, Marker + Vollbild, technischer Bericht, GPU-Slot-Scheduler (mehrere Spiele parallel, Warteschlange am Spieltag).
+- **Phase 5 — Stabilität & Messbarkeit (erledigt):** Track-Stitching, Ball-Zoom-Pass + Spurbereinigung, Laufleistung in Metern, Spieler↔Track, Trefferquote gegen Trainer-Marker, Job-Verwaltung/Log/Neustart, Aufbewahrung, Einwilligung/Protokoll/Auskunft.
+- Offen: gelernter Event-Klassifikator aus den Trainer-Markern, Pitch-Keypoint-Modell für Veo-Schwenks ohne Handkalibrierung, Trikotnummern-OCR (nur eigenes Team).
