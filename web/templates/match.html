@@ -176,7 +176,12 @@
            {% for j in analyses %}
            {% set qp = queue_position(j) %}
            <div class="row" style="justify-content:space-between;align-items:center;gap:.5rem;margin-top:.4rem">
+             {% if j.status == 'done' %}
+             <span style="flex:1 1 auto">{{ job_label(j) }} <span class="hint">· fertig</span></span>
+             <a href="/job/{{ j.id }}" class="openbtn">▶ Analyse öffnen</a>
+             {% else %}
              <a href="/job/{{ j.id }}" class="markchip" style="flex:1 1 auto">{{ job_label(j) }} — {% if qp %}Warteschlange #{{ qp }}{% else %}{{ j.stage }}{% if j.status=='running' %} ({{ '%.0f'|format(j.progress) }}%){% endif %}{% endif %}</a>
+             {% endif %}
              {% if can_edit or j.started_by == me %}<form method="post" action="/job/{{ j.id }}/delete" style="margin:0"
                   onsubmit="return confirm('Analyse löschen?')"><button class="del">löschen</button></form>{% endif %}
            </div>

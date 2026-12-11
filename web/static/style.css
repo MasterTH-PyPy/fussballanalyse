@@ -54,6 +54,9 @@ button:hover{background:var(--accent)} button:active{transform:translateY(1px)}
 button:disabled{opacity:.5;cursor:default}
 .del{background:transparent;color:#ff9a9a;border:1px solid #5a2a2a;padding:.32rem .6rem;font-weight:500}
 .del:hover{background:#3a1a1a}
+.openbtn{display:inline-flex;align-items:center;gap:.4rem;padding:.55rem 1rem;border-radius:9px;
+  background:var(--accent2);color:var(--btn-off-text);font-weight:700;text-decoration:none;white-space:nowrap}
+.openbtn:hover{background:var(--accent)}
 .seek button,.ctrl button,.pr button,.mk button{background:var(--surface2);color:var(--text);
   border:1px solid var(--border);font-weight:500;padding:.38rem .7rem;margin:.12rem}
 .seek button:hover,.ctrl button:hover,.pr button:hover,.mk button:hover{background:#262d36}
