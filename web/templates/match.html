@@ -308,7 +308,7 @@
     // Nur-Lese-Spielzeiten: Klick springt an die Marke
     document.querySelectorAll(".marks.ro .mk[data-seek]").forEach(el=>{
       const k=el.dataset.seek;
-      if(marks[k]!=null){ el.style.cursor="pointer"; el.onclick=()=>{ player.currentTime=marks[k]; player.play(); }; }
+      if(marks[k]!=null){ el.style.cursor="pointer"; el.onclick=()=>{ player.currentTime=marks[k]; }; }
     });
   }
 
@@ -384,7 +384,7 @@
   document.addEventListener("click",(e)=>{
     const li=e.target.closest("li[data-t]"); if(!li) return;
     if(e.target.closest("form")||e.target.closest("[data-del]")) return;
-    if(player){ player.currentTime=+li.dataset.t; player.play(); }
+    if(player){ player.currentTime=+li.dataset.t; }
   });
 
   // Freigabe-Spielerliste durchsuchbar (angehakte bleiben immer sichtbar)

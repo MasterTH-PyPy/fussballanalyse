@@ -49,6 +49,8 @@
           {% for g in groups %}<option value="{{ g.gid }}">{{ g.name }}</option>{% endfor %}
         </select>
       </label>
+      <label class="hint">Typ <select id="typ"></select></label>
+      <label class="hint">Markierer <select id="who"></select></label>
       <a class="btn" href="/" style="margin-left:auto">zurück</a>
     </div>
 
@@ -67,6 +69,14 @@
     <div id="stage">
       <video id="pvid" controls style="display:none"></video>
       <img id="pimg" alt="" style="display:none">
+    </div>
+    <div id="seekrow" style="display:none;justify-content:center;gap:.4rem;padding:.3rem 1rem;background:#0d1310">
+      <button type="button" data-d="-10">-10s</button>
+      <button type="button" data-d="-5">-5s</button>
+      <button type="button" data-d="-1">-1s</button>
+      <button type="button" data-d="1">+1s</button>
+      <button type="button" data-d="5">+5s</button>
+      <button type="button" data-d="10">+10s</button>
     </div>
     <button type="button" id="prev" class="arrow" title="Zurück (←)">‹</button>
     <button type="button" id="next" class="arrow" title="Weiter (→)">›</button>
@@ -90,8 +100,30 @@
 
   const listEl=document.getElementById("mlist"), emptyEl=document.getElementById("empty"),
         grpEl=document.getElementById("grp"), startB=document.getElementById("start"),
-        selInfo=document.getElementById("selinfo");
+        selInfo=document.getElementById("selinfo"),
+        typEl=document.getElementById("typ"), whoEl=document.getElementById("who");
   const chosen=new Set();
+
+  // Filter-Optionen aus den vorhandenen Daten aufbauen
+  function addOpt(sel,val,label){ const o=document.createElement("option"); o.value=val; o.textContent=label; sel.appendChild(o); }
+  (function fillFilters(){
+    const seenT={}, types=[]; let hasGoal=false, hasSketch=false;
+    const seenW={}, who=[];
+    ITEMS.forEach(it=>{
+      if(it.by && !seenW[it.by]){ seenW[it.by]=1; who.push(it.by); }
+      if(it.kind==="sketch"){ hasSketch=true; return; }
+      if(it.type==="linkes Tor"||it.type==="rechtes Tor"){ hasGoal=true; return; }
+      if(it.type && !seenT[it.type]){ seenT[it.type]=1; types.push(it.type); }
+    });
+    addOpt(typEl,"","Alles");
+    if(hasGoal) addOpt(typEl,"__tore","Tore");
+    types.forEach(t=>addOpt(typEl,t,t));
+    if(hasSketch) addOpt(typEl,"__sketch","Skizzen");
+    who.sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase()));
+    addOpt(whoEl,"","alle"); who.forEach(w=>addOpt(whoEl,w,w));
+  })();
+  typEl.addEventListener("change",updateSel);
+  whoEl.addEventListener("change",updateSel);
 
   function renderList(){
     const g=grpEl.value;
@@ -120,7 +152,15 @@
     startB.disabled = items.length===0;
   }
   function buildItems(){
-    const list=ITEMS.filter(it=>chosen.has(it.mid));
+    const ty=typEl.value, wh=whoEl.value;
+    const list=ITEMS.filter(it=>{
+      if(!chosen.has(it.mid)) return false;
+      if(wh && it.by!==wh) return false;
+      if(ty==="__sketch") return it.kind==="sketch";
+      if(ty==="__tore") return it.kind==="marker" && (it.type==="linkes Tor"||it.type==="rechtes Tor");
+      if(ty) return it.kind==="marker" && it.type===ty;
+      return true;   // Alles
+    });
     list.sort((a,b)=>{ const d=(a.date||"").localeCompare(b.date||""); if(d) return d;
       if(a.mid!==b.mid) return a.mid<b.mid?-1:1; return (a.t||0)-(b.t||0); });
     return list;
@@ -134,8 +174,12 @@
   // ---- Präsentation ----
   const showEl=document.getElementById("show"), vid=document.getElementById("pvid"),
         img=document.getElementById("pimg"), cap1=document.getElementById("cap1"),
-        cap2=document.getElementById("cap2"), ctr=document.getElementById("ctr");
+        cap2=document.getElementById("cap2"), ctr=document.getElementById("ctr"),
+        seekEl=document.getElementById("seekrow");
   let SHOW=[], idx=0, pendingT=null;
+
+  seekEl.querySelectorAll("button").forEach(b=>b.onclick=()=>{
+    try{ vid.currentTime=Math.max(0,(vid.currentTime||0)+(+b.dataset.d)); }catch(e){} });
 
   vid.addEventListener("loadedmetadata",()=>{ if(pendingT!=null){ try{vid.currentTime=pendingT;}catch(e){} pendingT=null; } });
 
@@ -144,14 +188,14 @@
     ctr.textContent=(idx+1)+" / "+SHOW.length;
     const base=(it.mlabel||"")+" · "+mmss(it.t);
     if(it.kind==="marker"){
-      img.style.display="none"; vid.style.display="";
+      img.style.display="none"; vid.style.display=""; seekEl.style.display="flex";
       if(vid.dataset.mid!==it.mid){ vid.dataset.mid=it.mid; pendingT=it.t; vid.src="/match/"+it.mid+"/video"; vid.load(); }
       else { try{ vid.currentTime=it.t; }catch(e){} }
       cap1.innerHTML=(it.type||"Marker")+(it.team?("<span class='pill'>"+it.team+"</span>"):"");
       cap2.textContent=base+(it.note?(" · "+it.note):"")+(it.by?(" · "+it.by):"");
     } else {
       try{ vid.pause(); }catch(e){}
-      vid.style.display="none"; img.style.display=""; img.src=it.url;
+      vid.style.display="none"; seekEl.style.display="none"; img.style.display=""; img.src=it.url;
       cap1.textContent="Skizze";
       cap2.textContent=base+(it.by?(" · "+it.by):"");
     }

@@ -158,7 +158,7 @@ function renderMarks(m){
   for(const k of ["start","ht_start","ht_end","end"])
     if(m[k]!=null) parts.push(`<button class="markchip" data-t="${m[k]}">${L[k]}: ${mmss(m[k])}</button>`);
   el.innerHTML = parts.length ? ("Marken: "+parts.join(" ")) : "";
-  el.querySelectorAll(".markchip").forEach(b=>b.onclick=()=>{ const p=player(); p.currentTime=+b.dataset.t; p.play(); });
+  el.querySelectorAll(".markchip").forEach(b=>b.onclick=()=>{ const p=player(); p.currentTime=+b.dataset.t; });
 }
 
 let tracks=null, meta=null;
@@ -201,7 +201,7 @@ function renderActions(list, counts){
     const shot=/Schuss|Chance/.test(a.type); if(shot) li.className="shot";
     const who=(a.from!=null&&a.to!=null)?` <span class='hint'>#${a.from}→#${a.to}</span>`:"";
     li.innerHTML="<span>"+hz(a.half)+a.type+who+"</span><span><span class='t'>"+mmss(a.t)+"</span>"+clipLink(a.t,a.type)+"</span>";
-    li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,a.t-3); p.play(); };
+    li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,a.t-3); };
     ul.appendChild(li);
   });
 }
@@ -233,7 +233,7 @@ function renderUmarks(list){
     const note=h.note?(" <span class='hint'>— "+esc(h.note)+"</span>"):"";
     const del=h.mine?`<button class="del" data-del="1" style="margin-left:.6rem">×</button>`:"";
     li.innerHTML="<span>● "+h.type+team+note+who+"</span><span><span class='t'>"+mmss(h.t)+"</span>"+clipLink(h.t,h.type)+del+"</span>";
-    li.onclick=(e)=>{ if(e.target.closest("[data-del]")) return; const p=player(); p.currentTime=Math.max(0,h.t); p.play(); };
+    li.onclick=(e)=>{ if(e.target.closest("[data-del]")) return; const p=player(); p.currentTime=Math.max(0,h.t); };
     const d=li.querySelector("[data-del]"); if(d) d.addEventListener("click",(e)=>{ e.stopPropagation(); delMark(h); });
     um.appendChild(li);
   });
@@ -297,7 +297,7 @@ function showResult(j){
   (j.highlights||[]).slice().sort((a,b)=>a.peak-b.peak).forEach(h=>{
     const li=document.createElement("li");
     li.innerHTML="<span>"+hz(h.half)+h.type+"</span><span><span class='t'>"+mmss(h.peak)+"</span>"+clipLink(h.peak,h.type)+"</span>";
-    li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,h.start); p.play(); };
+    li.onclick=()=>{ const p=player(); p.currentTime=Math.max(0,h.start); };
     list.appendChild(li);
   });
   renderActions(j.actions||[], j.action_counts||{});
