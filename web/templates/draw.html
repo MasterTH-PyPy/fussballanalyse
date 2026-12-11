@@ -54,6 +54,11 @@
     <button type="button" class="tool" data-mode="text" title="Text einfügen">Text</button>
     <button type="button" class="tool" data-mode="move" title="Verschieben">✥</button>
     <span class="vsep"></span>
+    <!-- Spieler-Tokens & Ball -->
+    <button type="button" class="tool" data-mode="home" title="Heim-Spieler (nummeriert)">🔵</button>
+    <button type="button" class="tool" data-mode="away" title="Gast-Spieler (nummeriert)">🔴</button>
+    <button type="button" class="tool" data-mode="ball" title="Ball">⚽</button>
+    <span class="vsep"></span>
     <!-- Aktionen -->
     <button type="button" id="undo" title="Rückgängig (Strg+Z)">↶</button>
     <button type="button" id="redo" title="Wiederherstellen (Strg+Y)">↷</button>
@@ -91,6 +96,22 @@
       ctx.strokeText(s.text,s.x,s.y);
       ctx.fillStyle=s.color; ctx.fillText(s.text,s.x,s.y);
       return;
+    }
+    if(s.kind==="token"){
+      ctx.save();
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2);
+      ctx.fillStyle=s.color; ctx.fill();
+      ctx.lineWidth=2; ctx.strokeStyle="rgba(0,0,0,.55)"; ctx.stroke();
+      ctx.fillStyle=s.textColor||"#fff"; ctx.font="bold "+Math.round(s.r*1.1)+"px system-ui,-apple-system,sans-serif";
+      ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillText(String(s.num),s.x,s.y+1);
+      ctx.restore(); return;
+    }
+    if(s.kind==="ball"){
+      ctx.save();
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fillStyle="#ffffff"; ctx.fill();
+      ctx.lineWidth=2; ctx.strokeStyle="#111"; ctx.stroke();
+      ctx.beginPath(); ctx.arc(s.x,s.y,s.r*0.38,0,Math.PI*2); ctx.fillStyle="#111"; ctx.fill();
+      ctx.restore(); return;
     }
     if(s.kind==="rect"||s.kind==="ellipse"||s.kind==="line"||s.kind==="arrow"){
       ctx.strokeStyle=s.color; ctx.lineWidth=s.width; ctx.lineCap="round"; ctx.lineJoin="round";
@@ -159,12 +180,14 @@
     if(s.pts&&s.pts.length){ let a=1e9,b=1e9,c=-1e9,d=-1e9;
       for(const q of s.pts){ a=Math.min(a,q[0]);b=Math.min(b,q[1]);c=Math.max(c,q[0]);d=Math.max(d,q[1]); }
       return [a,b,c,d]; }
+    if(s.kind==="token"||s.kind==="ball"){ return [s.x-s.r,s.y-s.r,s.x+s.r,s.y+s.r]; }
     if(s.kind==="text"){ ctx.font=s.size+"px system-ui,-apple-system,sans-serif";
       const w=ctx.measureText(s.text||"").width; return [s.x, s.y-s.size/2, s.x+w, s.y+s.size/2]; }
     return [Math.min(s.x0,s.x1),Math.min(s.y0,s.y1),Math.max(s.x0,s.x1),Math.max(s.y0,s.y1)]; }
   function hitStroke(px,py){
     for(let i=strokes.length-1;i>=0;i--){ const s=strokes[i], tol=10+(s.width||6)/2;
-      if(s.kind==="text"){ const b=strokeBBox(s);
+      if(s.kind==="token"||s.kind==="ball"){ if(Math.hypot(px-s.x,py-s.y)<=s.r+8) return i; }
+      else if(s.kind==="text"){ const b=strokeBBox(s);
         if(px>=b[0]-4&&px<=b[2]+4&&py>=b[1]-4&&py<=b[3]+4) return i; }
       else if(s.kind==="rect"||s.kind==="ellipse"){ const b=strokeBBox(s);
         if(px>=b[0]-10&&px<=b[2]+10&&py>=b[1]-10&&py<=b[3]+10) return i; }
@@ -177,13 +200,20 @@
     return -1; }
   function translateStroke(s,dx,dy){
     if(s.pts){ for(const q of s.pts){ q[0]+=dx; q[1]+=dy; } }
-    else if(s.kind==="text"){ s.x+=dx; s.y+=dy; }
-    else { s.x0+=dx; s.y0+=dy; s.x1+=dx; s.y1+=dy; } }
+    else if(s.x0!==undefined){ s.x0+=dx; s.y0+=dy; s.x1+=dx; s.y1+=dy; }
+    else { s.x+=dx; s.y+=dy; } }   // Text, Token, Ball
 
   const SHAPES={line:1,rect:1,ellipse:1,arrow:1};
+  const HOME_COL="#1e63d6", AWAY_COL="#d6263a";
+  function nextNum(team){ let mx=0; for(const s of strokes){ if(s.kind==="token"&&s.team===team&&s.num>mx) mx=s.num; } return mx+1; }
   canvas.addEventListener("pointerdown",e=>{ if(!CANEDIT||!bg)return;
     if(mode==="text"){ e.preventDefault(); const p=pos(e); openText(e.clientX,e.clientY,p[0],p[1],-1); return; }
     const p=pos(e);
+    if(mode==="home"||mode==="away"){ pushHistory();
+      strokes.push({kind:"token",x:p[0],y:p[1],team:mode,num:nextNum(mode),
+        r:Math.max(16,width*2.2),color:(mode==="home"?HOME_COL:AWAY_COL),textColor:"#fff"});
+      redraw(); return; }
+    if(mode==="ball"){ pushHistory(); strokes.push({kind:"ball",x:p[0],y:p[1],r:Math.max(10,width*1.6)}); redraw(); return; }
     if(mode==="move"){ const i=hitStroke(p[0],p[1]); selIdx=i;
       if(i>=0){ dragIdx=i; dragLast=p; preDrag=snap(); dragMoved=false; canvas.setPointerCapture(e.pointerId); }
       redraw(); return; }
