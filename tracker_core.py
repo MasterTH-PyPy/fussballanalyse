@@ -252,7 +252,10 @@ def resolve_device(cfg: "Config") -> str:
         return str(cfg.gpu_id)   # ultralytics: 0, 1, ...
     if cfg.backend == "cpu":
         return "cpu"
-    return "xpu"                 # OpenVINO auf Intel-GPU
+    # OpenVINO auf Intel-GPU: ultralytics bildet 'xpu:N' auf OpenVINO 'GPU.N' ab.
+    # (ONEAPI_DEVICE_SELECTOR greift nur fuer SYCL/Level Zero, NICHT fuer das
+    # OpenCL-basierte OpenVINO-GPU-Plugin — ohne den Index landet alles auf GPU.0.)
+    return f"xpu:{cfg.gpu_id}"
 
 
 def load_tracker_model(model_pt: str, cfg: Config):
@@ -771,10 +774,9 @@ def main():
         cfg.ball_model = args.ball_model
     if args.ball_conf is not None:
         cfg.ball_conf = args.ball_conf
-    # Multi-GPU-Pinning für OpenVINO: nur die gewählte Intel-GPU für diesen Prozess sichtbar machen
-    if cfg.backend == "openvino" and cfg.gpu_id and not cfg.device:
-        os.environ["ONEAPI_DEVICE_SELECTOR"] = f"level_zero:{cfg.gpu_id}"
     cfg.device = resolve_device(cfg)
+    if cfg.backend == "openvino":
+        print(f"[GPU] OpenVINO-Device fuer diesen Lauf: {cfg.device} (= GPU.{cfg.gpu_id})")
 
     if args.export_only:
         if cfg.backend != "openvino":
