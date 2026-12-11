@@ -55,7 +55,9 @@
     <button type="button" class="tool" data-mode="move" title="Verschieben">✥</button>
     <span class="vsep"></span>
     <!-- Aktionen -->
-    <button type="button" id="undo" title="Letzten Strich zurück">↶</button>
+    <button type="button" id="undo" title="Rückgängig (Strg+Z)">↶</button>
+    <button type="button" id="redo" title="Wiederherstellen (Strg+Y)">↷</button>
+    <button type="button" id="delsel" title="Ausgewähltes löschen (Entf)">✖</button>
     <button type="button" id="clear">leeren</button>
     <button type="button" id="save">speichern</button>
     <span class="hint" id="hint">Bei {{ '%02d:%02d'|format((t//60)|int, (t%60)|int) }} — malen und speichern.</span>
@@ -71,7 +73,14 @@
         BACK={{ (('/job/' ~ job) if job else ('/match/' ~ m.id))|tojson }};
   const canvas=document.getElementById("c"), ctx=canvas.getContext("2d");
   let bg=null, strokes=[], cur=null, color="#ff3b30", width=6, mode="draw", textInput=null,
-      dragIdx=-1, dragLast=null, selIdx=-1;
+      dragIdx=-1, dragLast=null, selIdx=-1, history=[], future=[], preDrag=null, dragMoved=false;
+
+  // --- Verlauf (mehrstufig Rückgängig/Wiederherstellen) ---
+  const snap=()=>JSON.stringify(strokes);
+  function pushHistory(){ history.push(snap()); if(history.length>80) history.shift(); future.length=0; }
+  function undo(){ if(!history.length) return; future.push(snap()); strokes=JSON.parse(history.pop()); selIdx=-1; redraw(); }
+  function redo(){ if(!future.length) return; history.push(snap()); strokes=JSON.parse(future.pop()); selIdx=-1; redraw(); }
+  function deleteSel(){ if(selIdx<0||selIdx>=strokes.length) return; pushHistory(); strokes.splice(selIdx,1); selIdx=-1; redraw(); }
 
   function drawStroke(s){
     if(s.kind==="text"){
@@ -173,10 +182,10 @@
 
   const SHAPES={line:1,rect:1,ellipse:1,arrow:1};
   canvas.addEventListener("pointerdown",e=>{ if(!CANEDIT||!bg)return;
-    if(mode==="text"){ e.preventDefault(); const p=pos(e); placeText(e.clientX,e.clientY,p[0],p[1]); return; }
+    if(mode==="text"){ e.preventDefault(); const p=pos(e); openText(e.clientX,e.clientY,p[0],p[1],-1); return; }
     const p=pos(e);
     if(mode==="move"){ const i=hitStroke(p[0],p[1]); selIdx=i;
-      if(i>=0){ dragIdx=i; dragLast=p; canvas.setPointerCapture(e.pointerId); }
+      if(i>=0){ dragIdx=i; dragLast=p; preDrag=snap(); dragMoved=false; canvas.setPointerCapture(e.pointerId); }
       redraw(); return; }
     canvas.setPointerCapture(e.pointerId);
     if(SHAPES[mode]) cur={kind:mode,color,width,x0:p[0],y0:p[1],x1:p[0],y1:p[1]};
@@ -184,14 +193,26 @@
     else cur={color,width,pts:[p]};
     redraw(); });
   canvas.addEventListener("pointermove",e=>{
-    if(dragIdx>=0){ const p=pos(e); translateStroke(strokes[dragIdx],p[0]-dragLast[0],p[1]-dragLast[1]); dragLast=p; redraw(); return; }
+    if(dragIdx>=0){ const p=pos(e); translateStroke(strokes[dragIdx],p[0]-dragLast[0],p[1]-dragLast[1]); dragLast=p; dragMoved=true; redraw(); return; }
     if(!cur)return; const p=pos(e);
-    if(cur.pts) cur.pts.push(p); else { cur.x1=p[0]; cur.y1=p[1]; }
+    if(cur.pts){ cur.pts.push(p); }
+    else { let x1=p[0], y1=p[1];
+      if(e.shiftKey){   // gerade Linien auf 45° rasten, Rechteck/Ellipse quadratisch
+        if(cur.kind==="line"||cur.kind==="arrow"){
+          const dx=x1-cur.x0, dy=y1-cur.y0, L=Math.hypot(dx,dy),
+                ang=Math.round(Math.atan2(dy,dx)/(Math.PI/4))*(Math.PI/4);
+          x1=cur.x0+Math.cos(ang)*L; y1=cur.y0+Math.sin(ang)*L;
+        } else { const dx=x1-cur.x0, dy=y1-cur.y0, s=Math.max(Math.abs(dx),Math.abs(dy));
+          x1=cur.x0+(dx<0?-1:1)*s; y1=cur.y0+(dy<0?-1:1)*s; }
+      }
+      cur.x1=x1; cur.y1=y1; }
     redraw(); });
   function endStroke(){ if(!cur) return;
     if(cur.pts===undefined && Math.hypot(cur.x1-cur.x0,cur.y1-cur.y0)<3){ cur=null; redraw(); return; }  // Form ohne Zug verwerfen
-    strokes.push(cur); cur=null; }
-  function onUp(){ endStroke(); dragIdx=-1; }
+    pushHistory(); strokes.push(cur); cur=null; }
+  function onUp(){
+    if(dragIdx>=0 && dragMoved){ history.push(preDrag); if(history.length>80) history.shift(); future.length=0; }
+    endStroke(); dragIdx=-1; }
   canvas.addEventListener("pointerup",onUp);
   canvas.addEventListener("pointercancel",onUp);
 
@@ -206,27 +227,47 @@
     if(m!=="move") selIdx=-1;
     redraw(); }
   document.querySelectorAll(".tool").forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
-  // Text an Klickposition eingeben und als Objekt ablegen (Undo-/Speicher-fähig)
-  function placeText(clientX,clientY,cx,cy){
+  // Text eingeben/bearbeiten und als Objekt ablegen (Undo-/Speicher-fähig)
+  function openText(clientX,clientY,cx,cy,editIdx){
+    if(editIdx===undefined) editIdx=-1;
     if(textInput) textInput.remove();
     const inp=document.createElement("input");
     inp.type="text"; inp.className="txtin";
-    inp.style.left=clientX+"px"; inp.style.top=clientY+"px"; inp.style.color=color;
+    inp.style.left=clientX+"px"; inp.style.top=clientY+"px";
+    inp.style.color=(editIdx>=0?strokes[editIdx].color:color);
+    if(editIdx>=0) inp.value=strokes[editIdx].text||"";
     document.body.appendChild(inp); textInput=inp;
     let done=false, ready=false;
     // Fokus erst nach dem aktuellen Klick setzen, sonst klaut der Klick ihn sofort wieder
     setTimeout(()=>{ inp.focus(); inp.select(); ready=true; }, 0);
     function finish(keep){ if(done)return; done=true;
       const v=inp.value.trim();
-      if(keep&&v){ strokes.push({kind:"text",x:cx,y:cy,text:v,color,size:Math.max(16,width*3)}); redraw(); }
+      if(keep){
+        if(editIdx>=0){ pushHistory(); if(v) strokes[editIdx].text=v; else strokes.splice(editIdx,1); redraw(); }
+        else if(v){ pushHistory(); strokes.push({kind:"text",x:cx,y:cy,text:v,color,size:Math.max(16,width*3)}); redraw(); }
+      }
       if(textInput===inp) textInput=null; inp.remove(); }
     inp.addEventListener("keydown",ev=>{ ev.stopPropagation();
       if(ev.key==="Enter"){ ev.preventDefault(); finish(true); }
       else if(ev.key==="Escape"){ ev.preventDefault(); finish(false); } });
     inp.addEventListener("blur",()=>{ if(ready) finish(true); });
   }
-  const undoB=document.getElementById("undo"); if(undoB) undoB.onclick=()=>{ strokes.pop(); selIdx=-1; redraw(); };
-  const clrB=document.getElementById("clear"); if(clrB) clrB.onclick=()=>{ strokes=[]; selIdx=-1; redraw(); };
+  const undoB=document.getElementById("undo"); if(undoB) undoB.onclick=undo;
+  const redoB=document.getElementById("redo"); if(redoB) redoB.onclick=redo;
+  const delB=document.getElementById("delsel"); if(delB) delB.onclick=deleteSel;
+  const clrB=document.getElementById("clear"); if(clrB) clrB.onclick=()=>{ if(strokes.length){ pushHistory(); strokes=[]; selIdx=-1; redraw(); } };
+  // Doppelklick auf Text -> bearbeiten
+  canvas.addEventListener("dblclick",e=>{ if(!CANEDIT||!bg) return; const p=pos(e);
+    for(let i=strokes.length-1;i>=0;i--){ const s=strokes[i];
+      if(s.kind==="text"){ const b=strokeBBox(s);
+        if(p[0]>=b[0]-4&&p[0]<=b[2]+4&&p[1]>=b[1]-4&&p[1]<=b[3]+4){ openText(e.clientX,e.clientY,s.x,s.y,i); return; } } } });
+  // Tastenkürzel
+  document.addEventListener("keydown",e=>{ if(!CANEDIT||textInput) return;
+    const k=(e.key||"").toLowerCase();
+    if(e.ctrlKey||e.metaKey){ if(k==="z"){ e.preventDefault(); e.shiftKey?redo():undo(); } else if(k==="y"){ e.preventDefault(); redo(); } return; }
+    if((e.key==="Delete"||e.key==="Backspace") && mode==="move" && selIdx>=0){ e.preventDefault(); deleteSel(); return; }
+    const map={f:"draw",l:"line",b:"curve",a:"arrow",r:"rect",k:"ellipse",t:"text",v:"move"};
+    if(map[k]) setMode(map[k]); });
   const saveB=document.getElementById("save");
   function fail(msg){ if(saveB){ saveB.disabled=false; saveB.textContent="speichern"; }
     document.getElementById("hint").textContent=msg; }
