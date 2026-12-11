@@ -32,7 +32,7 @@ def raw_path(analysis):
 
 def run(analysis, gap_sec=stitch_mod.GAP_SEC, max_speed=stitch_mod.MAX_SPEED,
         color_max=stitch_mod.COLOR_MAX, ball_speed=ball_mod.MAX_SPEED,
-        ball_gap=ball_mod.MAX_GAP_SEC, do_stitch=True, do_ball=True):
+        ball_gap=ball_mod.MAX_GAP_SEC, do_stitch=True, do_ball=True, id_offset=0):
     analysis = Path(analysis)
     raw = raw_path(analysis)
     if not raw.exists():
@@ -42,7 +42,7 @@ def run(analysis, gap_sec=stitch_mod.GAP_SEC, max_speed=stitch_mod.MAX_SPEED,
     res = {"raw": raw.name}
     if do_stitch:
         st, _, _ = stitch_mod.run(str(raw), str(analysis), gap_sec, stitch_mod.BASE_DIST,
-                                  max_speed, color_max)
+                                  max_speed, color_max, id_offset=id_offset)
         res["stitch"] = {k: v for k, v in st.items() if k != "mapping"}
     else:
         shutil.copyfile(str(raw), str(analysis))
@@ -61,11 +61,13 @@ def main():
     ap.add_argument("--color-max", type=float, default=stitch_mod.COLOR_MAX)
     ap.add_argument("--ball-speed", type=float, default=ball_mod.MAX_SPEED)
     ap.add_argument("--ball-gap", type=float, default=ball_mod.MAX_GAP_SEC)
+    ap.add_argument("--id-offset", type=int, default=0,
+                    help="Track-IDs verschieben (HZ2: 100000), damit sie ueber Halbzeiten eindeutig sind")
     ap.add_argument("--no-stitch", action="store_true")
     ap.add_argument("--no-ball", action="store_true")
     args = ap.parse_args()
     r = run(args.analysis, args.gap_sec, args.max_speed, args.color_max,
-            args.ball_speed, args.ball_gap, not args.no_stitch, not args.no_ball)
+            args.ball_speed, args.ball_gap, not args.no_stitch, not args.no_ball, args.id_offset)
     if "stitch" in r:
         s = r["stitch"]
         print(f"[stitch] Tracks {s['before']['tracks']} -> {s['after']['tracks']} "

@@ -190,6 +190,14 @@ check(r.status_code == 200 and r.json["players"][str(tid)]["user"] == "spieler1"
 check(Path(stem + "_players.json").exists(), "Zuordnung persistiert")
 r = c.get(f"/api/scenes/{jid}?user=spieler1")
 check(r.status_code == 200 and r.json["tracks"] == [tid] and r.json["stats"]["minuten_im_bild"] > 2, f"Szenen: {r.json['stats']}")
+r = c.get(f"/job/{jid}/suggest?user=spieler1")
+check(r.status_code == 200 and "coverage" in r.json and r.json["coverage"]["covered"], f"Vorschläge: {r.json}")
+sugg = r.json["suggestions"]
+if sugg:
+    r2 = c.post(f"/job/{jid}/reject", data={"track": str(sugg[0]["track"]), "user": "spieler1"})
+    check(r2.status_code == 200, "Vorschlag ablehnen")
+    r3 = c.get(f"/job/{jid}/suggest?user=spieler1")
+    check(all(x["track"] != sugg[0]["track"] for x in r3.json["suggestions"]), "abgelehnter Track kommt nicht wieder")
 login("spieler1")
 r = c.get(f"/api/scenes/{jid}?user=spieler1")
 check(r.status_code == 403 or r.status_code == 200, "Szenen eigene")

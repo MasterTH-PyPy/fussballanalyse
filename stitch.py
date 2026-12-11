@@ -238,7 +238,7 @@ def stats(tracks, mapping=None):
 
 
 def run(path, out_path=None, gap_sec=GAP_SEC, base_dist=BASE_DIST, max_speed=MAX_SPEED,
-        color_max=COLOR_MAX, dry_run=False):
+        color_max=COLOR_MAX, dry_run=False, id_offset=0):
     meta, frames = load(path)
     width = (meta or {}).get("width") or 1920
     tracks = build_tracks(frames)
@@ -251,8 +251,13 @@ def run(path, out_path=None, gap_sec=GAP_SEC, base_dist=BASE_DIST, max_speed=MAX
                       "color_max": color_max}}
     if dry_run:
         return res, meta, frames
+    if id_offset:
+        # Halbzeit-Dateien beginnen beide bei ID 1 -> HZ2 verschieben, sonst kollidieren
+        # Team-Zuordnung, Spieler-Namen und Overlay zwischen den Halbzeiten
+        mapping = {k: v + id_offset for k, v in mapping.items()}
     apply_mapping(frames, mapping)
     res["mapping"] = {str(k): v for k, v in mapping.items() if k != v}
+    res["id_offset"] = id_offset
     out = out_path or path
     with open(out, "w", encoding="utf-8") as f:
         if meta is not None:

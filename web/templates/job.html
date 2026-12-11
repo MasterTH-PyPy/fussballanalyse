@@ -14,6 +14,15 @@
 .qgrid .q{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:.5rem .8rem;min-width:120px}
 .qgrid .q b{font-size:1.3rem}
 .hl li.scene{border-left:3px solid #38bdf8}
+.cov{position:relative;height:14px;background:var(--surface2);border:1px solid var(--border);border-radius:7px;overflow:hidden;margin:.3rem 0}
+.cov span{position:absolute;top:0;bottom:0;background:var(--accent2)}
+.cov span.pause{background:#444}
+.sug{display:flex;gap:.6rem;align-items:center;border:1px solid var(--border);border-radius:9px;padding:.4rem;margin:.35rem 0;background:var(--surface)}
+.sug .th{position:relative;width:150px;flex:0 0 150px;cursor:pointer}
+.sug .th img{width:100%;display:block;border-radius:6px;background:#000}
+.sug .th i{position:absolute;width:18px;height:18px;border:3px solid #22c55e;border-radius:50%;transform:translate(-50%,-100%);box-shadow:0 0 0 2px #000}
+.sug .tx{flex:1;font-size:.9rem}
+.sug button{padding:.35rem .6rem}
 </style>
 </head>
 <body>
@@ -147,6 +156,14 @@
             <button type="button" id="sceneload">laden</button>
           </div>
           <div id="scenestats" class="hint" style="margin:.3rem 0"></div>
+          {% if assignable %}
+          <div id="assist" style="display:none;margin:.4rem 0 .8rem">
+            <strong>Zuordnung vervollständigen</strong> <span class="hint" id="covtxt"></span>
+            <div class="cov" id="covbar"></div>
+            <div id="gaps" class="hint"></div>
+            <div id="sugs"></div>
+          </div>
+          {% endif %}
           <ul id="scenes"></ul>
           <p class="hint" id="sceneempty">Szenen erscheinen, sobald ein Trainer dem Spieler einen Track zugeordnet hat
             („Spieler zuordnen" beim Overlay). Ein Ballkontakt = eine Szene; Clips lassen sich direkt herunterladen.</p>
@@ -347,7 +364,8 @@ document.querySelectorAll(".htab").forEach(t=>t.addEventListener("click",()=>{
     if(curTid==null) return;
     const fd=new FormData(); fd.append("track",curTid); fd.append("user",sel.value);
     const r=await fetch("/job/"+JID+"/players",{method:"POST",body:fd});
-    if(r.ok){ playersMap=(await r.json()).players||{}; box.style.display="none"; fillSceneUsers(); }
+    if(r.ok){ playersMap=(await r.json()).players||{}; box.style.display="none"; fillSceneUsers();
+      if(sel.value){ document.getElementById("sceneuser").value=sel.value; const t=document.querySelector('.htab[data-tab="szenen"]'); if(t) t.click(); } }
     else { const t=await r.text(); alert("Zuordnung nicht möglich: "+t.replace(/<[^>]+>/g," ").trim().slice(0,160)); }
   };
 })();
@@ -365,6 +383,7 @@ async function loadScenes(){
   const sel=document.getElementById("sceneuser"), ul=document.getElementById("scenes"),
         st=document.getElementById("scenestats"), em=document.getElementById("sceneempty");
   if(!ul) return;
+  if(document.getElementById("assist")) loadSuggest();
   ul.innerHTML=""; st.textContent="lädt…";
   try{
     const d=await (await fetch("/api/scenes/"+JID+"?user="+encodeURIComponent(sel.value))).json();
@@ -387,6 +406,44 @@ async function loadScenes(){
       ul.appendChild(li);
     });
   }catch(e){ st.textContent="Fehler beim Laden."; }
+}
+// ── Zuordnung mit Vorschlägen (Trainer) ─────────────────────────────────────
+const VW={{ job.width or 1920 }}, VH={{ job.height or 1080 }};
+async function loadSuggest(){
+  const box=document.getElementById("assist"); if(!box) return;
+  const user=document.getElementById("sceneuser").value;
+  try{
+    const d=await (await fetch("/job/"+JID+"/suggest?user="+encodeURIComponent(user))).json();
+    const cv=d.coverage, span=(cv.t1-cv.t0)||1;
+    if(!cv.covered.length){ box.style.display="none"; return; }
+    box.style.display="block";
+    document.getElementById("covtxt").textContent=`— ${cv.covered_pct} % der Spielzeit abgedeckt`;
+    const bar=document.getElementById("covbar");
+    bar.innerHTML=cv.covered.map(([a,b])=>`<span style="left:${(a-cv.t0)/span*100}%;width:${Math.max(.3,(b-a)/span*100)}%"></span>`).join("")
+      +(cv.pause?`<span class="pause" style="left:${(cv.pause[0]-cv.t0)/span*100}%;width:${(cv.pause[1]-cv.pause[0])/span*100}%"></span>`:"");
+    const g=document.getElementById("gaps");
+    g.innerHTML=cv.gaps.length?("Lücken: "+cv.gaps.map(([a,b])=>`<a href="#" data-t="${a}" class="gap">${mmss(a)}–${mmss(b)}</a>`).join(" · ")
+      +" <span class='hint'>(klicken → Video springt hin, dort Spieler anklicken)</span>"):"Keine größeren Lücken.";
+    g.querySelectorAll("a.gap").forEach(a=>a.onclick=(e)=>{ e.preventDefault(); const p=player(); p.pause(); p.currentTime=+a.dataset.t+1;
+      document.getElementById("ovtoggle").checked=true; const am=document.getElementById("assignmode"); if(am){ am.checked=true; am.dispatchEvent(new Event("change")); }
+      p.scrollIntoView({behavior:"smooth",block:"center"}); });
+    const su=document.getElementById("sugs");
+    if(!d.suggestions.length){ su.innerHTML="<p class='hint'>Keine weiteren Vorschläge — Lücken bitte per Klick im Video schließen.</p>"; return; }
+    su.innerHTML="<p class='hint' style='margin:.4rem 0 .2rem'>Ist das auch <b>"+user+"</b>? (grüner Kreis)</p>";
+    d.suggestions.forEach(sg=>{
+      const el=document.createElement("div"); el.className="sug";
+      const tt=(sg.t0+Math.min(0.5,sg.dur/2)).toFixed(2);
+      el.innerHTML=`<div class="th"><img src="/match/${MID}/frame?t=${tt}" loading="lazy" alt=""><i style="left:${sg.x/VW*100}%;top:${sg.y/VH*100}%"></i></div>
+        <div class="tx">Track #${sg.track} · ${mmss(sg.t0)}–${mmss(sg.t1)} (${Math.round(sg.dur)} s)<br><span class="hint">${sg.dir==="nach"?"beginnt":"endet"} ${sg.gap} s ${sg.dir} #${sg.from}</span></div>
+        <button type="button" data-ok="1">✓ ja</button><button type="button" class="del" data-no="1">✗ nein</button>`;
+      el.querySelector(".th").onclick=()=>{ const p=player(); p.pause(); p.currentTime=+tt; document.getElementById("ovtoggle").checked=true; p.scrollIntoView({behavior:"smooth",block:"center"}); };
+      el.querySelector("[data-ok]").onclick=async()=>{ const fd=new FormData(); fd.append("track",sg.track); fd.append("user",user);
+        const r=await fetch("/job/"+JID+"/players",{method:"POST",body:fd}); if(r.ok){ playersMap=(await r.json()).players||{}; loadSuggest(); loadScenes(); } };
+      el.querySelector("[data-no]").onclick=async()=>{ const fd=new FormData(); fd.append("track",sg.track); fd.append("user",user);
+        await fetch("/job/"+JID+"/reject",{method:"POST",body:fd}); loadSuggest(); };
+      su.appendChild(el);
+    });
+  }catch(e){ box.style.display="none"; }
 }
 (function(){ const b=document.getElementById("sceneload"); if(b) b.onclick=loadScenes;
   document.querySelectorAll('.htab[data-tab="szenen"]').forEach(t=>t.addEventListener("click",()=>{ fillSceneUsers(); loadScenes(); })); })();

@@ -936,10 +936,14 @@ def _run_tracker(job, half, gpu, slot):
     return proc.returncode
 
 
+H2_ID_OFFSET = 100000     # Track-IDs der 2. Halbzeit, damit sie nicht mit HZ1 kollidieren
+
+
 def _run_post(job, stem):
     """Nachlauf: Track-Stitching + Ballbereinigung (CPU). Fehler brechen die Analyse nicht ab."""
     po = load_settings().get("post") or {}
     cmd = ["python", str(ROOT / "postprocess.py"), stem + "_analysis.jsonl",
+           "--id-offset", str(H2_ID_OFFSET if stem.endswith("_h2") else 0),
            "--gap-sec", str(po.get("gap_sec", 2.5)), "--max-speed", str(po.get("max_speed", 0.12)),
            "--color-max", str(po.get("color_max", 30.0)),
            "--ball-speed", str(po.get("ball_speed", 1.0)), "--ball-gap", str(po.get("ball_gap", 1.2))]
@@ -1395,6 +1399,7 @@ def rebuild_from_disk():
             "owner": parent.get("owner", ""), "shared": parent.get("shared", []),
             "shared_groups": parent.get("shared_groups", []),
             "post": {}, "players": _read(stem + "_players.json"), "video_deleted": gone,
+            "rejected": _read(stem + "_rejected.json"),
         }
         if interrupted:
             st = jm.get("status", "")
@@ -4348,6 +4353,7 @@ def _recompute_cpu(job):
         job["teams"], job["team_counts"], job["team_mode"] = (
             tr.get("tracks", {}), tr.get("counts", {}), tr.get("mode", "leer"))
     _METRICS_CACHE.pop(job["id"], None)
+    _TRACK_INDEX.pop(job["id"], None)
 
 
 @app.route("/job/<jid>/recompute", methods=["POST"])
@@ -4469,6 +4475,185 @@ def api_scenes(jid):
             stats["top_kmh"] = max(x["top_kmh"] for x in mine)
             stats["sprints"] = sum(x["sprints"] for x in mine)
     return jsonify(user=who, tracks=sorted(tids), scenes=scenes, actions=acts, stats=stats)
+
+
+# ── Zuordnung mit Vorschlägen: welche Fragmente setzen einen Spieler fort? ─────
+_TRACK_INDEX = {}    # jid -> (signature, {tid: {...}})
+
+
+def _track_index(job):
+    """Kompakter Index je Track: Zeitfenster, Anfang/Ende (Position + kurze Spur),
+    Median-Trikotfarbe. Gecacht je Stand der Analyse-Dateien."""
+    stem, files = _analysis_files(job)
+    sig = tuple(Path(f).stat().st_mtime for f in files)
+    cached = _TRACK_INDEX.get(job["id"])
+    if cached and cached[0] == sig:
+        return cached[1]
+    idx = {}
+    cols = {}
+    for fp in files:
+        try:
+            _, frames = events_mod.load(fp)
+        except Exception:
+            continue
+        for fr in frames:
+            t = fr.get("t", 0)
+            for pp in fr.get("p") or []:
+                tid = int(pp[0])
+                if tid < 0:
+                    continue
+                d = idx.get(tid)
+                if d is None:
+                    d = idx[tid] = {"t0": t, "t1": t, "n": 0, "head": [], "tail": []}
+                d["t1"] = t
+                d["n"] += 1
+                pt = (t, float(pp[1]), float(pp[2]))
+                if len(d["head"]) < 12:
+                    d["head"].append(pt)
+                d["tail"].append(pt)
+                if len(d["tail"]) > 12:
+                    d["tail"].pop(0)
+            for c in fr.get("c") or []:
+                if len(c) >= 4:
+                    cols.setdefault(int(c[0]), []).append(c[1:4])
+    for tid, d in idx.items():
+        cl = cols.get(tid) or []
+        d["lab"] = teams_mod.rgb_to_lab([statistics.median(x[i] for x in cl) for i in range(3)]) if len(cl) >= 3 else None
+        d["x0"], d["y0"] = d["head"][0][1], d["head"][0][2]
+        d["x1"], d["y1"] = d["tail"][-1][1], d["tail"][-1][2]
+    _TRACK_INDEX[job["id"]] = (sig, idx)
+    return idx
+
+
+def _vel(pts):
+    if len(pts) < 2:
+        return 0.0, 0.0
+    dt = pts[-1][0] - pts[0][0]
+    if dt <= 0:
+        return 0.0, 0.0
+    return (pts[-1][1] - pts[0][1]) / dt, (pts[-1][2] - pts[0][2]) / dt
+
+
+def suggest_tracks(job, user, max_gap=8.0, limit=8):
+    """Fragmente, die die bereits zugeordneten Tracks eines Spielers wahrscheinlich
+    fortsetzen (danach) oder ihnen vorausgehen (davor). Lockerere Schwellen als das
+    automatische Stitching — hier bestätigt ein Mensch."""
+    idx = _track_index(job)
+    pl = job.get("players") or {}
+    mine = {int(t) for t, r in pl.items() if r.get("user") == user and int(t) in idx}
+    if not mine:
+        return []
+    taken = {int(t) for t in pl}                       # irgendwem zugeordnet
+    rejected = {int(t) for t, us in (job.get("rejected") or {}).items() if user in us}
+    w = float(job.get("width") or 1920)
+    out = {}
+    for a in mine:
+        A = idx[a]
+        for direction in ("nach", "vor"):
+            vx, vy = _vel(A["tail"] if direction == "nach" else A["head"])
+            vmax = 0.2 * w
+            vn = (vx * vx + vy * vy) ** 0.5
+            if vn > vmax:
+                vx, vy = vx / vn * vmax, vy / vn * vmax
+            for b, B in idx.items():
+                if b in taken or b in rejected or b in out or B["n"] < 4:
+                    continue
+                if direction == "nach":
+                    gap = B["t0"] - A["t1"]
+                    px, py = A["x1"] + vx * min(gap, 1.0), A["y1"] + vy * min(gap, 1.0)
+                    bx, by = B["x0"], B["y0"]
+                else:
+                    gap = A["t0"] - B["t1"]
+                    px, py = A["x0"] - vx * min(gap, 1.0), A["y0"] - vy * min(gap, 1.0)
+                    bx, by = B["x1"], B["y1"]
+                if gap <= 0 or gap > max_gap:
+                    continue
+                dist = ((px - bx) ** 2 + (py - by) ** 2) ** 0.5 / w
+                allowed = 0.05 + 0.2 * gap
+                if dist > allowed:
+                    continue
+                ccost = 0.0
+                if A["lab"] is not None and B["lab"] is not None:
+                    cd = teams_mod.lab_dist(A["lab"], B["lab"])
+                    if cd > 45:
+                        continue
+                    ccost = cd / 45
+                cost = 0.5 * dist / allowed + 0.25 * gap / max_gap + 0.25 * ccost
+                out[b] = {"track": b, "from": a, "dir": direction, "gap": round(gap, 1), "cost": round(cost, 3),
+                          "t0": round(B["t0"], 1), "t1": round(B["t1"], 1), "dur": round(B["t1"] - B["t0"], 1),
+                          "x": int(B["x0"]), "y": int(B["y0"])}
+    res = sorted(out.values(), key=lambda r: r["cost"])[:limit]
+    res.sort(key=lambda r: r["t0"])
+    return res
+
+
+def coverage(job, m, user):
+    """Welche Spielzeit ist für den Spieler schon durch Tracks abgedeckt — und wo sind Lücken?"""
+    idx = _track_index(job)
+    pl = job.get("players") or {}
+    iv = sorted((idx[int(t)]["t0"], idx[int(t)]["t1"]) for t, r in pl.items()
+                if r.get("user") == user and int(t) in idx)
+    merged = []
+    for a, b in iv:
+        if merged and a - merged[-1][1] <= 3.0:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    fps = (m or {}).get("fps") or 25.0
+    mk = (m or {}).get("marks") or {}
+    t0 = (mk.get("start") or 0) / fps
+    t1 = (mk.get("end") if mk.get("end") is not None else (job.get("total") or 0)) / fps
+    hs, he = mk.get("ht_start"), mk.get("ht_end")
+    pause = (hs / fps, he / fps) if (hs is not None and he is not None) else None
+    gaps, cur_t = [], t0
+    for a, b in merged:
+        if a - cur_t >= 10:
+            gaps.append([round(cur_t, 1), round(a, 1)])
+        cur_t = max(cur_t, b)
+    if t1 - cur_t >= 10:
+        gaps.append([round(cur_t, 1), round(t1, 1)])
+    if pause:                                  # Halbzeitpause ist keine Lücke
+        gaps = [g for g in gaps if not (g[0] >= pause[0] - 1 and g[1] <= pause[1] + 1)]
+    covered = sum(b - a for a, b in merged)
+    return {"t0": round(t0, 1), "t1": round(t1, 1), "pause": pause,
+            "covered": [[round(a, 1), round(b, 1)] for a, b in merged],
+            "gaps": gaps, "covered_pct": round(100 * covered / (t1 - t0)) if t1 > t0 else 0}
+
+
+@app.route("/job/<jid>/suggest")
+def job_suggest(jid):
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    mm = matches.get(job.get("match_id")) or {}
+    require(can_manage(mm))
+    user = (request.args.get("user") or "").strip()
+    if not user:
+        abort(400)
+    return jsonify(user=user, suggestions=suggest_tracks(job, user), coverage=coverage(job, mm, user))
+
+
+@app.route("/job/<jid>/reject", methods=["POST"])
+def job_reject(jid):
+    """Vorschlag ablehnen: dieser Track ist NICHT dieser Spieler (wird nicht erneut vorgeschlagen)."""
+    job = jobs.get(jid)
+    if not job:
+        abort(404)
+    mm = matches.get(job.get("match_id")) or {}
+    require(can_manage(mm))
+    tid = str(request.form.get("track", "")).strip()
+    user = (request.form.get("user") or "").strip()
+    if not re.fullmatch(r"-?\d+", tid) or not user:
+        abort(400)
+    rj = job.setdefault("rejected", {})
+    lst = rj.setdefault(tid, [])
+    if user not in lst:
+        lst.append(user)
+    try:
+        Path(str(Path(job["video"]).with_suffix("")) + "_rejected.json").write_text(json.dumps(rj), encoding="utf-8")
+    except OSError:
+        pass
+    return jsonify(ok=True)
 
 
 # ── Job-Steuerung (Betrieb) ───────────────────────────────────────────────────
