@@ -48,6 +48,15 @@
           <label>Länge <input type="number" id="pL" value="{{ def_L }}" step="1" style="width:5rem"></label>
           <label>Breite <input type="number" id="pW" value="{{ def_W }}" step="1" style="width:5rem"></label>
         </div>
+        <details style="margin:.2rem 0 .6rem"><summary class="hint">Strafraum / Elfmeterpunkt (für mehr Referenzpunkte)</summary>
+          <div class="row" style="gap:.8rem;margin:.4rem 0;flex-wrap:wrap">
+            <label class="hint">Strafraum Tiefe <input type="number" id="pD" value="{{ cal.box_depth if cal and cal.box_depth else 16.5 }}" step="0.5" style="width:4.5rem"></label>
+            <label class="hint">Breite <input type="number" id="pB" value="{{ cal.box_width if cal and cal.box_width else 40.32 }}" step="0.5" style="width:4.5rem"></label>
+            <label class="hint">Elfmeter <input type="number" id="pE" value="{{ cal.pen_dist if cal and cal.pen_dist else 11 }}" step="0.5" style="width:4.5rem"></label>
+          </div>
+          <p class="hint" style="margin:.2rem 0">Großfeld: 16,5 × 40,32 m, Elfmeter 11 m. Kleinfeld (7er/9er) weicht je
+            Verband ab — nur Punkte anklicken, deren Maße stimmen. Mehr gut verteilte Punkte = genauere Meter.</p>
+        </details>
         <strong>Referenzpunkte</strong>
         <div class="chips" id="lmchips" style="margin:.4rem 0"></div>
         <p class="hint" id="count">0 Punkte gesetzt</p>
@@ -74,9 +83,23 @@
 
 <script>
 var MIDk="{{ m.id }}";
-var LM=[["Ecke oben-links",0,0],["Ecke oben-rechts",1,0],["Ecke unten-rechts",1,1],
-        ["Ecke unten-links",0,1],["Mittellinie oben",.5,0],["Mittellinie unten",.5,1],
-        ["Mittelpunkt",.5,.5]];
+// Referenzpunkte: ["Name", Art, a, b] — frac: a*L, b*W · left/right: a m von der
+// linken/rechten Torlinie, b m neben der Feldmitte (in der Breite)
+var LM=[["Ecke oben-links","frac",0,0],["Ecke oben-rechts","frac",1,0],["Ecke unten-rechts","frac",1,1],
+        ["Ecke unten-links","frac",0,1],["Mittellinie oben","frac",.5,0],["Mittellinie unten","frac",.5,1],
+        ["Mittelpunkt","frac",.5,.5],
+        ["Strafraum links oben","left","D",-1],["Strafraum links unten","left","D",1],
+        ["Strafraum links Linie oben","left",0,-1],["Strafraum links Linie unten","left",0,1],
+        ["Elfmeterpunkt links","left","E",0],
+        ["Strafraum rechts oben","right","D",-1],["Strafraum rechts unten","right","D",1],
+        ["Strafraum rechts Linie oben","right",0,-1],["Strafraum rechts Linie unten","right",0,1],
+        ["Elfmeterpunkt rechts","right","E",0]];
+function num(id,d){ var v=parseFloat(document.getElementById(id).value); return isFinite(v)&&v>0?v:d; }
+function lmPos(it){ var l=L(), w=W(), D=num("pD",16.5), B=num("pB",40.32), E=num("pE",11);
+  if(it[1]==="frac") return [it[2]*l, it[3]*w];
+  var dx=(it[2]==="D")?D:(it[2]==="E")?E:it[2];
+  var x=(it[1]==="left")?dx:(l-dx), y=w/2+it[3]*B/2;
+  return [x,y]; }
 var imgW=0, imgH=0, active=null, picks={}, previewH=null;
 var HAS_MOTION={{ 'true' if m.motion else 'false' }};
 var Hcal=null, Mcal=null, calT=0, following=false, drawPicks=true, shownT=0;
@@ -125,6 +148,11 @@ function redraw(){
     var l=L(), w=W();
     s+=poly([[0,0],[l,0],[l,w],[0,w],[0,0]].map(function(pt){return ap(previewH,pt[0],pt[1]);}),"#ffd33a");
     s+=poly([[l/2,0],[l/2,w]].map(function(pt){return ap(previewH,pt[0],pt[1]);}),"#ffd33a");
+    var D=num("pD",16.5), B=num("pB",40.32), y0=w/2-B/2, y1=w/2+B/2;
+    if(D<l/2 && B<w){
+      s+=poly([[0,y0],[D,y0],[D,y1],[0,y1]].map(function(pt){return ap(previewH,pt[0],pt[1]);}),"#ffd33a");
+      s+=poly([[l,y0],[l-D,y0],[l-D,y1],[l,y1]].map(function(pt){return ap(previewH,pt[0],pt[1]);}),"#ffd33a");
+    }
     var circ=[], r=Math.min(9.15,w/3);
     for(var a=0;a<=48;a++){ var t=a/48*6.283; circ.push(ap(previewH,l/2+r*Math.cos(t),w/2+r*Math.sin(t))); }
     s+=poly(circ,"#ffd33a");
@@ -180,9 +208,10 @@ function clickFrame(e){
 }
 async function saveCalib(){
   var ip=[], pp=[];
-  LM.forEach(function(it){ var name=it[0]; if(picks[name]){ ip.push(picks[name]); pp.push([it[1]*L(),it[2]*W()]); } });
+  LM.forEach(function(it){ var name=it[0]; if(picks[name]){ ip.push(picks[name]); pp.push(lmPos(it)); } });
   var r=await fetch("/match/"+MIDk+"/calibrate",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({image_points:ip,pitch_points:pp,pitch:[L(),W()],ref_t:shownT})});
+    body:JSON.stringify({image_points:ip,pitch_points:pp,pitch:[L(),W()],ref_t:shownT,
+      box_depth:num("pD",16.5),box_width:num("pB",40.32),pen_dist:num("pE",11)})});
   var d=await r.json();
   if(r.ok){ previewH=d.H_pitch2img; drawPicks=true; redraw();
     Hcal=d.H_pitch2img; calT=shownT;
