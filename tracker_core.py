@@ -73,6 +73,11 @@ class Config:
     imgsz: int = 1280
     precision: str = "fp16"          # fp16 | int8 | fp32  (betrifft nur den OpenVINO-Export)
     tracker: str = "bytetrack.yaml"  # oder botsort.yaml (BoT-SORT, stabiler bei Verdeckung)
+    # Wie lange ein verlorener Track "am Leben" bleibt, bevor die ID verfällt — in
+    # SEKUNDEN statt Frames, damit es unabhängig von fps und --fps-step dasselbe
+    # bedeutet. Standard-YAML: 30 Frames (bei fps_step 2 nur 2,4 s). Längerer Puffer
+    # = weniger ID-Wechsel bei Verdeckung; der Rest erledigt stitch.py nachträglich.
+    track_buffer_sec: float = 2.0
 
     # Optionales Ball-Spezialmodell: zweiter Inferenz-Pass NUR für den Ball.
     # Leer = aus (altes Verhalten, Ball kommt aus dem Hauptmodell). Pfad zu einem
@@ -80,6 +85,15 @@ class Config:
     # es ohne Code-Änderung übernimmt.
     ball_model: str = os.environ.get("BALL_MODEL", "")
     ball_conf: float = float(os.environ.get("BALL_CONF", "0.15"))  # Ball ist schwer -> niedriger
+    # Zoom-Pass: Findet das Hauptmodell keinen Ball, wird ein Ausschnitt um die
+    # letzte bekannte Ballposition noch einmal (hochskaliert) durch das Modell
+    # geschickt. Ein 20-Pixel-Ball wird so zu 40-60 Pixeln und ist deutlich besser
+    # erkennbar — ohne Fine-Tuning. Kostet nur dann eine zweite Inferenz, wenn der
+    # Ball gerade fehlt. Nach ball_lost_max_sec ohne Treffer wird aufgegeben (Ball
+    # ist dann meist außerhalb des Bildes).
+    ball_crop: bool = False
+    ball_crop_frac: float = 0.33     # Ausschnittsbreite als Anteil der Bildbreite
+    ball_lost_max_sec: float = 4.0
 
     # Ablauf
     fps_step: int = 1                # jeden N-ten Frame verarbeiten
@@ -203,6 +217,31 @@ def ensure_openvino_export(model_pt: str, cfg: Config) -> Path:
     out = Path(out)
     print(f"[Modell] Export fertig: {out}")
     return out
+
+
+def make_tracker_yaml(tracker: str, buffer_sec: float, src_fps: float, fps_step: int) -> str:
+    """Tracker-Konfiguration mit track_buffer in Frames (aus Sekunden) schreiben.
+
+    'bytetrack'/'botsort' (mit oder ohne .yaml) werden aus den ultralytics-Defaults
+    abgeleitet; ein eigener Pfad zu einer YAML wird unverändert übernommen, nur der
+    Puffer wird ersetzt."""
+    import tempfile
+    try:
+        from ultralytics.utils import YAML
+        from ultralytics.utils.checks import check_yaml
+        name = tracker if tracker.endswith(".yaml") else tracker + ".yaml"
+        base = YAML.load(check_yaml(name))
+    except Exception as e:
+        print(f"[Tracker] Konnte Basis-Konfiguration '{tracker}' nicht laden ({e}) — nutze sie direkt.")
+        return tracker
+    frames = max(5, int(round(buffer_sec * src_fps / max(1, fps_step))))
+    base["track_buffer"] = frames
+    fd, path = tempfile.mkstemp(prefix="tracker_", suffix=".yaml")
+    os.close(fd)
+    YAML.save(path, base)
+    print(f"[Tracker] {base.get('tracker_type', tracker)} · Puffer {buffer_sec:.1f} s = {frames} Frames "
+          f"(bei {src_fps:.1f} fps, jeder {fps_step}. Frame)")
+    return path
 
 
 def resolve_device(cfg: "Config") -> str:
@@ -406,6 +445,14 @@ def run(video: str, model_pt: str, cfg: Config,
             print(f"[Modell] Ball-Spezialmodell aktiv: {cfg.ball_model} (conf {cfg.ball_conf})")
             ball_model = load_tracker_model(cfg.ball_model, cfg)
 
+    # Zoom-Pass braucht eine EIGENE Modell-Instanz: predict() auf derselben Instanz
+    # würde den Tracker-Zustand (persist) mit den Ausschnitt-Ergebnissen füttern.
+    crop_model = None
+    if cfg.ball_crop:
+        crop_model = ball_model if ball_model is not None else load_tracker_model(model_pt, cfg)
+        print(f"[Modell] Zoom-Pass für den Ball aktiv (Ausschnitt {cfg.ball_crop_frac:.2f} Bildbreite, "
+              f"bis {cfg.ball_lost_max_sec:.0f} s nach letzter Ballposition)")
+
     cap = open_capture(video, decode_backend)
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -473,10 +520,11 @@ def run(video: str, model_pt: str, cfg: Config,
         h, m, s = sec // 3600, (sec % 3600) // 60, sec % 60
         return f"{h:d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
+    tracker_yaml = make_tracker_yaml(cfg.tracker, cfg.track_buffer_sec, src_fps, cfg.fps_step)
     track_kwargs = dict(
         persist=True, device=cfg.device, imgsz=cfg.imgsz,
         conf=cfg.conf, iou=cfg.iou, classes=[cfg.person_class, cfg.ball_class],
-        tracker=cfg.tracker, verbose=False,
+        tracker=tracker_yaml, verbose=False,
     )
     if cfg.backend == "cuda" and cfg.precision == "fp16":
         track_kwargs["half"] = True
@@ -485,6 +533,12 @@ def run(video: str, model_pt: str, cfg: Config,
                        conf=cfg.ball_conf, iou=cfg.iou, verbose=False)
     if cfg.backend == "cuda" and cfg.precision == "fp16":
         ball_kwargs["half"] = True
+    # Zoom-Pass: Hauptmodell (COCO, Klasse 32) oder Ball-Spezialmodell (eigene Klasse 0)
+    crop_kwargs = dict(ball_kwargs)
+    if ball_model is None:
+        crop_kwargs["classes"] = [cfg.ball_class]
+    last_ball = None            # (cx, cy, frame_no) der letzten echten Ballposition
+    n_crop = n_crop_hit = 0
 
     while frame_no <= end_f:
         if max_frames and n_proc >= max_frames + cfg.warmup:
@@ -540,6 +594,28 @@ def run(video: str, model_pt: str, cfg: Config,
                 x1b, y1b, x2b, y2b = bx[j]
                 ball = (int(x1b), int(y1b), int(x2b), int(y2b), float(bcf[j]))
 
+        # Zoom-Pass: Ball fehlt, aber vor kurzem war er da -> Ausschnitt hochskaliert nachsehen
+        if ball is None and crop_model is not None and last_ball is not None:
+            lost_sec = (frame_no - last_ball[2]) / src_fps
+            if lost_sec <= cfg.ball_lost_max_sec:
+                cw = int(width * cfg.ball_crop_frac * (1.0 + min(2.0, lost_sec)))
+                cw = max(256, min(width, cw))
+                ch = max(144, min(height, int(cw * 0.6)))
+                x0 = int(max(0, min(width - cw, last_ball[0] - cw // 2)))
+                y0 = int(max(0, min(height - ch, last_ball[1] - ch // 2)))
+                crop = frame[y0:y0 + ch, x0:x0 + cw]
+                n_crop += 1
+                cres = crop_model.predict(crop, **crop_kwargs)[0]
+                if cres.boxes is not None and len(cres.boxes) > 0:
+                    bx = cres.boxes.xyxy.cpu().numpy().astype(int)
+                    bcf = cres.boxes.conf.cpu().numpy()
+                    j = int(bcf.argmax())
+                    x1b, y1b, x2b, y2b = bx[j]
+                    ball = (int(x1b) + x0, int(y1b) + y0, int(x2b) + x0, int(y2b) + y0, float(bcf[j]))
+                    n_crop_hit += 1
+        if ball is not None:
+            last_ball = ((ball[0] + ball[2]) // 2, (ball[1] + ball[3]) // 2, frame_no)
+
         # Analyse-Zeile schreiben: Ballmittelpunkt + Spieler (ID, Fußpunkt) + Trikotfarbe
         if out_f is not None:
             bc = [int((ball[0] + ball[2]) / 2), int((ball[1] + ball[3]) / 2)] if ball else None
@@ -592,6 +668,13 @@ def run(video: str, model_pt: str, cfg: Config,
         print()  # Zeilenumbruch nach dem Fortschrittsbalken
     if out_path:
         print(f"[Output] Analyse geschrieben -> {out_path}  (für events.py)")
+    if crop_model is not None:
+        print(f"[Zoom-Pass] {n_crop} Ausschnitte geprüft, {n_crop_hit} Bälle nachträglich gefunden")
+    if tracker_yaml != cfg.tracker:
+        try:
+            os.unlink(tracker_yaml)
+        except OSError:
+            pass
 
     # ── Benchmark-Auswertung ────────────────────────────────────────────────
     measured = max(0, n_proc - cfg.warmup)
@@ -637,7 +720,15 @@ def build_parser():
     p.add_argument("--ball-conf", type=float, default=None,
                    help="Konfidenzschwelle fuers Ball-Spezialmodell (Default 0.15)")
     p.add_argument("--tracker", default="bytetrack.yaml",
-                   help="bytetrack.yaml | botsort.yaml")
+                   help="bytetrack | botsort (oder Pfad zu einer eigenen Tracker-YAML)")
+    p.add_argument("--track-buffer-sec", type=float, default=2.0,
+                   help="wie lange ein verlorener Track seine ID behaelt (Sekunden, Standard 2.0)")
+    p.add_argument("--ball-crop", action="store_true",
+                   help="Zoom-Pass: fehlt der Ball, Ausschnitt um die letzte Position hochskaliert nachpruefen")
+    p.add_argument("--ball-crop-frac", type=float, default=0.33,
+                   help="Ausschnittsbreite fuer den Zoom-Pass als Anteil der Bildbreite (Standard 0.33)")
+    p.add_argument("--ball-lost-max-sec", type=float, default=4.0,
+                   help="Zoom-Pass nur so lange nach der letzten Ballposition versuchen (Standard 4 s)")
     p.add_argument("--fps-step", type=int, default=1, help="jeden N-ten Frame")
     p.add_argument("--players-per-team", type=int, default=11, help="7 / 9 / 11 (Jugend)")
     p.add_argument("--teams", type=int, default=2)
@@ -672,6 +763,9 @@ def main():
         backend=args.backend, gpu_id=args.gpu_id, device=(args.device or ""),
         conf=args.conf, imgsz=args.imgsz,
         precision=args.precision, tracker=args.tracker, fps_step=max(1, args.fps_step),
+        track_buffer_sec=max(0.2, args.track_buffer_sec),
+        ball_crop=args.ball_crop, ball_crop_frac=max(0.1, min(1.0, args.ball_crop_frac)),
+        ball_lost_max_sec=max(0.5, args.ball_lost_max_sec),
     )
     if args.ball_model is not None:
         cfg.ball_model = args.ball_model

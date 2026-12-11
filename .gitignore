@@ -33,3 +33,10 @@ player_profiles.pkl
 
 # Web-Laufzeitdaten (Docker-Volume)
 /data/
+*_analysis_raw.jsonl
+*_analysis_post.json
+*_analysis_teams.json
+*_analysis_metrics.json
+*_stitch.json
+*_players.json
+*_job.log

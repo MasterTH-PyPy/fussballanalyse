@@ -53,7 +53,7 @@ def longest_gap(frames):
     """Längste zusammenhängende Strecke ohne Ball (in Frames)."""
     best = cur = 0
     for fr in frames:
-        if fr.get("b"):
+        if fr.get("b") and not fr.get("bi"):
             cur = 0
         else:
             cur += 1
@@ -67,7 +67,7 @@ def report(path, meta, frames, expect, miss_out=None):
         print(f"\n[{Path(path).name}] keine Frames.")
         return
     fps = (meta or {}).get("fps") or 0
-    with_ball = sum(1 for fr in frames if fr.get("b"))
+    with_ball = sum(1 for fr in frames if fr.get("b") and not fr.get("bi"))   # nur echte Detektionen
     counts = [len(fr.get("p") or []) for fr in frames]
     gap = longest_gap(frames)
     thin = sum(1 for c in counts if c < expect * 0.6)   # <60 % der erwarteten Spieler

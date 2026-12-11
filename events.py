@@ -184,7 +184,9 @@ def main():
                      f"{fmt_ts(h['end']):<7} {h['score']:<7.2f} {h['type']}")
     text = "\n".join(lines)
 
-    ball_frames = sum(1 for s in series if s["has_ball"])
+    # Erkennungsrate ehrlich: nur echte Detektionen zählen, nicht die von ball.py
+    # interpolierten Frames ("bi") — die helfen der Auswertung, nicht der Statistik
+    ball_frames = sum(1 for fr in frames if fr.get("b") and not fr.get("bi"))
     ball_pct = round(100 * ball_frames / len(series))
 
     txt_path.write_text(text + "\n", encoding="utf-8")
