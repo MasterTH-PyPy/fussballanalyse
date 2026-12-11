@@ -165,7 +165,7 @@ DEFAULT_SETTINGS = {
     "audit_retention_days": 180,
     "smtp": {"host": "", "port": 587, "user": "", "password": "", "from": "", "tls": True},
     "privacy_text": "",
-    "post": {"gap_sec": 2.5, "max_speed": 0.12, "color_max": 30.0,
+    "post": {"gap_sec": 2.5, "max_speed": 0.06, "color_max": 30.0,
              "ball_speed": 1.0, "ball_gap": 1.2},
 }
 
@@ -962,7 +962,8 @@ def _run_post(job, stem):
 def _merge_post(parts):
     """Stitch-/Ball-Statistik über Halbzeiten zusammenfassen."""
     out = {"tracks_before": 0, "tracks_after": 0, "merges": 0, "over_30s_before": 0,
-           "over_30s_after": 0, "ball_outliers": 0, "ball_interp": 0, "ball_pct_real": [], "ball_pct_interp": []}
+           "over_30s_after": 0, "ball_outliers": 0, "ball_interp": 0, "ball_pct_real": [], "ball_pct_interp": [],
+           "pct30_before": [], "pct30_after": [], "pct2m_before": [], "pct2m_after": []}
     any_ = False
     for p in parts:
         st, bl = (p or {}).get("stitch") or {}, (p or {}).get("ball") or {}
@@ -973,6 +974,11 @@ def _merge_post(parts):
             out["merges"] += st["merges"]
             out["over_30s_before"] += st["before"]["over_30s"]
             out["over_30s_after"] += st["after"]["over_30s"]
+            for k, src in (("pct30_before", ("before", "pct_in_30s")), ("pct30_after", ("after", "pct_in_30s")),
+                           ("pct2m_before", ("before", "pct_in_2min")), ("pct2m_after", ("after", "pct_in_2min"))):
+                v = st.get(src[0], {}).get(src[1])
+                if v is not None:
+                    out[k].append(v)
         if bl:
             any_ = True
             out["ball_outliers"] += bl.get("outliers_removed", 0)
@@ -981,7 +987,7 @@ def _merge_post(parts):
             out["ball_pct_interp"].append(bl.get("ball_pct_with_interp", 0))
     if not any_:
         return {}
-    for k in ("ball_pct_real", "ball_pct_interp"):
+    for k in ("ball_pct_real", "ball_pct_interp", "pct30_before", "pct30_after", "pct2m_before", "pct2m_after"):
         out[k] = round(sum(out[k]) / len(out[k])) if out[k] else None
     return out
 

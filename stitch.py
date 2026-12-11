@@ -37,11 +37,20 @@ except ImportError:                      # falls von woanders importiert
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from teams import rgb_to_lab, lab_dist
 
-# ── Standard-Schwellen ───────────────────────────────────────────────────────
+# ── Standard-Schwellen (an echten Jugendspielen kalibriert, 1080p, 30 fps) ───
+# Durchgang 1: kurze Lücken, eng — Fragmente, die der Tracker direkt verloren hat.
 GAP_SEC = 2.5         # max. Zeitlücke zwischen Ende A und Beginn B
 BASE_DIST = 0.03      # Grundtoleranz (Anteil Bildbreite), auch bei Lücke 0
-MAX_SPEED = 0.12      # zusätzliche Toleranz je Sekunde Lücke (Bildbreiten/s)
-AMBIG_MARGIN = 0.12   # zweitbeste Alternative näher als das -> Fall ist mehrdeutig, nicht verbinden
+MAX_SPEED = 0.06      # zusätzliche Toleranz je Sekunde Lücke (Bildbreiten/s)
+AMBIG_MARGIN = 0.06   # zweitbeste Alternative näher als das -> Fall ist mehrdeutig, nicht verbinden
+# Durchgang 2: auf den schon zusammengeführten, längeren Ketten mit größerer Lücke —
+# der Tracker-Puffer (2–3 s) sorgt dafür, dass echte Fortsetzungen meist erst nach
+# 3–7 s als neue ID auftauchen. Nur substanzielle Ketten (>= PASS2_MIN_N Beobachtungen),
+# damit Flacker-Fragmente keine Mehrdeutigkeit erzeugen.
+PASS2_GAP_SEC = 8.0
+PASS2_MAX_SPEED = 0.08
+PASS2_AMBIG = 0.06
+PASS2_MIN_N = 30
 COLOR_MAX = 30.0      # max. Lab-Distanz der Median-Trikotfarben (sonst kein Match)
 COLOR_MIN_OBS = 3     # ab so vielen Farbbeobachtungen zählt die Farbe
 COST_MAX = 1.0        # Gesamtkosten, ab denen ein Paar verworfen wird
@@ -193,6 +202,46 @@ def resolve(pairs, tracks, ambig_margin=AMBIG_MARGIN):
     return mapping, len(nxt)
 
 
+def merge_tracks(tracks, mapping):
+    """Ketten aus Durchgang 1 zu neuen (längeren) Tracks zusammenfassen — Eingabe
+    für Durchgang 2. Farbe = Median der Kettenglieder."""
+    agg = {}
+    for k in sorted(tracks, key=lambda k: tracks[k]["t0"]):
+        d = tracks[k]
+        r = mapping.get(k, k)
+        a = agg.get(r)
+        if a is None:
+            agg[r] = {"t0": d["t0"], "t1": d["t1"], "f0": d["f0"], "f1": d["f1"], "pts": list(d["pts"]),
+                      "n": d["n"], "lab": d["lab"], "cols": None, "_labs": [d["lab"]] if d["lab"] else []}
+        else:
+            a["t1"] = max(a["t1"], d["t1"])
+            a["f1"] = max(a["f1"], d["f1"])
+            a["pts"] += d["pts"]
+            a["n"] += d["n"]
+            if d["lab"]:
+                a["_labs"].append(d["lab"])
+    for a in agg.values():
+        a["pts"].sort()
+        if a["_labs"]:
+            a["lab"] = tuple(statistics.median(l[i] for l in a["_labs"]) for i in range(3))
+        del a["_labs"]
+    return agg
+
+
+def stitch_two_pass(tracks, width, gap_sec=GAP_SEC, base_dist=BASE_DIST, max_speed=MAX_SPEED,
+                    color_max=COLOR_MAX, ambig=AMBIG_MARGIN,
+                    gap2=PASS2_GAP_SEC, speed2=PASS2_MAX_SPEED, ambig2=PASS2_AMBIG, min_n2=PASS2_MIN_N):
+    """Mapping alte ID -> neue ID über beide Durchgänge; gibt (mapping, merges1, merges2)."""
+    pairs = find_merges(tracks, width, gap_sec, base_dist, max_speed, color_max)
+    m1, n1 = resolve(pairs, tracks, ambig)
+    chains = merge_tracks(tracks, m1)
+    big = {k: v for k, v in chains.items() if v["n"] >= min_n2}
+    pairs2 = find_merges(big, width, gap2, base_dist, speed2, color_max)
+    m2, n2 = resolve(pairs2, big, ambig2)
+    final = {k: m2.get(m1.get(k, k), m1.get(k, k)) for k in tracks}
+    return final, n1, n2
+
+
 def apply_mapping(frames, mapping):
     """IDs in 'p' und 'c' umschreiben. Kollisionen (zwei Tracks im selben Frame
     auf dieselbe neue ID) behalten die Original-ID des zweiten."""
@@ -229,11 +278,16 @@ def stats(tracks, mapping=None):
     else:
         tr = tracks
     durs = sorted(d["t1"] - d["t0"] for d in tr.values())
+    tot = sum(d["n"] for d in tr.values()) or 1
     return {
         "tracks": len(tr),
         "median_sec": round(statistics.median(durs), 1) if durs else 0,
         "over_30s": sum(1 for x in durs if x >= 30),
         "over_5min": sum(1 for x in durs if x >= 300),
+        # Anteil aller Spieler-Detektionen, die in Tracks >= 30 s / >= 2 min liegen —
+        # das ist die Messgröße, die für Namen/Statistik zählt (nicht die Track-Anzahl)
+        "pct_in_30s": round(100 * sum(d["n"] for d in tr.values() if d["t1"] - d["t0"] >= 30) / tot),
+        "pct_in_2min": round(100 * sum(d["n"] for d in tr.values() if d["t1"] - d["t0"] >= 120) / tot),
     }
 
 
@@ -243,12 +297,12 @@ def run(path, out_path=None, gap_sec=GAP_SEC, base_dist=BASE_DIST, max_speed=MAX
     width = (meta or {}).get("width") or 1920
     tracks = build_tracks(frames)
     before = stats(tracks)
-    pairs = find_merges(tracks, width, gap_sec, base_dist, max_speed, color_max)
-    mapping, merges = resolve(pairs, tracks)
+    mapping, n1, n2 = stitch_two_pass(tracks, width, gap_sec, base_dist, max_speed, color_max)
+    merges = n1 + n2
     after = stats(tracks, mapping)
-    res = {"before": before, "after": after, "merges": merges,
+    res = {"before": before, "after": after, "merges": merges, "merges_pass1": n1, "merges_pass2": n2,
            "params": {"gap_sec": gap_sec, "base_dist": base_dist, "max_speed": max_speed,
-                      "color_max": color_max}}
+                      "color_max": color_max, "gap2": PASS2_GAP_SEC, "speed2": PASS2_MAX_SPEED}}
     if dry_run:
         return res, meta, frames
     if id_offset:

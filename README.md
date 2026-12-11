@@ -160,7 +160,11 @@ zerfällt pro Spiel in dutzende Fragmente (7.000+ IDs sind normal). `stitch.py`
 klebt Fragmente zusammen, wenn das zweite dort beginnt, wo das erste (mit seiner
 Bewegung fortgeschrieben) aufgehört hat, die Zeitlücke klein ist und die
 Trikotfarben passen; mehrdeutige Fälle (Zweikampf, Überkreuzen) bleiben bewusst
-getrennt. `ball.py` entfernt Ball-Ausreißer (Stutzen, Schilder) und interpoliert
+getrennt. Zwei Durchgänge: erst kurze Lücken eng, dann auf den entstandenen
+Ketten Lücken bis 8 s (der Tracker-Puffer sorgt dafür, dass echte Fortsetzungen
+meist erst nach 3–7 s als neue ID auftauchen). Messgröße ist der Anteil der
+Spielzeit in Tracks ≥ 30 s / ≥ 2 min — an echten Jugendspielen von 45 % auf
+~77 % bzw. 3 % auf ~22 %, ohne verdächtige Verbindungen. `ball.py` entfernt Ball-Ausreißer (Stutzen, Schilder) und interpoliert
 kurze Lücken (Flag `bi`, zählt nicht in die Erkennungsrate). Der Tracker-Rohstand
 bleibt als `*_analysis_raw.jsonl` erhalten; jeder weitere Lauf setzt darauf auf.
 Die Web-App macht das automatisch nach jedem Tracking und bei „Neu auswerten".

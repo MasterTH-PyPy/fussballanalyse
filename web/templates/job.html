@@ -469,7 +469,8 @@ function showResult(j){
   const po=j.post||{};
   if(po.tracks_before){
     document.getElementById("trackinfo").textContent=
-      `Tracks: ${po.tracks_before} Fragmente → ${po.tracks_after} nach Zusammenführen (${po.merges} Verbindungen; ≥30 s: ${po.over_30s_before} → ${po.over_30s_after})`
+      `Tracks: ${po.tracks_before} Fragmente → ${po.tracks_after} (${po.merges} Verbindungen)`
+      +(po.pct30_after!=null?` · Spielzeit in Tracks ≥30 s: ${po.pct30_before} % → ${po.pct30_after} %, ≥2 min: ${po.pct2m_before} % → ${po.pct2m_after} %`:` · ≥30 s: ${po.over_30s_before} → ${po.over_30s_after}`)
       +(po.ball_outliers!=null?` · Ball: ${po.ball_outliers} Ausreißer entfernt, ${po.ball_interp} Frames interpoliert`:"");
   }
   if(j.ball_pct!=null) document.getElementById("ballinfo").textContent="Ball in "+j.ball_pct+"% der Frames erkannt"

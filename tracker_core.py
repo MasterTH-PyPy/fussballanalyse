@@ -68,7 +68,12 @@ class Config:
     backend: str = "openvino"        # openvino (Intel Arc/XPU) | cuda (NVIDIA) | cpu
     gpu_id: int = 0                  # welche GPU bei Multi-GPU (0, 1, ...) — eine pro Analyse
     device: str = ""                 # leer = automatisch aus backend/gpu_id abgeleitet
-    conf: float = 0.30
+    # conf gilt fuer die Detektionen, die der Tracker ueberhaupt sieht. ByteTrack/BoT-SORT
+    # leben davon, auch schwache Detektionen (0.1–0.3) zum Weiterfuehren bestehender
+    # Tracks zu nutzen (zweite Zuordnungsstufe) — mit conf 0.30 bekamen sie die nie.
+    # Neue Tracks entstehen weiterhin erst ab new_track_thresh (0.25) der Tracker-YAML.
+    conf: float = 0.15
+    ball_main_conf: float = 0.25     # Ball aus dem Hauptmodell nur ab dieser Konfidenz
     iou: float = 0.45
     imgsz: int = 1280
     precision: str = "fp16"          # fp16 | int8 | fp32  (betrifft nur den OpenVINO-Export)
@@ -593,7 +598,7 @@ def run(video: str, model_pt: str, cfg: Config,
             for (x1, y1, x2, y2), cl, cf, tid in zip(xyxy, clss, confs, ids):
                 if cl == cfg.person_class:
                     persons.append((x1, y1, x2, y2, int(tid), float(cf)))
-                elif cl == cfg.ball_class and (ball is None or cf > ball[4]):
+                elif cl == cfg.ball_class and cf >= cfg.ball_main_conf and (ball is None or cf > ball[4]):
                     ball = (x1, y1, x2, y2, float(cf))
 
         # Ball vom Spezialmodell holen: überschreibt den Ball des Hauptmodells, wenn es
@@ -727,7 +732,10 @@ def build_parser():
                    help="Optionaler expliziter Device-Override (sonst aus --backend/--gpu-id)")
     p.add_argument("--precision", default="fp16", choices=["fp16", "int8", "fp32"])
     p.add_argument("--imgsz", type=int, default=1280)
-    p.add_argument("--conf", type=float, default=0.30)
+    p.add_argument("--conf", type=float, default=0.15,
+                   help="Detektionsschwelle fuer den Tracker (niedrig = schwache Detektionen halten Tracks am Leben)")
+    p.add_argument("--ball-main-conf", type=float, default=0.25,
+                   help="Ball aus dem Hauptmodell erst ab dieser Konfidenz (Standard 0.25)")
     p.add_argument("--ball-model", default=None,
                    help="optionales Ball-Spezialmodell (.pt oder OpenVINO-Verzeichnis); leer = aus")
     p.add_argument("--ball-conf", type=float, default=None,
@@ -776,7 +784,7 @@ def main():
     cfg = Config(
         players_per_team=args.players_per_team, teams=args.teams,
         backend=args.backend, gpu_id=args.gpu_id, device=(args.device or ""),
-        conf=args.conf, imgsz=args.imgsz,
+        conf=args.conf, ball_main_conf=args.ball_main_conf, imgsz=args.imgsz,
         precision=args.precision, tracker=args.tracker, fps_step=max(1, args.fps_step),
         track_buffer_sec=max(0.2, args.track_buffer_sec), gmc=args.gmc,
         ball_crop=args.ball_crop, ball_crop_frac=max(0.1, min(1.0, args.ball_crop_frac)),
