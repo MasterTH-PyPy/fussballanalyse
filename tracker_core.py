@@ -78,6 +78,7 @@ class Config:
     # bedeutet. Standard-YAML: 30 Frames (bei fps_step 2 nur 2,4 s). Längerer Puffer
     # = weniger ID-Wechsel bei Verdeckung; der Rest erledigt stitch.py nachträglich.
     track_buffer_sec: float = 2.0
+    gmc: bool = False                # BoT-SORT: Kamerabewegungs-Kompensation pro Frame (CPU-teuer)
 
     # Optionales Ball-Spezialmodell: zweiter Inferenz-Pass NUR für den Ball.
     # Leer = aus (altes Verhalten, Ball kommt aus dem Hauptmodell). Pfad zu einem
@@ -219,7 +220,8 @@ def ensure_openvino_export(model_pt: str, cfg: Config) -> Path:
     return out
 
 
-def make_tracker_yaml(tracker: str, buffer_sec: float, src_fps: float, fps_step: int) -> str:
+def make_tracker_yaml(tracker: str, buffer_sec: float, src_fps: float, fps_step: int,
+                      gmc: bool = False) -> str:
     """Tracker-Konfiguration mit track_buffer in Frames (aus Sekunden) schreiben.
 
     'bytetrack'/'botsort' (mit oder ohne .yaml) werden aus den ultralytics-Defaults
@@ -236,6 +238,12 @@ def make_tracker_yaml(tracker: str, buffer_sec: float, src_fps: float, fps_step:
         return tracker
     frames = max(5, int(round(buffer_sec * src_fps / max(1, fps_step))))
     base["track_buffer"] = frames
+    # BoT-SORT rechnet standardmaessig pro Frame eine globale Kamerabewegung auf der
+    # CPU (sparseOptFlow) — bei 4 parallelen Laeufen auf 1280 px frisst das die CPU
+    # und halbiert die fps. Bei fester Kamera bringt es nichts, bei Schwenks wenig
+    # (der Kamera-Ausgleich laeuft ohnehin nachgelagert). Nur auf Wunsch (--gmc).
+    if base.get("tracker_type") == "botsort" and not gmc:
+        base["gmc_method"] = "none"
     fd, path = tempfile.mkstemp(prefix="tracker_", suffix=".yaml")
     os.close(fd)
     YAML.save(path, base)
@@ -523,7 +531,7 @@ def run(video: str, model_pt: str, cfg: Config,
         h, m, s = sec // 3600, (sec % 3600) // 60, sec % 60
         return f"{h:d}:{m:02d}:{s:02d}" if h else f"{m:02d}:{s:02d}"
 
-    tracker_yaml = make_tracker_yaml(cfg.tracker, cfg.track_buffer_sec, src_fps, cfg.fps_step)
+    tracker_yaml = make_tracker_yaml(cfg.tracker, cfg.track_buffer_sec, src_fps, cfg.fps_step, cfg.gmc)
     track_kwargs = dict(
         persist=True, device=cfg.device, imgsz=cfg.imgsz,
         conf=cfg.conf, iou=cfg.iou, classes=[cfg.person_class, cfg.ball_class],
@@ -726,6 +734,8 @@ def build_parser():
                    help="bytetrack | botsort (oder Pfad zu einer eigenen Tracker-YAML)")
     p.add_argument("--track-buffer-sec", type=float, default=2.0,
                    help="wie lange ein verlorener Track seine ID behaelt (Sekunden, Standard 2.0)")
+    p.add_argument("--gmc", action="store_true",
+                   help="BoT-SORT: Kamerabewegung pro Frame kompensieren (sparseOptFlow, CPU-teuer; Standard aus)")
     p.add_argument("--ball-crop", action="store_true",
                    help="Zoom-Pass: fehlt der Ball, Ausschnitt um die letzte Position hochskaliert nachpruefen")
     p.add_argument("--ball-crop-frac", type=float, default=0.33,
@@ -766,7 +776,7 @@ def main():
         backend=args.backend, gpu_id=args.gpu_id, device=(args.device or ""),
         conf=args.conf, imgsz=args.imgsz,
         precision=args.precision, tracker=args.tracker, fps_step=max(1, args.fps_step),
-        track_buffer_sec=max(0.2, args.track_buffer_sec),
+        track_buffer_sec=max(0.2, args.track_buffer_sec), gmc=args.gmc,
         ball_crop=args.ball_crop, ball_crop_frac=max(0.1, min(1.0, args.ball_crop_frac)),
         ball_lost_max_sec=max(0.5, args.ball_lost_max_sec),
     )
