@@ -1,0 +1,7 @@
+{% if nav %}<span class="navuser">{{ nav.user }}</span>
+  <a href="/">Spiele</a>
+  <a href="/label">Ball-Labeling</a>
+  {% if nav.analyze %}<a href="/analyse">Analyseabend</a>
+  <a href="/team">Spieler</a>{% endif %}
+  {% if nav.admin %}<a href="/admin">Admin</a>{% endif %}
+  <a href="/logout">abmelden</a>{% endif %}

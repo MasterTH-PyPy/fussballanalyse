@@ -1622,8 +1622,10 @@ def _branding_ctx():
     vid = active_vid()
     v = (load_vereine().get(vid) or {}) if vid else {}
     sp = sport_cfg(v.get("sport") or DEFAULT_SPORT)
+    u = cur()
+    nav = {"user": u, "analyze": can_analyze(), "admin": is_admin()} if u else None
     return {"brand_logo": (url_for("branding_logo", vid=vid) if v.get("logo") else None),
-            "sport_name": sp["name"], "sport_icon": sp["icon"]}
+            "sport_name": sp["name"], "sport_icon": sp["icon"], "nav": nav}
 
 
 @app.route("/admin/presets", methods=["POST"])
@@ -1892,6 +1894,7 @@ def index():
 def analyse_evening():
     """Analyseabend: eigenständige, gruppierte Marker-/Skizzen-Präsentation (nur Staff)."""
     require(can_analyze())
+    ver = load_vereine()
     visible = [m for m in matches.values() if can_view(m)]
     visible.sort(key=lambda m: (m.get("date") or "", m.get("created") or 0))
     items, mlist = [], []
@@ -1899,8 +1902,9 @@ def analyse_evening():
         mid = m["id"]
         label = f'{m.get("home") or "Heim"} – {m.get("away") or "Gast"}'
         date = m.get("date") or ""
+        vid = m.get("verein") or ""
         gids = [g for g in (m.get("shared_groups") or []) if isinstance(g, str)]
-        mlist.append({"id": mid, "label": label, "date": date, "groups": gids})
+        mlist.append({"id": mid, "label": label, "date": date, "groups": gids, "verein": vid})
         for user, lst in (m.get("user_highlights") or {}).items():
             for h in (lst or []):
                 items.append({"kind": "marker", "mid": mid, "t": round(float(h.get("t", 0)), 2),
@@ -1914,9 +1918,17 @@ def analyse_evening():
                 items.append({"kind": "sketch", "mid": mid, "t": round(float(s.get("t", 0)), 2),
                               "date": date, "mlabel": label, "sid": s["id"], "by": user,
                               "url": url_for("sketch_png", mid=mid, sid=s["id"])})
-    groups = sorted(({"gid": gid, "name": g.get("name", "")}
+    groups = sorted(({"gid": gid, "name": g.get("name", ""), "verein": g.get("verein", "")}
                      for gid, g in my_groups().items()), key=lambda x: x["name"].lower())
-    return render_template("analyse.html", items=items, mlist=mlist, groups=groups, me=cur())
+    seen, vlist = set(), []
+    for mm in mlist:
+        vid = mm["verein"]
+        if vid and vid not in seen:
+            seen.add(vid)
+            vlist.append({"vid": vid, "name": (ver.get(vid) or {}).get("name", "") or vid})
+    vlist.sort(key=lambda x: x["name"].lower())
+    return render_template("analyse.html", items=items, mlist=mlist, groups=groups,
+                           vlist=vlist, me=cur())
 
 
 @app.route("/match/new", methods=["POST"])

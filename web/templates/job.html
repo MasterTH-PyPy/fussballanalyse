@@ -15,7 +15,8 @@
   <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}{{ sport_icon }} {{ sport_name }}<b>analyse</b></div>
   <div class="right">
     {% if match %}<a href="/match/{{ match.id }}">← {{ match.home }} vs {{ match.away }}</a>
-    {% else %}<a href="/">← Spiele</a>{% endif %}
+    <span class="sep">|</span>{% endif %}
+    {% include "_nav.html" %}
   </div>
 </div>
 

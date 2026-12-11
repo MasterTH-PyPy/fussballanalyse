@@ -22,7 +22,12 @@ strong{font-weight:700}
   border-bottom:1px solid var(--border)}
 .topbar .brand{font-weight:800;font-size:1.05rem;letter-spacing:.01em;color:var(--text)}
 .topbar .brand b{color:var(--accent)}
-.topbar .right{font-size:.86rem;color:var(--muted);display:flex;gap:.9rem;align-items:center}
+.topbar .right{font-size:.86rem;color:var(--muted);display:flex;gap:.3rem .9rem;
+  align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.topbar .right a{padding:.2rem .15rem;border-bottom:2px solid transparent}
+.topbar .right a:hover{border-bottom-color:var(--accent)}
+.topbar .right .navuser{color:var(--muted);font-weight:600;margin-right:.2rem}
+.topbar .right .sep{opacity:.35}
 
 /* Cards / boxes */
 .box,form.new,.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}
