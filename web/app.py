@@ -4191,10 +4191,12 @@ def job_page(jid):
     mm = matches.get(job.get("match_id"))
     can_rc = is_admin() or cur() == job.get("owner") or cur() == job.get("started_by")
     audit("analyse_view", jid, f"{mm.get('home', '?')} vs {mm.get('away', '?')}" if mm else "", once_per=3600)
-    assignable = assignable_players(mm) if (mm and can_manage(mm)) else []
+    assign_groups = assignable_groups(mm) if (mm and can_manage(mm)) else []
+    assignable = [u for grp in assign_groups for u in grp["players"]]
     return render_template("job.html", job=job, match=mm,
                            hl_types=sport_cfg(sport_of_match(mm))["hl"], can_recompute=can_rc,
                            can_manage=(can_manage(mm) if mm else False), assignable=assignable,
+                           assign_groups=assign_groups,
                            is_admin=is_admin(), me=cur())
 
 
@@ -4382,18 +4384,36 @@ def assignable_players(mm):
     Spiel freigegeben ist (+ einzeln freigegebene Spieler). Ist das Spiel noch für
     keine Gruppe freigegeben, die Spieler aus den Gruppen des angemeldeten Trainers.
     Immer nur mit Einwilligung — und nie der ganze Verein."""
+    return [u for grp in assignable_groups(mm) for u in grp["players"]]
+
+
+def assignable_groups(mm):
+    """Wie assignable_players, aber gruppiert nach Herkunft (für die Auswahl im Overlay):
+    [{"label": "D2 - 2026", "players": [...]}, {"label": "einzeln freigegeben", ...}, ...]"""
     users = load_users()
     g = load_groups()
-    out = set()
+
+    def ok(u):
+        rec = users.get(u) or {}
+        return (rec.get("verein") == mm.get("verein") and _rec_has(rec, "spieler") and has_consent(u, users))
+
+    out, seen = [], set()
     for gid in (mm.get("shared_groups") or []):
         grp = g.get(gid) if isinstance(gid, str) else None
         if grp and grp.get("verein") == mm.get("verein"):
-            out.update(grp.get("players") or [])
-    out.update(u for u in (mm.get("shared") or []) if _rec_has(users.get(u) or {}, "spieler"))
-    if not out:
-        out.update(players_of(cur()))
-    return sorted(u for u in out if (users.get(u) or {}).get("verein") == mm.get("verein")
-                  and _rec_has(users.get(u) or {}, "spieler") and has_consent(u, users))
+            pl = sorted(u for u in (grp.get("players") or []) if ok(u) and u not in seen)
+            if pl:
+                out.append({"label": grp.get("name") or "Gruppe", "players": pl})
+                seen.update(pl)
+    single = sorted(u for u in (mm.get("shared") or []) if ok(u) and u not in seen)
+    if single:
+        out.append({"label": "einzeln freigegeben", "players": single})
+        seen.update(single)
+    if not seen:
+        own = sorted(u for u in players_of(cur()) if ok(u))
+        if own:
+            out.append({"label": "eigene Gruppen (Spiel noch nicht freigegeben)", "players": own})
+    return out
 
 def _players_file(job):
     return str(Path(job["video"]).with_suffix("")) + "_players.json"

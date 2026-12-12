@@ -71,7 +71,10 @@
           <canvas id="overlay"></canvas>
           <div id="assignbox">
             <div class="hint" id="assignttl">Track #?</div>
-            <select id="assignsel"><option value="">— niemand —</option>{% for u in assignable %}<option value="{{ u }}">{{ u }}</option>{% endfor %}</select>
+            <select id="assignsel"><option value="">— niemand —</option>
+              {% for grp in assign_groups %}<optgroup label="{{ grp.label }}">{% for u in grp.players %}<option value="{{ u }}">{{ u }}</option>{% endfor %}</optgroup>{% endfor %}
+            </select>
+            <div class="hint" style="font-size:.75rem;margin-bottom:.3rem">Auswahl = Spieler der freigegebenen Gruppen/Personen (Spielseite → Freigabe)</div>
             <div class="row" style="gap:.4rem"><button type="button" id="assignok">zuordnen</button><button type="button" class="del" id="assigncancel">abbrechen</button></div>
           </div>
           <div id="skView" style="display:none;position:absolute;inset:0;background:#000;z-index:4">
