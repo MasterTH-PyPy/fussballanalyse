@@ -250,9 +250,11 @@
     <form class="box" method="post" action="/admin/presets">
       <table>
         <tr><th>Stufe</th><th>Modell</th><th>Auflösung</th><th>jeder N-te</th><th>Tracker</th><th>ID-Puffer (s)</th><th>Ball-Zoom</th></tr>
-        {% for k in preset_keys %}
+        {% for k in presets %}
         <tr>
-          <td><b>{{ preset_labels[k] }}</b></td>
+          <td>{% if k in builtin_keys %}<b>{{ preset_labels[k] }}</b>{% else %}
+            <input name="{{ k }}_label" value="{{ presets[k].label }}" maxlength="40" style="width:7rem;font-weight:600" title="Name der Stufe">
+            <label class="hint" style="display:block;white-space:nowrap;margin-top:.2rem"><input type="checkbox" name="{{ k }}_admin_only" {{ 'checked' if presets[k].admin_only }}> nur Admin</label>{% endif %}</td>
           <td><input name="{{ k }}_model" value="{{ presets[k].model }}" list="yolo_models" autocomplete="off" style="width:100%;min-width:7rem"></td>
           <td><input type="number" name="{{ k }}_imgsz" value="{{ presets[k].imgsz }}" min="320" step="32" style="width:5.5rem"></td>
           <td><input type="number" name="{{ k }}_fps_step" value="{{ presets[k].fps_step }}" min="1" style="width:4rem"></td>
@@ -260,7 +262,9 @@
           <td><input type="number" name="{{ k }}_track_buffer" value="{{ presets[k].track_buffer }}" min="0.2" max="30" step="0.5" style="width:4.5rem"></td>
           <td><input type="checkbox" name="{{ k }}_ball_crop" {{ 'checked' if presets[k].ball_crop }}></td>
         </tr>
-        <tr><td></td><td colspan="6"><input name="{{ k }}_ball_model" value="{{ presets[k].ball_model }}" placeholder="Ball-Spezialmodell (optional, Pfad im Container, z. B. /data/balldata/runs/ball/weights/best.pt)" autocomplete="off" style="width:100%;font-size:.85rem"></td></tr>
+        <tr><td>{% if k not in builtin_keys %}<button type="submit" form="preset_del_{{ k }}" class="del" onclick="return confirm('Stufe „{{ presets[k].label }}" löschen?')">löschen</button>{% endif %}</td>
+          <td colspan="6">{% if k not in builtin_keys %}<input name="{{ k }}_desc" value="{{ presets[k].desc }}" maxlength="80" placeholder="Beschreibung (steht im Auswahlmenü)" autocomplete="off" style="width:100%;font-size:.85rem;margin-bottom:.3rem">{% endif %}
+          <input name="{{ k }}_ball_model" value="{{ presets[k].ball_model }}" placeholder="Ball-Spezialmodell (optional, Pfad im Container, z. B. /data/balldata/runs/ball/weights/best.pt)" autocomplete="off" style="width:100%;font-size:.85rem"></td></tr>
         {% endfor %}
       </table>
       <p class="hint" style="margin:.5rem 0 0"><b>ID-Puffer:</b> wie lange ein verlorener Spieler-Track seine ID behält (Verdeckung, Schwenk) — länger = weniger ID-Wechsel.
@@ -268,6 +272,7 @@
         hochskaliert nachgeprüft (zweite Inferenz nur in diesen Frames). Ball-Modell: mit <code>train_ball.py</code> aus den Labels trainieren.</p>
       <button type="submit" style="margin-top:.9rem">Speichern</button>
     </form>
+    {% for k in presets if k not in builtin_keys %}<form id="preset_del_{{ k }}" method="post" action="/admin/presets/delete"><input type="hidden" name="key" value="{{ k }}"></form>{% endfor %}
     <form class="box row" method="post" action="/admin/presets/add" style="gap:.5rem;align-items:flex-end;flex-wrap:wrap">
       <label class="f">Neue Stufe<input name="label" placeholder="z. B. test-2560" required maxlength="40" style="width:11rem"></label>
       <label class="f">als Kopie von<select name="copy_from" style="width:auto">{% for k, p in preset_list %}<option value="{{ k }}">{{ p.label }}</option>{% endfor %}</select></label>

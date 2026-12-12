@@ -439,6 +439,21 @@ Dateien in `data/`.
 **Backup:** `data/` komplett sichern (Videos + `app.db`). Die Datenbank allein
 konsistent kopieren: `sqlite3 data/app.db ".backup data/app-backup.db"`.
 
+### Code-Aufbau (web/)
+
+| Modul | Inhalt |
+|---|---|
+| `app.py` | Einstieg (`gunicorn app:app`): lädt die Module, startet Migration, Rebuild und Housekeeping |
+| `core.py` | Flask-App, Konfiguration, Qualitätsstufen, Einstellungen, GPU-Slots, Job-Queue, `jobs`/`matches` |
+| `auth.py` | Nutzer, Vereine, Gruppen, Rollen/Rechte, Zugriffsprotokoll, Einwilligung, Login-Bremse, Request-Gate |
+| `engine.py` | Tracker-/Nachbearbeitungs-Subprozesse, Worker-Threads, Job-Lebenszyklus, Mail |
+| `persist.py` | Spiel-/Analyse-Metadaten, Rebuild beim Start, Schema-Migrationen, Kamerabewegungs-Worker |
+| `store.py` | SQLite-Zugriff |
+| `views_*.py` | Routen nach Bereich: auth, admin, team, match, report, motion, sketch, upload, job, storage |
+
+Die Module bauen in dieser Reihenfolge aufeinander auf (core → auth → engine → persist → views);
+Rückwärts-Abhängigkeiten gibt es nicht.
+
 ### Upgrade / Migration
 
 Datenschema wird versioniert (`data/meta.json`). Beim Start laufen nötige

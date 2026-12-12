@@ -99,7 +99,7 @@ with open(src, "rb") as f:
     r = c.post(f"/match/{mid}/upload", data={"video": (f, "mini.mp4")}, content_type="multipart/form-data")
 check(r.status_code == 302 and m.get("video"), "Upload")
 # Stück-Upload: Datei in 3 Teilen, Reihenfolge vertauscht, ein Teil doppelt
-A.UPLOAD_CHUNK = 20000
+A.UPLOAD_CHUNK = A.views_upload.UPLOAD_CHUNK = 20000   # Modul-Variable, nicht nur der Re-Export
 raw = src.read_bytes()
 parts = [raw[i:i + A.UPLOAD_CHUNK] for i in range(0, len(raw), A.UPLOAD_CHUNK)]
 uid = "abc123def456"
@@ -341,6 +341,9 @@ r = c.post("/admin/presets/add", data={"label": "Test 2560", "copy_from": "gruen
 check(r.status_code == 302 and "test-2560" in A.PRESETS and A.PRESETS["test-2560"]["admin_only"], "Stufe angelegt (nur Admin)")
 r = c.get(f"/match/{mid}")
 check(b"Test 2560" in r.data, "Admin sieht Test-Stufe")
+r = c.get("/admin")
+check(b'name="test-2560_imgsz"' in r.data and b'name="test-2560_admin_only"' in r.data and b'id="preset_del_test-2560"' in r.data,
+      "Admin-Tabelle zeigt eigene Stufe (editierbar, nur-Admin, löschen)")
 login("trainer1")
 r = c.get(f"/match/{mid}")
 check(b"Test 2560" not in r.data, "Trainer sieht Test-Stufe nicht")
@@ -357,7 +360,7 @@ r = c.post("/admin/presets", data={"test-2560_model": "yolo26l.pt", "test-2560_i
                                    "test-2560_tracker": "botsort", "test-2560_track_buffer": "3", "test-2560_label": "Test 2560",
                                    "test-2560_desc": "Versuch"})
 check(A.PRESETS["test-2560"]["imgsz"] == 2560 and not A.PRESETS["test-2560"]["admin_only"], "Stufe bearbeitet, Häkchen aus")
-A.PRESETS = A.load_presets()
+A.PRESETS.clear(); A.PRESETS.update(A.load_presets())
 check(A.PRESETS["test-2560"]["imgsz"] == 2560 and A.PRESETS["test-2560"]["desc"] == "Versuch", "Stufe persistiert")
 r = c.post("/admin/presets/delete", data={"key": "test-2560"})
 check("test-2560" not in A.PRESETS, "Stufe gelöscht")
