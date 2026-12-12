@@ -195,7 +195,13 @@
              <option value="normal" selected>normal (empfohlen)</option>
              <option value="gruendlich">gründlich (genau, langsam)</option>
            </select>
-           <label class="ck" style="display:block;margin-top:.6rem"><input type="checkbox" name="split" checked> Halbzeiten getrennt analysieren (schneller)</label>
+           <label class="f" style="margin-top:.6rem">Parallele Streams
+             <select name="streams" style="width:auto;display:inline-block;margin-left:.4rem">
+               <option value="auto" selected>auto (alle freien GPU-Streams, max. {{ total_slots }})</option>
+               {% for n in [1, 2, 4, 8, 16] if n <= total_slots %}<option value="{{ n }}">{{ n }}</option>{% endfor %}
+             </select></label>
+           <p class="hint" style="margin:.2rem 0 0">Das Spiel wird in gleich lange Abschnitte geteilt, die gleichzeitig auf allen GPUs laufen
+             ({{ num_gpus }} GPU{{ 's' if num_gpus > 1 }} × {{ slots_per_gpu }} Streams). Die Abschnittsgrenzen kittet der Nachlauf.</p>
            <button type="submit" style="margin-top:.6rem">Analyse starten</button>
          </form>
        </div>

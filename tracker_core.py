@@ -263,6 +263,24 @@ def make_tracker_yaml(tracker: str, buffer_sec: float, src_fps: float, fps_step:
     return path
 
 
+def segment_range(start_f, end_f, ht_s, ht_e, segment, segments):
+    """Frame-Bereich [a, b] des Segments 'segment' (1-basiert) von 'segments', gleich
+    verteilt über die Spielzeit ohne Pause."""
+    pause = (int(ht_s), int(ht_e)) if (ht_s and ht_e and ht_s < ht_e) else None
+    play = (end_f - start_f + 1)
+    if pause:
+        play -= max(0, min(pause[1], end_f) - max(pause[0], start_f))
+
+    def to_frame(off):            # Spielzeit-Offset -> echter Frame (Pause überspringen)
+        f = start_f + off
+        if pause and f >= pause[0]:
+            f += pause[1] - pause[0]
+        return f
+    a = to_frame(play * (segment - 1) // segments)
+    b = to_frame(play * segment // segments - 1) if segment < segments else end_f
+    return max(start_f, a), min(end_f, b)
+
+
 def resolve_device(cfg: "Config") -> str:
     """Effektiver ultralytics-Device-String aus Backend + GPU-ID (oder Override)."""
     if cfg.device:
@@ -453,7 +471,8 @@ def run(video: str, model_pt: str, cfg: Config,
         marks_path: Optional[str], decode_backend: str,
         benchmark: bool, preview: bool, max_frames: Optional[int],
         progress: bool = False, progress_every: float = 1.0,
-        out_path: Optional[str] = None, half: Optional[int] = None):
+        out_path: Optional[str] = None, half: Optional[int] = None,
+        segment: Optional[int] = None, segments: int = 1):
 
     model = load_tracker_model(model_pt, cfg)
 
@@ -499,6 +518,15 @@ def run(video: str, model_pt: str, cfg: Config,
         start_f = int(marks["ht_end"])
         ht_s = ht_e = None
 
+    # Segment I von N: die reine Spielzeit (ohne Pause) in N gleich lange Stücke teilen.
+    # Ein Stück darf die Pause enthalten — die wird im Loop ohnehin übersprungen.
+    # So lasten beliebig viele GPU-Streams ein Spiel gleichmäßig aus; die
+    # Fragmentgrenzen kittet stitch.py hinterher.
+    if segment is not None and segments > 1:
+        seg_start, seg_end = segment_range(start_f, end_f, ht_s, ht_e, segment, segments)
+        print(f"[Segment] {segment}/{segments}: Frames {seg_start}..{seg_end}")
+        start_f, end_f = seg_start, seg_end
+
     # Analyse-Ausgabe (JSONL): Meta-Kopf + pro Frame Spieler-/Ball-Positionen
     out_f = None
     if out_path:
@@ -508,6 +536,7 @@ def run(video: str, model_pt: str, cfg: Config,
             "width": width, "height": height,
             "players_per_team": cfg.players_per_team, "teams": cfg.teams,
             "start_frame": start_f, "fps_step": cfg.fps_step, "half": half,
+            "segment": [segment, segments] if segment is not None else None,
         }) + "\n")
 
     print(f"\n[Engine] {total} Frames @ {src_fps:.1f} fps | Analyse {start_f}..{end_f} "
@@ -761,6 +790,9 @@ def build_parser():
     p.add_argument("--fps-step", type=int, default=1, help="jeden N-ten Frame")
     p.add_argument("--players-per-team", type=int, default=11, help="7 / 9 / 11 (Jugend)")
     p.add_argument("--teams", type=int, default=2)
+    p.add_argument("--segment", type=int, default=None,
+                   help="Segment I (1-basiert) von --segments N: Spielzeit gleichmaessig aufteilen (Ausgabe _sI)")
+    p.add_argument("--segments", type=int, default=1, help="Anzahl Segmente (siehe --segment)")
     p.add_argument("--half", type=int, default=None, choices=[1, 2],
                    help="nur 1. oder 2. Halbzeit analysieren (teilt an den Marks ht_start/ht_end); "
                         "beide Halbzeiten parallel je GPU = halbe Wall-Time")
@@ -822,7 +854,7 @@ def main():
     if args.pick_marks:
         pick_marks_interactive(args.video, marks_path)
 
-    suffix = f"_h{args.half}" if args.half else ""
+    suffix = f"_h{args.half}" if args.half else (f"_s{args.segment}" if args.segment else "")
     out_path = None if args.no_out else (
         args.out or str(Path(args.video).with_name(Path(args.video).stem + suffix + "_analysis.jsonl")))
 
@@ -831,7 +863,8 @@ def main():
         benchmark=args.benchmark, preview=not args.no_preview,
         max_frames=args.max_frames,
         progress=args.progress, progress_every=args.progress_every,
-        out_path=out_path, half=args.half)
+        out_path=out_path, half=args.half,
+        segment=args.segment, segments=max(1, args.segments))
 
 
 if __name__ == "__main__":

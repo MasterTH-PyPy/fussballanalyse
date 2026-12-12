@@ -196,7 +196,18 @@ def base_domain():
 
 
 PRESETS = load_presets()
-NUM_GPUS = max(1, int(os.environ.get("NUM_GPUS", "2")))        # vorhandene GPUs
+def _detect_gpus():
+    """GPUs dynamisch: NUM_GPUS aus .env, sonst Render-Nodes (/dev/dri/renderD*) zählen."""
+    env = os.environ.get("NUM_GPUS")
+    if env:
+        return max(1, int(env))
+    try:
+        return max(1, len(list(Path("/dev/dri").glob("renderD*"))))
+    except Exception:
+        return 1
+
+
+NUM_GPUS = _detect_gpus()                                          # vorhandene GPUs
 SLOTS_PER_GPU = max(1, int(os.environ.get("SLOTS_PER_GPU", "2")))  # Streams je GPU
 TOTAL_SLOTS = NUM_GPUS * SLOTS_PER_GPU                         # gleichzeitige Tracker-Läufe
 
@@ -236,6 +247,39 @@ def acquire_slots(n):
             _gpu_cap[g] -= 1
             taken.append(g)
     return taken
+
+
+def acquire_slots_auto(max_n=None):
+    """Nimmt alle gerade freien Streams (mindestens einen) — so lastet ein Job die
+    GPUs aus, ohne auf eine komplett leere Maschine zu warten."""
+    max_n = max_n or TOTAL_SLOTS
+    with _slot_cond:
+        while sum(_gpu_cap.values()) < 1:
+            _slot_cond.wait()
+        n = min(max_n, sum(_gpu_cap.values()))
+        taken = []
+        for _ in range(n):
+            g = max(_gpu_cap, key=lambda k: _gpu_cap[k])
+            _gpu_cap[g] -= 1
+            taken.append(g)
+    return taken
+
+
+def job_parts(job):
+    """Teile einer Analyse: [{"suf": "_s1", "label": "S1", "segment": 1, "n": 4}, …],
+    [{"suf": "_h1", "half": 1}, {"suf": "_h2", "half": 2}] (alte Halbzeit-Läufe) oder
+    [{"suf": "", "label": ""}] (ein Lauf)."""
+    if job.get("parts"):
+        return job["parts"]
+    if job.get("split") and job.get("has_ht"):
+        return [{"suf": "_h1", "label": "HZ1", "half": 1}, {"suf": "_h2", "label": "HZ2", "half": 2}]
+    return [{"suf": "", "label": ""}]
+
+
+def make_parts(n):
+    if n <= 1:
+        return [{"suf": "", "label": ""}]
+    return [{"suf": f"_s{i}", "label": f"S{i}", "segment": i, "n": n} for i in range(1, n + 1)]
 
 
 def release_slots(ids):
@@ -887,7 +931,7 @@ def job_log(job, text):
         pass
 
 
-def _run_tracker(job, half, gpu, slot):
+def _run_tracker(job, part, gpu, slot):
     cmd = ["python", str(ROOT / "tracker_core.py"),
            "--video", str(job["video"]),
            "--players-per-team", str(job["players_per_team"]),
@@ -900,8 +944,10 @@ def _run_tracker(job, half, gpu, slot):
         cmd.append("--ball-crop")
     if job.get("ball_model"):
         cmd += ["--ball-model", str(job["ball_model"])]
-    if half:
-        cmd += ["--half", str(half)]
+    if part.get("half"):
+        cmd += ["--half", str(part["half"])]
+    elif part.get("segment"):
+        cmd += ["--segment", str(part["segment"]), "--segments", str(part["n"])]
     job_log(job, f"[{slot}] start: {' '.join(cmd)}")
     proc = subprocess.Popen(cmd, cwd=str(DATA), text=True, start_new_session=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -941,11 +987,19 @@ def _run_tracker(job, half, gpu, slot):
 H2_ID_OFFSET = 100000     # Track-IDs der 2. Halbzeit, damit sie nicht mit HZ1 kollidieren
 
 
+def _part_offset(stem):
+    """Track-ID-Versatz je Teil, damit IDs über alle Teile eindeutig sind."""
+    m = re.search(r"_(h|s)(\d+)$", stem)
+    if not m:
+        return 0
+    return (int(m.group(2)) - 1) * H2_ID_OFFSET
+
+
 def _run_post(job, stem):
     """Nachlauf: Track-Stitching + Ballbereinigung (CPU). Fehler brechen die Analyse nicht ab."""
     po = load_settings().get("post") or {}
     cmd = ["python", str(ROOT / "postprocess.py"), stem + "_analysis.jsonl",
-           "--id-offset", str(H2_ID_OFFSET if stem.endswith("_h2") else 0),
+           "--id-offset", str(_part_offset(stem)),
            "--gap-sec", str(po.get("gap_sec", 2.5)), "--max-speed", str(po.get("max_speed", 0.12)),
            "--color-max", str(po.get("color_max", 30.0)),
            "--ball-speed", str(po.get("ball_speed", 1.0)), "--ball-gap", str(po.get("ball_gap", 1.2))]
@@ -1034,12 +1088,12 @@ def _match_colors(job):
 
 
 def _parallel(tasks, job):
-    for half, gpu, slot in tasks:
+    for part, gpu, slot in tasks:
         job["_prog"][slot], job["_fps"][slot], job["_eta"][slot] = 0.0, 0.0, ""
-        job["_label"][slot] = f"HZ{half} · GPU {gpu}" if half else f"GPU {gpu}"
+        job["_label"][slot] = f"{part['label']} · GPU {gpu}" if part.get("label") else f"GPU {gpu}"
     res, threads = {}, []
-    for half, gpu, slot in tasks:
-        t = threading.Thread(target=lambda h=half, g=gpu, s=slot: res.__setitem__(s, _run_tracker(job, h, g, s)))
+    for part, gpu, slot in tasks:
+        t = threading.Thread(target=lambda h=part, g=gpu, s=slot: res.__setitem__(s, _run_tracker(job, h, g, s)))
         t.start()
         threads.append(t)
     while any(t.is_alive() for t in threads):
@@ -1063,6 +1117,7 @@ def save_job_meta(job, status=None):
         "top": job.get("top", 12), "created": job.get("created"),
         "status": status or job.get("status", ""), "error": job.get("error"),
         "filename": job.get("filename", ""), "fps": job.get("fps"), "total": job.get("total"),
+        "parts": job.get("parts"), "streams": job.get("streams"),
         "width": job.get("width"), "height": job.get("height"),
     }), encoding="utf-8")
 
@@ -1072,8 +1127,7 @@ def preview_loop(job, stem):
     while job.get("status") == "running":
         time.sleep(10)
         try:
-            parts = ([(1, stem + "_h1"), (2, stem + "_h2")]
-                     if job.get("split") and job.get("has_ht") else [(None, stem)])
+            parts = [(pt.get("half"), stem + pt["suf"]) for pt in job_parts(job)]
             hls = []
             for half, f in parts:
                 if not Path(f + "_analysis.jsonl").exists():
@@ -1093,75 +1147,90 @@ def preview_loop(job, stem):
             pass
 
 
+def _half_of(job, t):
+    """Halbzeit eines Zeitpunkts aus den Spiel-Marken (für Teil-Läufe, die die Pause enthalten)."""
+    mk, fps = job.get("marks") or {}, job.get("fps") or 25.0
+    hs, he = mk.get("ht_start"), mk.get("ht_end")
+    if hs is None or he is None:
+        return None
+    return 1 if t * fps < hs else 2
+
+
+def _collect_results(job, stem, parts):
+    """Events/Aktionen/Teams je Teil rechnen und zusammenführen."""
+    hls, acts, counts = [], [], {}
+    tmap, tcounts, tmode = {}, {}, "leer"
+    ball_pcts = []
+    for pt in parts:
+        ps = stem + pt["suf"]
+        d = _run_events(ps, job["top"])
+        if d.get("ball_pct") is not None:
+            ball_pcts.append(d["ball_pct"])
+        for it in d.get("highlights", []):
+            h = pt.get("half") or _half_of(job, it.get("peak", 0))
+            if h:
+                it["half"] = h
+            hls.append(it)
+        a = _run_actions(ps)
+        for it in a.get("actions", []):
+            h = pt.get("half") or _half_of(job, it.get("t", 0))
+            if h:
+                it["half"] = h
+            acts.append(it)
+        for k, v in a.get("counts", {}).items():
+            counts[k] = counts.get(k, 0) + v
+        tr = _run_teams(ps, _match_colors(job))
+        tmap.update(tr.get("tracks", {}))
+        for k, v in tr.get("counts", {}).items():
+            tcounts[k] = tcounts.get(k, 0) + v
+        tmode = tr.get("mode", tmode)
+    hls.sort(key=lambda x: -x.get("score", 0))
+    for i, it in enumerate(hls, 1):
+        it["rank"] = i
+    acts.sort(key=lambda x: x.get("t", 0))
+    job["highlights"] = hls
+    job["ball_pct"] = round(sum(ball_pcts) / len(ball_pcts)) if ball_pcts else None
+    job["actions"], job["action_counts"] = acts, counts
+    job["teams"], job["team_counts"], job["team_mode"] = tmap, tcounts, tmode
+
+
 def run_job(job):
     stem = str(Path(job["video"]).with_suffix(""))
     job["_prog"], job["_fps"], job["_eta"], job["_label"], job["_procs"] = {}, {}, {}, {}, {}
     job["preview"] = []
-    split = job.get("split") and job.get("has_ht")
-    gpus = acquire_slots(2 if split else 1)          # wartet, bis Streams frei sind
+    # Streams: "auto" = alle gerade freien GPU-Streams (mind. 1), sonst feste Zahl
+    want = job.get("streams") or "auto"
+    if want == "auto":
+        gpus = acquire_slots_auto()
+    else:
+        gpus = acquire_slots(int(want))              # wartet, bis so viele Streams frei sind
     if job.get("status") == "cancelled":             # in der Wartezeit abgebrochen
         release_slots(gpus)
         return
+    n = len(gpus)
+    if n > 1 and (job.get("total") or 0) < n * 30 * 60:   # weniger als 1 min Video je Stream lohnt nicht
+        n = max(1, (job.get("total") or 0) // (30 * 60))
+        release_slots(gpus[n:])
+        gpus = gpus[:n]
+    parts = make_parts(n)
+    job["parts"], job["gpu_id"] = parts, gpus[0]
+    job["gpu_id2"] = gpus[1] if len(gpus) > 1 else gpus[0]
     try:
         save_job_meta(job, "running")
         threading.Thread(target=preview_loop, args=(job, stem), daemon=True).start()
-        if split:
-            g1, g2 = gpus[0], (gpus[1] if len(gpus) > 1 else gpus[0])
-            job["gpu_id"], job["gpu_id2"] = g1, g2
-            job["status"], job["stage"] = "running", "Analysiere: beide Halbzeiten (parallel)"
-            res = _parallel([(1, g1, "h1"), (2, g2, "h2")], job)
-            if job.get("status") == "cancelled":
-                raise RuntimeError("abgebrochen")
-            if any(rc != 0 for rc in res.values()):
-                raise RuntimeError("Analyse einer Halbzeit fehlgeschlagen — siehe Job-Log.")
-            job["stage"], job["progress"] = "Tracks zusammenführen", 82.0
-            job["post"] = _merge_post([_run_post(job, stem + "_h1"), _run_post(job, stem + "_h2")])
-            job["stage"], job["progress"] = "Highlights filtern", 85.0
-            hls, acts, counts = [], [], {}
-            for h in (1, 2):
-                d = _run_events(stem + f"_h{h}", job["top"])
-                job[f"ball_pct_h{h}"] = d.get("ball_pct")
-                for it in d.get("highlights", []):
-                    it["half"] = h
-                    hls.append(it)
-                a = _run_actions(stem + f"_h{h}")
-                for it in a.get("actions", []):
-                    it["half"] = h
-                    acts.append(it)
-                for k, v in a.get("counts", {}).items():
-                    counts[k] = counts.get(k, 0) + v
-            hls.sort(key=lambda x: -x.get("score", 0))
-            for i, it in enumerate(hls, 1):
-                it["rank"] = i
-            acts.sort(key=lambda x: x.get("t", 0))
-            job["highlights"], job["ball_pct"] = hls, None
-            job["actions"], job["action_counts"] = acts, counts
-            tmap, tcounts, tmode = {}, {}, "leer"
-            for h in (1, 2):
-                tr = _run_teams(stem + f"_h{h}", _match_colors(job))
-                tmap.update(tr.get("tracks", {}))
-                for k, v in tr.get("counts", {}).items():
-                    tcounts[k] = tcounts.get(k, 0) + v
-                tmode = tr.get("mode", tmode)
-            job["teams"], job["team_counts"], job["team_mode"] = tmap, tcounts, tmode
-        else:
-            job["gpu_id"] = gpus[0]
-            job["status"], job["stage"] = "running", "Analysiere: Tracking (GPU)"
-            res = _parallel([(None, gpus[0], "h1")], job)
-            if job.get("status") == "cancelled":
-                raise RuntimeError("abgebrochen")
-            if res["h1"] != 0:
-                raise RuntimeError("Analyse (tracker_core) fehlgeschlagen — siehe Job-Log.")
-            job["stage"], job["progress"] = "Tracks zusammenführen", 82.0
-            job["post"] = _merge_post([_run_post(job, stem)])
-            job["stage"], job["progress"] = "Highlights filtern", 85.0
-            d = _run_events(stem, job["top"])
-            job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
-            a = _run_actions(stem)
-            job["actions"], job["action_counts"] = a.get("actions", []), a.get("counts", {})
-            tr = _run_teams(stem, _match_colors(job))
-            job["teams"], job["team_counts"], job["team_mode"] = (
-                tr.get("tracks", {}), tr.get("counts", {}), tr.get("mode", "leer"))
+        job["status"] = "running"
+        job["stage"] = (f"Analysiere: {n} Streams parallel auf {len(set(gpus))} GPU(s)" if n > 1
+                        else "Analysiere: Tracking (GPU)")
+        job_log(job, f"{n} Stream(s) auf GPUs {gpus}")
+        res = _parallel([(pt, g, pt["suf"] or "h1") for pt, g in zip(parts, gpus)], job)
+        if job.get("status") == "cancelled":
+            raise RuntimeError("abgebrochen")
+        if any(rc != 0 for rc in res.values()):
+            raise RuntimeError("Analyse (tracker_core) fehlgeschlagen — siehe Job-Log.")
+        job["stage"], job["progress"] = "Tracks zusammenführen", 82.0
+        job["post"] = _merge_post([_run_post(job, stem + pt["suf"]) for pt in parts])
+        job["stage"], job["progress"] = "Highlights filtern", 85.0
+        _collect_results(job, stem, parts)
         job["progress"], job["stage"], job["status"] = 100.0, "Fertig", "done"
         save_job_meta(job, "done")
     except Exception as e:
@@ -1213,12 +1282,12 @@ def cancel_job(job):
 def restart_job(job):
     """Unterbrochenen/fehlgeschlagenen/abgebrochenen Job von vorn in die Reihe stellen."""
     stem = str(Path(job["video"]).with_suffix(""))
-    for suf in ("_analysis.jsonl", "_analysis_raw.jsonl", "_h1_analysis.jsonl", "_h2_analysis.jsonl",
-                "_h1_analysis_raw.jsonl", "_h2_analysis_raw.jsonl"):
+    for p in Path(stem).parent.glob(Path(stem).name + "*_analysis*.jsonl"):
         try:
-            Path(stem + suf).unlink()
+            p.unlink()
         except OSError:
             pass
+    job.pop("parts", None)
     job.update(progress=0.0, error=None, highlights=[], actions=[], action_counts={},
                teams={}, team_counts={}, team_mode="leer", post={}, preview=[])
     job["created"] = time.time()
@@ -1364,8 +1433,6 @@ def rebuild_from_disk():
         if len(jid) != 12 or jid in jobs or jid in matches:
             continue
         stem = str(p.with_suffix(""))
-        single = Path(stem + "_analysis_highlights.json")
-        split = Path(stem + "_h1_analysis_highlights.json").exists()
 
         def _read(fn):
             f = Path(fn)
@@ -1374,7 +1441,13 @@ def rebuild_from_disk():
             except Exception:
                 return {}
         jm, mk = _read(stem + "_job.json"), _read(stem + "_marks.json")
-        finished = single.exists() or split
+        single = Path(stem + "_analysis_highlights.json")
+        split = Path(stem + "_h1_analysis_highlights.json").exists()
+        parts_meta = jm.get("parts") or None
+        if parts_meta:
+            finished = all(Path(stem + pt["suf"] + "_analysis_highlights.json").exists() for pt in parts_meta)
+        else:
+            finished = single.exists() or split
         if not finished and not jm:
             continue
         # Analyse war beim Neustart noch nicht fertig (lief/wartete) -> "unterbrochen",
@@ -1407,7 +1480,7 @@ def rebuild_from_disk():
             "owner": parent.get("owner", ""), "shared": parent.get("shared", []),
             "shared_groups": parent.get("shared_groups", []),
             "post": {}, "players": _read(stem + "_players.json"), "video_deleted": gone,
-            "rejected": _read(stem + "_rejected.json"),
+            "rejected": _read(stem + "_rejected.json"), "parts": parts_meta, "streams": jm.get("streams"),
         }
         if interrupted:
             st = jm.get("status", "")
@@ -1419,41 +1492,42 @@ def rebuild_from_disk():
                 job.update(status="interrupted", stage="Unterbrochen (Server-Neustart)", progress=0.0)
             jobs[jid] = job
             continue
-        job["post"] = _merge_post([_read(stem + f"_h{hh}_analysis_post.json") for hh in (1, 2)]
-                                  if split else [_read(stem + "_analysis_post.json")])
+        parts = job_parts(job)
+        job["post"] = _merge_post([_read(stem + pt["suf"] + "_analysis_post.json") for pt in parts])
         try:
-            if split:
-                hls, acts, counts = [], [], {}
-                for hh in (1, 2):
-                    d = _read(stem + f"_h{hh}_analysis_highlights.json")
-                    job[f"ball_pct_h{hh}"] = d.get("ball_pct")
-                    for it in d.get("highlights", []):
-                        it["half"] = hh
-                        hls.append(it)
-                    a = _read(stem + f"_h{hh}_analysis_actions.json")
-                    for it in a.get("actions", []):
-                        it["half"] = hh
-                        acts.append(it)
-                    for k, v in a.get("counts", {}).items():
-                        counts[k] = counts.get(k, 0) + v
-                acts.sort(key=lambda x: x.get("t", 0))
-                job["highlights"], job["actions"], job["action_counts"] = hls, acts, counts
-                tmap, tcounts, tmode = {}, {}, "leer"
-                for hh in (1, 2):
-                    tr = _read(stem + f"_h{hh}_analysis_teams.json")
-                    tmap.update(tr.get("tracks", {}))
-                    for k, v in tr.get("counts", {}).items():
-                        tcounts[k] = tcounts.get(k, 0) + v
-                    tmode = tr.get("mode", tmode)
-                job["teams"], job["team_counts"], job["team_mode"] = tmap, tcounts, tmode
-            else:
-                d = json.loads(single.read_text(encoding="utf-8"))
-                job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
-                a = _read(stem + "_analysis_actions.json")
-                job["actions"], job["action_counts"] = a.get("actions", []), a.get("counts", {})
-                tr = _read(stem + "_analysis_teams.json")
-                job["teams"], job["team_counts"], job["team_mode"] = (
-                    tr.get("tracks", {}), tr.get("counts", {}), tr.get("mode", "leer"))
+            hls, acts, counts, pcts = [], [], {}, []
+            tmap, tcounts, tmode = {}, {}, "leer"
+            for pt in parts:
+                ps = stem + pt["suf"]
+                d = _read(ps + "_analysis_highlights.json")
+                if d.get("ball_pct") is not None:
+                    pcts.append(d["ball_pct"])
+                for it in d.get("highlights", []):
+                    h = pt.get("half") or _half_of(job, it.get("peak", 0))
+                    if h:
+                        it["half"] = h
+                    hls.append(it)
+                a = _read(ps + "_analysis_actions.json")
+                for it in a.get("actions", []):
+                    h = pt.get("half") or _half_of(job, it.get("t", 0))
+                    if h:
+                        it["half"] = h
+                    acts.append(it)
+                for k, v in a.get("counts", {}).items():
+                    counts[k] = counts.get(k, 0) + v
+                tr = _read(ps + "_analysis_teams.json")
+                tmap.update(tr.get("tracks", {}))
+                for k, v in tr.get("counts", {}).items():
+                    tcounts[k] = tcounts.get(k, 0) + v
+                tmode = tr.get("mode", tmode)
+            if len(parts) > 1:
+                hls.sort(key=lambda x: -x.get("score", 0))
+                for i, it in enumerate(hls, 1):
+                    it["rank"] = i
+            acts.sort(key=lambda x: x.get("t", 0))
+            job["highlights"], job["actions"], job["action_counts"] = hls, acts, counts
+            job["ball_pct"] = round(sum(pcts) / len(pcts)) if pcts else None
+            job["teams"], job["team_counts"], job["team_mode"] = tmap, tcounts, tmode
         except Exception:
             pass
         jobs[jid] = job
@@ -1655,10 +1729,9 @@ def admin():
 
 # ── Admin: Detektions-Qualität (Basis für den späteren Ball-Labeling-Loop) ─────
 def _analysis_files(job):
-    """JSONL-Dateien einer Analyse (eine, oder h1/h2 bei geteilten Halbzeiten)."""
+    """JSONL-Dateien einer Analyse (eine, h1/h2 bei alten Halbzeit-Läufen, s1..sN bei Segmenten)."""
     stem = str(Path(job["video"]).with_suffix(""))
-    files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
-             if job.get("split") and job.get("has_ht") else [stem + "_analysis.jsonl"])
+    files = [stem + pt["suf"] + "_analysis.jsonl" for pt in job_parts(job)]
     return stem, [f for f in files if Path(f).exists()]
 
 
@@ -2740,7 +2813,8 @@ def match_page(mid):
                            msport=sport_of_match(m),
                            sports_forms={k: {"name": s["name"], "forms": list(s["forms"]),
                                              "default": s["players"]} for k, s in SPORTS.items()},
-                           forms=sport_cfg(sport_of_match(m))["forms"], teams=TEAMS, num_gpus=NUM_GPUS, marks_sec=marks_sec,
+                           forms=sport_cfg(sport_of_match(m))["forms"], teams=TEAMS, num_gpus=NUM_GPUS,
+                           total_slots=TOTAL_SLOTS, slots_per_gpu=SLOTS_PER_GPU, marks_sec=marks_sec,
                            hl_types=sport_cfg(sport_of_match(m))["hl"], start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
                            share_players=share_players, share_groups=share_groups,
@@ -2836,30 +2910,23 @@ def _momentum_halves(job, m, teams):
     JSONL, sonst über die Halbzeit-Marken (ht_start/ht_end) getrennt."""
     if not job or not teams:
         return []
-    stem = str(Path(job["video"]).with_suffix(""))
-    if job.get("split") and job.get("has_ht"):
-        out = []
-        for lab, fp in (("1. Halbzeit", stem + "_h1_analysis.jsonl"),
-                        ("2. Halbzeit", stem + "_h2_analysis.jsonl")):
-            s = _momentum_from([fp], teams)
-            if s:
-                out.append((lab, s))
-        return out
-    f = stem + "_analysis.jsonl"
+    _, files = _analysis_files(job)
+    if not files:
+        return []
     fps = m.get("fps") or 25.0
     mk = m.get("marks") or {}
     hs, he = mk.get("ht_start"), mk.get("ht_end")
     if hs is not None and he is not None:
         out = []
-        s1 = _momentum_from([f], teams, t1=hs / fps)
-        s2 = _momentum_from([f], teams, t0=he / fps)
+        s1 = _momentum_from(files, teams, t1=hs / fps)
+        s2 = _momentum_from(files, teams, t0=he / fps)
         if s1:
             out.append(("1. Halbzeit", s1))
         if s2:
             out.append(("2. Halbzeit", s2))
         if out:
             return out
-    s = _momentum_from([f], teams)
+    s = _momentum_from(files, teams)
     return [("Spiel", s)] if s else []
 
 
@@ -2906,28 +2973,23 @@ def _frame_halves(job, m, pick):
                     out.append(it)
         return out
 
-    if job.get("split") and job.get("has_ht"):
-        res = []
-        for lab, fp in (("1. Halbzeit", stem + "_h1_analysis.jsonl"),
-                        ("2. Halbzeit", stem + "_h2_analysis.jsonl")):
-            xs = collect([fp])
-            if xs:
-                res.append((lab, xs))
-        return res
-    f = stem + "_analysis.jsonl"
+    _, files = _analysis_files(job)
+    if not files:
+        return []
+    f = files
     fps = m.get("fps") or 25.0
     mk = m.get("marks") or {}
     hs, he = mk.get("ht_start"), mk.get("ht_end")
     if hs is not None and he is not None:
         res = []
-        a1, a2 = collect([f], t1=hs / fps), collect([f], t0=he / fps)
+        a1, a2 = collect(f, t1=hs / fps), collect(f, t0=he / fps)
         if a1:
             res.append(("1. Halbzeit", a1))
         if a2:
             res.append(("2. Halbzeit", a2))
         if res:
             return res
-    xs = collect([f])
+    xs = collect(f)
     return [("Spiel", xs)] if xs else []
 
 
@@ -3456,9 +3518,7 @@ def _motion_job(m):
     """Neueste Analyse dieses Spiels mit vorhandenen Tracking-Daten finden.
     Die JSONL liegt beim Analyse-Video (<jid>_name), NICHT beim Match-Video."""
     for job in match_analyses(m["id"]):
-        stem = str(Path(job["video"]).with_suffix(""))
-        if (Path(stem + "_analysis.jsonl").exists()
-                or Path(stem + "_h1_analysis.jsonl").exists()):
+        if _analysis_files(job)[1]:
             return job
     return None
 
@@ -3469,9 +3529,7 @@ def _motion_path(job):
 
 def _motion_records(job):
     """JSONL-Zeilen (f, p) für die Spielermasken — über beide Halbzeiten."""
-    stem = str(Path(job["video"]).with_suffix(""))
-    files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
-             if job.get("split") and job.get("has_ht") else [stem + "_analysis.jsonl"])
+    _, files = _analysis_files(job)
     recs = []
     for fp in files:
         p = Path(fp)
@@ -4223,7 +4281,13 @@ def match_analyze(mid):
     if marks:
         Path(stem + "_marks.json").write_text(json.dumps(marks, indent=2), encoding="utf-8")
     has_ht = marks.get("ht_start") is not None and marks.get("ht_end") is not None
-    split = (request.form.get("split") is not None) and has_ht
+    split = False
+    streams = (request.form.get("streams") or "auto").strip()
+    if streams != "auto":
+        try:
+            streams = str(max(1, min(TOTAL_SLOTS, int(streams))))
+        except ValueError:
+            streams = "auto"
     jobs[jid] = {
         "id": jid, "match_id": mid, "video": str(newvid), "filename": name,
         "fps": m["fps"], "total": m["total"], "width": m["width"], "height": m["height"],
@@ -4232,7 +4296,7 @@ def match_analyze(mid):
         "tracker": pr.get("tracker", "bytetrack"), "track_buffer": pr.get("track_buffer", 2.0),
         "ball_crop": bool(pr.get("ball_crop")), "ball_model": pr.get("ball_model") or "",
         "gpu_id": 0, "gpu_id2": min(1, NUM_GPUS - 1), "top": int(request.form.get("top", 12)),
-        "split": split, "has_ht": has_ht, "marks": marks,
+        "split": split, "has_ht": has_ht, "marks": marks, "streams": streams,
         "owner": m.get("owner", ""), "shared": m.get("shared", []),
         "shared_groups": m.get("shared_groups", []), "started_by": cur(),
         "status": "queued", "stage": "In Warteschlange", "progress": 0.0,
@@ -4360,9 +4424,7 @@ def api_tracks(jid):
     if not job:
         abort(404)
     require(can_open_job(job))
-    stem = str(Path(job["video"]).with_suffix(""))
-    files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
-             if job.get("split") and job.get("has_ht") else [stem + "_analysis.jsonl"])
+    _, files = _analysis_files(job)
     frames = []
     for fp in files:
         p = Path(fp)
@@ -4432,44 +4494,9 @@ def _recompute_cpu(job):
     """Nur den CPU-Teil neu rechnen: Stitching/Ball (post), Highlights (events),
     Pässe/Schüsse (actions), Teams. Nutzt die vorhandene Tracking-JSONL, keine GPU."""
     stem = str(Path(job["video"]).with_suffix(""))
-    if job.get("split") and job.get("has_ht"):
-        job["post"] = _merge_post([_run_post(job, stem + "_h1"), _run_post(job, stem + "_h2")])
-        hls, acts, counts = [], [], {}
-        for h in (1, 2):
-            d = _run_events(stem + f"_h{h}", job.get("top", 12))
-            job[f"ball_pct_h{h}"] = d.get("ball_pct")
-            for it in d.get("highlights", []):
-                it["half"] = h
-                hls.append(it)
-            a = _run_actions(stem + f"_h{h}")
-            for it in a.get("actions", []):
-                it["half"] = h
-                acts.append(it)
-            for k, v in a.get("counts", {}).items():
-                counts[k] = counts.get(k, 0) + v
-        hls.sort(key=lambda x: -x.get("score", 0))
-        for i, it in enumerate(hls, 1):
-            it["rank"] = i
-        acts.sort(key=lambda x: x.get("t", 0))
-        job["highlights"], job["ball_pct"] = hls, None
-        job["actions"], job["action_counts"] = acts, counts
-        tmap, tcounts, tmode = {}, {}, "leer"
-        for h in (1, 2):
-            tr = _run_teams(stem + f"_h{h}", _match_colors(job))
-            tmap.update(tr.get("tracks", {}))
-            for k, v in tr.get("counts", {}).items():
-                tcounts[k] = tcounts.get(k, 0) + v
-            tmode = tr.get("mode", tmode)
-        job["teams"], job["team_counts"], job["team_mode"] = tmap, tcounts, tmode
-    else:
-        job["post"] = _merge_post([_run_post(job, stem)])
-        d = _run_events(stem, job.get("top", 12))
-        job["highlights"], job["ball_pct"] = d.get("highlights", []), d.get("ball_pct")
-        a = _run_actions(stem)
-        job["actions"], job["action_counts"] = a.get("actions", []), a.get("counts", {})
-        tr = _run_teams(stem, _match_colors(job))
-        job["teams"], job["team_counts"], job["team_mode"] = (
-            tr.get("tracks", {}), tr.get("counts", {}), tr.get("mode", "leer"))
+    parts = job_parts(job)
+    job["post"] = _merge_post([_run_post(job, stem + pt["suf"]) for pt in parts])
+    _collect_results(job, stem, parts)
     _METRICS_CACHE.pop(job["id"], None)
     _TRACK_INDEX.pop(job["id"], None)
 
@@ -4480,10 +4507,7 @@ def job_recompute(jid):
     if not job:
         abort(404)
     require(is_admin() or cur() == job.get("owner") or cur() == job.get("started_by"))
-    stem = str(Path(job["video"]).with_suffix(""))
-    have = (Path(stem + "_analysis.jsonl").exists()
-            or Path(stem + "_h1_analysis.jsonl").exists())
-    if not have:
+    if not _analysis_files(job)[1]:
         return jsonify(error="Keine Tracking-Daten mehr vorhanden — bitte neu analysieren."), 400
     try:
         _recompute_cpu(job)

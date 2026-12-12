@@ -371,6 +371,19 @@ im Reiter „Meine Szenen" seine Ballkontakte, Pässe und Schüsse mit Clip-Down
 Durch das Stitching sind Tracks lang genug, dass eine Zuordnung über weite
 Teile des Spiels hält; ein Spieler kann trotzdem mehrere Tracks haben.
 
+### Parallele Streams (alle GPUs auslasten)
+
+Beim Start einer Analyse: **Parallele Streams** = auto (alle gerade freien
+GPU-Streams, mindestens einer) oder fest 1/2/4/8/16. Das Spiel wird nach reiner
+Spielzeit (Pause ausgenommen) in gleich lange Abschnitte geteilt
+(`tracker_core.py --segment I --segments N`), die gleichzeitig auf allen GPUs
+laufen; jede Abschnittsdatei bekommt eigene Track-ID-Bereiche, der Nachlauf
+(stitch.py) kittet die Grenzen. GPUs werden erkannt (`NUM_GPUS` in .env, sonst
+Zahl der `/dev/dri/renderD*`), Streams je GPU über `SLOTS_PER_GPU` (Standard 2).
+Faustregel B60: 2 Streams je Karte sind der Sweet Spot; mehr teilt sich nur die
+Rechenzeit und bringt zusätzliche Fragmentgrenzen. Abschnitte unter einer
+Minute Video werden nicht gebildet.
+
 ### Betrieb
 
 * **Admin → Analysen:** alle Jobs quer über alle Spiele — abbrechen, vorziehen,

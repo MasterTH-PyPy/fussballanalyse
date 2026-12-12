@@ -193,6 +193,49 @@ job = A.jobs[jid]
 check(job["post"]["tracks_before"] > 500 and job["post"]["tracks_after"] < 60, f"Stitching: {job['post']}")
 check(job["team_counts"].get("home", 0) > 0, f"Teams: {job['team_counts']}")
 
+# Segment-Lauf simulieren: dieselben Daten in 2 Teilen (s1/s2), IDs je Teil versetzt
+jid2 = "fedcbafedcba"
+jv2 = DATA / f"{jid2}_mini.mp4"
+os.link(m["video"], jv2)
+stem2 = str(jv2.with_suffix(""))
+lines = Path(stem + "_analysis_raw.jsonl").read_text().splitlines()
+meta_line, body = lines[0], lines[1:]
+half_n = len(body) // 2
+for i, chunk in ((1, body[:half_n]), (2, body[half_n:])):
+    Path(stem2 + f"_s{i}_analysis.jsonl").write_text("\n".join([meta_line] + chunk) + "\n")
+parts2 = [{"suf": "_s1", "label": "S1", "segment": 1, "n": 2}, {"suf": "_s2", "label": "S2", "segment": 2, "n": 2}]
+Path(stem2 + "_job.json").write_text(json.dumps({"match_id": mid, "preset": "normal", "model": "yolo26s.pt",
+                                                 "players_per_team": 11, "fps_step": 2, "status": "done",
+                                                 "started_by": "trainer1", "filename": "mini.mp4", "parts": parts2}))
+for i in (1, 2):
+    ps = stem2 + f"_s{i}"
+    for cmd in (["python3", "postprocess.py", ps + "_analysis.jsonl", "--id-offset", str((i - 1) * 100000)],
+                ["python3", "events.py", ps + "_analysis.jsonl", "--top", "12"],
+                ["python3", "actions.py", ps + "_analysis.jsonl"]):
+        r = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
+        check(r.returncode == 0, f"{cmd[1]} s{i}: {r.stderr[-200:]}")
+    Path(ps + "_teamref.json").write_text(json.dumps({"home": [220, 40, 40], "away": [240, 240, 240]}))
+    subprocess.run(["python3", "teams.py", ps + "_analysis.jsonl", "--ref", ps + "_teamref.json"], cwd=str(ROOT), capture_output=True)
+A.jobs.clear()
+A.rebuild_from_disk()
+m = A.matches[mid]
+j2 = A.jobs[jid2]
+check(j2["status"] == "done" and len(A.job_parts(j2)) == 2, "Segment-Job geladen")
+_, files2 = A._analysis_files(j2)
+check(len(files2) == 2, "beide Segment-Dateien gefunden")
+ids2 = set()
+for fp in files2:
+    for ln in Path(fp).read_text().splitlines()[1:]:
+        ids2.update(p[0] for p in json.loads(ln)["p"])
+check(any(i >= 100000 for i in ids2) and any(i < 100000 for i in ids2), "IDs je Segment versetzt")
+check(j2["post"]["tracks_before"] > 0 and j2["team_counts"].get("home", 0) > 0, "Segment-Ergebnisse zusammengeführt")
+login("trainer1")
+r = c.get(f"/api/tracks/{jid2}")
+check(r.status_code == 200 and r.json["frames"], "Overlay über beide Segmente")
+r = c.post(f"/job/{jid2}/recompute")
+check(r.status_code == 200 and A.jobs[jid2]["status"] == "done", f"Neu auswerten Segment-Job: {r.data[:100]}")
+job = A.jobs[jid]
+
 # Spieler, die zugeordnet werden dürfen
 saved_share, saved_groups = m["shared"], m.get("shared_groups")
 m["shared"], m["shared_groups"] = [], []
@@ -283,7 +326,7 @@ check(r.json["rows"] and r.json["rows"][0]["user"] == "trainer1", "Protokoll cli
 r = c.get("/admin/audit?action=login")
 check(any(x["action"] == "login_fail" for x in r.json["rows"]), "Protokoll login_fail")
 r = c.get("/admin/jobs")
-check(len(r.json["rows"]) == 2, "Admin-Jobs")
+check(len(r.json["rows"]) == 3, "Admin-Jobs")
 r = c.get("/admin/storage")
 check(r.json["matches"] and r.json["disk"]["total"] > 0, "Speicher")
 r = c.get("/admin")
