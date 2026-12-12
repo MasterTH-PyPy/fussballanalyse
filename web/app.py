@@ -4380,10 +4380,10 @@ def job_recompute(jid):
 
 # ── Spieler <-> Track (Namen an verfolgte Spieler hängen) ────────────────────
 def assignable_players(mm):
-    """Wer darf einem Track zugeordnet werden: die Spieler der Gruppen, für die das
-    Spiel freigegeben ist (+ einzeln freigegebene Spieler). Ist das Spiel noch für
-    keine Gruppe freigegeben, die Spieler aus den Gruppen des angemeldeten Trainers.
-    Immer nur mit Einwilligung — und nie der ganze Verein."""
+    """Wer darf einem Track zugeordnet werden: genau die Spieler der Gruppen, für die
+    das Spiel freigegeben ist (+ einzeln freigegebene Spieler), nur mit Einwilligung.
+    Keine Freigabe = keine Zuordnung — die Freigabe ist die bewusste Entscheidung,
+    wessen Daten mit diesem Spiel verknüpft werden."""
     return [u for grp in assignable_groups(mm) for u in grp["players"]]
 
 
@@ -4409,10 +4409,6 @@ def assignable_groups(mm):
     if single:
         out.append({"label": "einzeln freigegeben", "players": single})
         seen.update(single)
-    if not seen:
-        own = sorted(u for u in players_of(cur()) if ok(u))
-        if own:
-            out.append({"label": "eigene Gruppen (Spiel noch nicht freigegeben)", "players": own})
     return out
 
 def _players_file(job):

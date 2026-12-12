@@ -253,7 +253,7 @@
   {% endif %}
 
   {% if can_manage %}
-  <h2>Freigabe</h2>
+  <h2 id="share">Freigabe</h2>
   <form class="box" action="/match/{{ m.id }}/share" method="post">
     {% if share_trainers %}
     <strong>Trainer</strong>

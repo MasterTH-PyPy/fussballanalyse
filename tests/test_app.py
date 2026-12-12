@@ -174,6 +174,11 @@ check(job["post"]["tracks_before"] > 500 and job["post"]["tracks_after"] < 60, f
 check(job["team_counts"].get("home", 0) > 0, f"Teams: {job['team_counts']}")
 
 # Spieler, die zugeordnet werden dürfen
+saved_share, saved_groups = m["shared"], m.get("shared_groups")
+m["shared"], m["shared_groups"] = [], []
+r = c.get(f"/job/{jid}")
+check(r.status_code == 200 and b"erst Spiel f" in r.data and b'id="assignmode"' not in r.data, "ohne Freigabe keine Zuordnung")
+m["shared"], m["shared_groups"] = saved_share, saved_groups
 r = c.get(f"/job/{jid}")
 check(r.status_code == 200 and b"Spieler zuordnen" in r.data and b"spieler1" in r.data, "Zuordnungs-UI für Trainer")
 # nur Spieler der freigegebenen Gruppe (spieler1 ist in D-Jugend + direkt freigegeben); ein Spieler
