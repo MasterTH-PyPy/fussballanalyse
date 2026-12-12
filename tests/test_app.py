@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -165,7 +166,6 @@ r = c.post(f"/job/{jid_bad}/cancel")
 check(r.status_code == 200, "cancel auf Fehler-Job harmlos")
 
 # ── Watchdog: hängender Tracker (keine Ausgabe) wird beendet, 1x neu gestartet, dann Fehler ──
-import tempfile
 _fake_root = Path(tempfile.mkdtemp(prefix="fa_fake_"))
 (_fake_root / "tracker_core.py").write_text(
     "import sys, time\nprint('10.0% 5.0 fps ETA 00:10', flush=True)\ntime.sleep(600)\n")
@@ -318,6 +318,49 @@ check(q and q["n_scenes"] == 4 and q["recall"] is not None, f"Qualität: {q}")
 login("admin")
 r = c.get("/admin/quality")
 check(r.status_code == 200 and r.json["rows"] and r.json["by_preset"], "Admin-Qualitätsübersicht")
+
+# ── GPU-Selbsttest: Referenz aus Analyse schneiden, Baseline, Lauf je GPU, Abweichung erkennen ──
+_fake_root2 = Path(tempfile.mkdtemp(prefix="fa_fake2_"))
+(_fake_root2 / "tracker_core.py").write_text(
+    "import sys, json, os\n"
+    "a = sys.argv; out = a[a.index('--out') + 1]; gpu = int(a[a.index('--gpu-id') + 1])\n"
+    "n = 12 if gpu == 0 or not os.environ.get('FAKE_DRIFT') else 6\n"
+    "with open(out, 'w') as f:\n"
+    "    f.write(json.dumps({'type': 'meta'}) + '\\n')\n"
+    "    for i in range(50):\n"
+    "        f.write(json.dumps({'f': i, 't': i / 10, 'b': [1, 2] if i % 2 else None, 'p': [[k, 0, 0] for k in range(n)]}) + '\\n')\n"
+    "print('100% 10 fps')\n")
+A.selftest.ROOT = _fake_root2
+A.selftest.NUM_GPUS = 2
+def _wait_selftest():
+    for _ in range(100):
+        if not A.selftest.STATE["running"]:
+            return
+        time.sleep(0.2)
+r = c.get("/admin")
+check(b"Noch keine Referenz gesetzt" in r.data and f'value="{jid}"'.encode() in r.data, "Selbsttest: Referenz-Auswahl zeigt fertige Analyse")
+r = c.post("/admin/selftest/run")
+check(r.status_code == 409, "Selbsttest ohne Referenz abgelehnt")
+r = c.post("/admin/selftest/reference", data={"jid": jid, "t0": "1"})
+check(r.status_code == 302, "Referenz setzen gestartet")
+_wait_selftest()
+_b = A.selftest.baseline()
+check(_b and _b["frames"] == 50 and _b["players"] == 12 and _b["ball_pct"] == 50.0 and A.selftest.REF_VIDEO.exists(),
+      f"Baseline berechnet ({A.selftest.STATE['step']})")
+r = c.post("/admin/selftest/run"); _wait_selftest()
+_res = A.selftest.last_result()
+check(_res and _res["ok"] and len(_res["gpus"]) == 2 and all(g["ok"] for g in _res["gpus"]), f"Selbsttest OK auf 2 GPUs ({_res})")
+os.environ["FAKE_DRIFT"] = "1"
+r = c.post("/admin/selftest/run"); _wait_selftest()
+_res = A.selftest.last_result()
+check(not _res["ok"] and _res["gpus"][0]["ok"] and not _res["gpus"][1]["ok"] and "Spieler/Frame" in _res["gpus"][1]["why"],
+      f"Selbsttest erkennt Abweichung auf GPU 1 ({_res['gpus'][1].get('why')})")
+del os.environ["FAKE_DRIFT"]
+r = c.get("/admin")
+check(b"ABWEICHUNG" in r.data and b"Spieler/Frame 6" in r.data, "Admin zeigt Selbsttest-Ergebnis")
+r = c.get("/admin/selftest/status")
+check(r.status_code == 200 and r.json["result"]["ok"] is False, "Selbsttest-Status-API")
+A.selftest.ROOT = A.core.ROOT
 
 # Kalibrierung + Motion (Identität) -> Metrik + Bericht
 m["calibration"] = {"H_img2pitch": [100 / 1920, 0, 0, 0, 64 / 1080, 0, 0, 0, 1],

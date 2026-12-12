@@ -19,6 +19,7 @@ from auth import (ACTIVITY, CONSENT_STATES, LOGO_DIR, LOGO_EXT, _hexval, _rec_ha
 from engine import _cleanup_clips, send_mail
 from persist import _analysis_files, _save_players, match_analyses, save_match_meta
 from views_auth import DEFAULT_PRIVACY
+import selftest                       # noqa: E402
 import measure as measure_mod   # noqa: E402  (Projektroot, sys.path in core)
 import teams as teams_mod   # noqa: E402  (Projektroot, sys.path in core)
 
@@ -35,7 +36,13 @@ def admin():
     consent = {u: consent_of(u, mu) for u, r in mu.items() if _rec_has(r, "spieler")}
     st = load_settings()
     allu = load_users()
+    done_jobs = sorted((j for j in jobs.values() if j.get("status") == "done" and Path(j["video"]).exists()),
+                       key=lambda j: j.get("created", 0), reverse=True)[:40] if is_admin() else []
     return render_template("admin.html", users=mu, me=cur(), my_email=(allu.get(cur()) or {}).get("email", ""),
+                           selftest=selftest.last_result() or {}, selftest_base=selftest.baseline(),
+                           selftest_state=selftest.STATE, selftest_jobs=[(j["id"], f"{(matches.get(j.get('match_id')) or {}).get('home', '?')} vs "
+                                                                          f"{(matches.get(j.get('match_id')) or {}).get('away', '?')} — {job_label(j)}")
+                                                                         for j in done_jobs],
                            roles=assignable_roles(), trainers=trs, player_groups=player_groups,
                            user_roles=user_roles, role_counts=role_counts, consent=consent,
                            consent_states=CONSENT_STATES,
@@ -625,6 +632,7 @@ def admin_settings():
             s["watchdog_min"] = max(0, min(240, int(request.form.get("watchdog_min", 20))))
         except ValueError:
             s["watchdog_min"] = 20
+        s["selftest_on_start"] = request.form.get("selftest_on_start") is not None
     elif sec == "post":
         po = s.get("post") or {}
         for k, d, lo, hi in (("gap_sec", 2.5, 0.2, 15.0), ("max_speed", 0.12, 0.02, 1.0),
@@ -934,3 +942,36 @@ def admin_setpw():
         save_users(users)
         audit("password_reset", u)
     return redirect(url_for("admin"))
+
+
+# ── GPU-Selbsttest (Referenzclip, nach Rebuild) ───────────────────────────────
+@app.route("/admin/selftest/reference", methods=["POST"])
+def admin_selftest_reference():
+    require(is_admin())
+    j = jobs.get(request.form.get("jid", ""))
+    if not j or j.get("status") != "done" or not Path(j["video"]).exists():
+        abort(400, "Analyse nicht gefunden oder Video gelöscht.")
+    try:
+        t0 = float(request.form.get("t0") or 0)
+    except ValueError:
+        t0 = 0.0
+    if not selftest.set_reference(j, t0):
+        abort(409, "Selbsttest läuft gerade.")
+    audit("selftest_reference", j["id"], f"t0={t0}")
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/selftest/run", methods=["POST"])
+def admin_selftest_run():
+    require(is_admin())
+    if not selftest.run("manuell"):
+        abort(409, "Keine Referenz gesetzt oder Selbsttest läuft gerade.")
+    audit("selftest_run", "")
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/selftest/status")
+def admin_selftest_status():
+    require(is_admin())
+    return jsonify(running=selftest.STATE["running"], step=selftest.STATE["step"],
+                   result=selftest.last_result() or {}, baseline=selftest.baseline())

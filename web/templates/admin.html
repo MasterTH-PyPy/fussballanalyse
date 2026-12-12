@@ -296,8 +296,49 @@
       <p class="hint" style="margin:.3rem 0 0">Gibt ein Tracker-Prozess so lange keine Ausgabe (Fortschritt, Modell-Export …), wird er beendet und der betroffene
         Stream <b>einmal</b> neu gestartet; hängt er erneut, endet die Analyse mit Fehler. Pausierte Analysen zählen nicht. 0 = aus.
         Beim ersten Lauf einer neuen Auflösung dauert der OpenVINO-Export mehrere Minuten — Wert nicht zu knapp wählen.</p>
+      <label class="f" style="margin-top:.6rem"><input type="checkbox" name="selftest_on_start" {{ 'checked' if settings.selftest_on_start }}>
+        GPU-Selbsttest nach jedem Start (Rebuild) automatisch ausführen, wenn eine Referenz gesetzt ist</label>
       <button type="submit" style="margin-top:.7rem">Speichern</button>
     </form></details>
+
+    <details class="sec" {{ 'open' if selftest_state.running or (selftest and not selftest.ok) }}><summary>GPU-Selbsttest (Referenzclip)</summary>
+    <p class="hint">Ein ~{{ 20 }}-s-Ausschnitt aus einer eigenen Analyse wird auf jeder GPU nachgerechnet und mit dem gespeicherten
+      Ergebnis verglichen (Frames, Spieler je Frame ±10 %, Ballquote ±15 Punkte). So fällt nach einem Rebuild sofort auf, wenn eine GPU
+      ausfällt oder eine neue OpenVINO-/Ultralytics-Version anders erkennt.</p>
+    <div class="box">
+      {% if selftest_state.running %}<p id="st_run"><b>läuft:</b> {{ selftest_state.step }} …</p>{% endif %}
+      {% if selftest_base %}
+      <p>Referenz gesetzt am {{ selftest_base.created }} · {{ selftest_base.frames }} Frames · {{ selftest_base.players }} Spieler/Frame ·
+        Ball {{ selftest_base.ball_pct }} % · {{ selftest_base.params.model }} @ {{ selftest_base.params.imgsz }}, jeder {{ selftest_base.params.fps_step }}. Frame
+        · Baseline-Lauf {{ selftest_base.seconds }} s</p>
+      {% if selftest and selftest.gpus is defined %}
+      <p><b style="color:{{ '#5fd38d' if selftest.ok else '#ff7b7b' }}">{{ 'OK' if selftest.ok else 'ABWEICHUNG' }}</b> — {{ selftest.ts }} ({{ selftest.trigger }})
+        {% if selftest.error %}· {{ selftest.error }}{% endif %}</p>
+      <table>
+        <tr><th>GPU</th><th>Ergebnis</th><th>Frames</th><th>Spieler/Frame</th><th>Ball</th><th>Tracks</th><th>Dauer</th></tr>
+        {% for g in selftest.gpus %}
+        <tr><td>GPU {{ g.gpu }}</td>
+          <td style="color:{{ '#5fd38d' if g.ok else '#ff7b7b' }}">{{ 'ok' if g.ok else g.why }}</td>
+          <td>{{ g.frames if g.frames is defined else '—' }}</td><td>{{ g.players if g.players is defined else '—' }}</td>
+          <td>{{ g.ball_pct ~ ' %' if g.ball_pct is defined else '—' }}</td><td>{{ g.tracks if g.tracks is defined else '—' }}</td>
+          <td>{{ g.seconds }} s</td></tr>
+        {% if not g.ok and g.log %}<tr><td></td><td colspan="6"><pre style="white-space:pre-wrap;font-size:.75rem;margin:0">{{ g.log }}</pre></td></tr>{% endif %}
+        {% endfor %}
+      </table>
+      {% elif not selftest_state.running %}<p class="hint">Noch kein Selbsttest gelaufen.</p>{% endif %}
+      <form method="post" action="/admin/selftest/run" style="margin-top:.6rem"><button type="submit" {{ 'disabled' if selftest_state.running }}>Selbsttest jetzt</button></form>
+      {% else %}<p class="hint">Noch keine Referenz gesetzt.</p>{% endif %}
+    </div>
+    <form class="box row" method="post" action="/admin/selftest/reference" style="gap:.5rem;align-items:flex-end;flex-wrap:wrap"
+          onsubmit="return confirm('Referenz neu setzen? Die alte Baseline wird ersetzt und die Berechnung belegt GPU 0 kurz.')">
+      <label class="f">Referenz aus Analyse<select name="jid" style="width:auto;max-width:28rem" required>
+        {% for jid, lbl in selftest_jobs %}<option value="{{ jid }}">{{ lbl }}</option>{% endfor %}</select></label>
+      <label class="f">ab Sekunde<input type="number" name="t0" value="600" min="0" step="1" style="width:6rem"></label>
+      <button type="submit" {{ 'disabled' if selftest_state.running or not selftest_jobs }}>Referenz setzen</button>
+      <span class="hint">Eine Szene mit viel Spiel wählen (Ball im Bild, beide Teams). Analyse-Parameter dieser Analyse werden übernommen.</span>
+    </form>
+    {% if selftest_state.running %}<script>setTimeout(function(){ location.reload(); }, 5000);</script>{% endif %}
+    </details>
 
     <details class="sec"><summary>Nachlauf: Track-Stitching &amp; Ballspur</summary>
     <p class="hint">Läuft nach jedem Tracking (und bei „Neu auswerten") auf der CPU: Track-Fragmente werden

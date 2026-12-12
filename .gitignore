@@ -44,3 +44,4 @@ app.db
 app.db-wal
 app.db-shm
 *.json.imported
+data/reference/

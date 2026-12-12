@@ -392,6 +392,17 @@ dieser Stream einmal neu gestartet. Hängt er erneut, endet die Analyse mit Fehl
 `WATCHDOG`). Pausierte Analysen zählen nicht. Beim ersten Lauf mit neuer Auflösung dauert der
 OpenVINO-Export einige Minuten ohne Fortschrittsausgabe — den Wert nicht zu knapp setzen.
 
+### GPU-Selbsttest nach Rebuild
+
+Admin → „GPU-Selbsttest": aus einer fertigen Analyse einen ~20-s-Referenzclip schneiden
+(Szene mit Ball und beiden Teams, z. B. ab Sekunde 600). Der Clip wird einmal auf GPU 0 getrackt
+und das Ergebnis als Baseline gespeichert (`data/reference/`). „Selbsttest jetzt" — und, wenn
+eingestellt, automatisch nach jedem Container-Start — rechnet den Clip auf **jeder** GPU nach
+und vergleicht: Frames gleich, Spieler je Frame ±10 %, Ballquote ±15 Punkte. Abweichungen oder
+Abbrüche stehen pro GPU mit Log in der Admin-Seite; so fällt ein Treiber-/Versionsproblem nach
+`docker compose build` auf, bevor die erste echte Analyse scheitert. Nach einem Modellwechsel die
+Referenz neu setzen.
+
 ### Betrieb
 
 * **Admin → Analysen:** alle Jobs quer über alle Spiele — abbrechen, vorziehen,
@@ -457,6 +468,7 @@ konsistent kopieren: `sqlite3 data/app.db ".backup data/app-backup.db"`.
 | `engine.py` | Tracker-/Nachbearbeitungs-Subprozesse, Worker-Threads, Job-Lebenszyklus, Mail |
 | `persist.py` | Spiel-/Analyse-Metadaten, Rebuild beim Start, Schema-Migrationen, Kamerabewegungs-Worker |
 | `store.py` | SQLite-Zugriff |
+| `selftest.py` | GPU-Selbsttest mit Referenzclip |
 | `views_*.py` | Routen nach Bereich: auth, admin, team, match, report, motion, sketch, upload, job, storage |
 
 Die Module bauen in dieser Reihenfolge aufeinander auf (core → auth → engine → persist → views);

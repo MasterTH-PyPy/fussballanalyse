@@ -9,7 +9,7 @@ import os
 import core, auth, engine, persist                         # noqa: E401,F401
 import views_auth, views_admin, views_team, views_match     # noqa: E401,F401
 import views_report, views_motion, views_sketch, views_upload  # noqa: E401,F401
-import views_job, views_storage                             # noqa: E401,F401
+import views_job, views_storage, selftest                   # noqa: E401,F401
 from core import app                                        # noqa: F401
 
 for _m in (core, auth, engine, persist, views_auth, views_admin, views_team, views_match,
@@ -19,6 +19,7 @@ for _m in (core, auth, engine, persist, views_auth, views_admin, views_team, vie
 persist.run_migrations()
 persist.rebuild_from_disk()
 views_storage.start_housekeeping()
+selftest.run_on_start()
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 8000)), threaded=True)

@@ -156,7 +156,8 @@ DEFAULT_SETTINGS = {
     "smtp": {"host": "", "port": 587, "user": "", "password": "", "from": "", "tls": True},
     "privacy_text": "",
     "streams": "auto",              # parallele GPU-Streams je Analyse: auto | 1..TOTAL_SLOTS (nur Admin)
-    "watchdog_min": 20,             # Tracker ohne Lebenszeichen so lange -> abschießen, 1x neu starten (0 = aus)
+    "watchdog_min": 20,
+    "selftest_on_start": True,      # GPU-Selbsttest mit Referenzclip nach jedem Start (wenn Referenz gesetzt)             # Tracker ohne Lebenszeichen so lange -> abschießen, 1x neu starten (0 = aus)
     "post": {"gap_sec": 2.5, "max_speed": 0.06, "color_max": 30.0,
              "ball_speed": 1.0, "ball_gap": 1.2},
 }
