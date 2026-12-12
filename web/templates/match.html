@@ -450,20 +450,48 @@
 
   const upform=document.getElementById("upform");
   if (upform) {
-    upform.addEventListener("submit",(e)=>{
+    upform.addEventListener("submit", async (e)=>{
       e.preventDefault();
       const f=document.getElementById("upfile").files[0]; if(!f) return;
-      const fd=new FormData(); fd.append("video",f);
-      const xhr=new XMLHttpRequest(); xhr.open("POST", upform.action);
       const bar=document.getElementById("upbar"), hint=document.getElementById("uphint");
       document.getElementById("upbtn").disabled=true;
       document.getElementById("upbarwrap").style.display="block";
       const MB=x=>(x/1048576).toFixed(0);
-      xhr.upload.onprogress=(ev)=>{ if(ev.lengthComputable){ const pct=ev.loaded/ev.total*100;
-        bar.style.width=pct+"%"; hint.textContent="Lädt hoch… "+pct.toFixed(0)+"%  ("+MB(ev.loaded)+"/"+MB(ev.total)+" MB)"; } };
-      xhr.onload=()=>{ if(xhr.status>=200&&xhr.status<400){ hint.textContent="Fertig, verarbeite…"; window.location="/match/{{ m.id }}"; }
-                       else { hint.textContent="Upload fehlgeschlagen ("+xhr.status+")."; document.getElementById("upbtn").disabled=false; } };
-      xhr.onerror=()=>{ hint.textContent="Upload-Fehler — Verbindung unterbrochen."; document.getElementById("upbtn").disabled=false; };
+      // Upload in 32-MB-Stücken: unabhängig von Proxy-Größenlimits und Timeouts, jedes Stück
+      // wird bei Fehlern wiederholt, ein abgebrochener Upload derselben Datei wird fortgesetzt.
+      const CH=32*1048576, total=Math.ceil(f.size/CH), key="up_{{ m.id }}";
+      let st=null; try{ st=JSON.parse(localStorage.getItem(key)||"null"); }catch(e){}
+      let uid=(st&&st.name===f.name&&st.size===f.size)?st.uid:null;
+      if(!uid){ uid=Array.from(crypto.getRandomValues(new Uint8Array(12))).map(b=>b.toString(16).padStart(2,"0")).join(""); }
+      try{ localStorage.setItem(key, JSON.stringify({uid,name:f.name,size:f.size})); }catch(e){}
+      let got=new Set();
+      try{ const r=await fetch("/match/{{ m.id }}/upload_status?uid="+uid); if(r.ok){ const d=await r.json(); (d.got||[]).forEach(i=>got.add(i)); } }catch(e){}
+      const sendChunk=(i)=>new Promise((res,rej)=>{
+        const fd=new FormData(); fd.append("uid",uid); fd.append("idx",i); fd.append("total",total);
+        fd.append("name",f.name); fd.append("size",f.size); fd.append("chunk", f.slice(i*CH, Math.min(f.size,(i+1)*CH)), "chunk");
+        const xhr=new XMLHttpRequest(); xhr.open("POST","/match/{{ m.id }}/upload_chunk"); xhr.timeout=180000;
+        xhr.upload.onprogress=(ev)=>{ if(ev.lengthComputable){ const done=got.size*CH+ev.loaded, pct=Math.min(100,done/f.size*100);
+          bar.style.width=pct+"%"; hint.textContent="Lädt hoch… "+pct.toFixed(0)+"%  ("+MB(done)+"/"+MB(f.size)+" MB)"; } };
+        xhr.onload=()=>{ if(xhr.status>=200&&xhr.status<300){ try{ res(JSON.parse(xhr.responseText)); }catch(e){ res({}); } }
+                         else rej(new Error("HTTP "+xhr.status+(xhr.responseText?": "+xhr.responseText.slice(0,120):""))); };
+        xhr.onerror=()=>rej(new Error("Verbindung unterbrochen")); xhr.ontimeout=()=>rej(new Error("Zeitüberschreitung"));
+        xhr.send(fd);
+      });
+      let lastErr=null, result=null;
+      for(let i=0;i<total;i++){
+        if(got.has(i)) continue;
+        let tries=0;
+        while(true){
+          try{ result=await sendChunk(i); got.add(i); break; }
+          catch(err){ tries++; lastErr=err;
+            if(tries>6 || String(err.message).startsWith("HTTP 4")){ hint.textContent="Upload fehlgeschlagen ("+err.message+"). Erneut starten setzt fort."; document.getElementById("upbtn").disabled=false; return; }
+            hint.textContent="Stück "+(i+1)+"/"+total+" fehlgeschlagen ("+err.message+") — neuer Versuch "+tries+"…";
+            await new Promise(r=>setTimeout(r, Math.min(30000, 2000*tries))); }
+        }
+      }
+      try{ localStorage.removeItem(key); }catch(e){}
+      if(result&&result.error){ hint.textContent=result.error; document.getElementById("upbtn").disabled=false; return; }
+      hint.textContent="Fertig, verarbeite…"; window.location="/match/{{ m.id }}";
       xhr.send(fd);
     });
   }

@@ -98,6 +98,22 @@ check(src.exists(), "mini.mp4 vorhanden")
 with open(src, "rb") as f:
     r = c.post(f"/match/{mid}/upload", data={"video": (f, "mini.mp4")}, content_type="multipart/form-data")
 check(r.status_code == 302 and m.get("video"), "Upload")
+# Stück-Upload: Datei in 3 Teilen, Reihenfolge vertauscht, ein Teil doppelt
+A.UPLOAD_CHUNK = 20000
+raw = src.read_bytes()
+parts = [raw[i:i + A.UPLOAD_CHUNK] for i in range(0, len(raw), A.UPLOAD_CHUNK)]
+uid = "abc123def456"
+import io
+for i in [1, 1, 0] + list(range(2, len(parts))):
+    r = c.post(f"/match/{mid}/upload_chunk", data={"uid": uid, "idx": str(i), "total": str(len(parts)), "name": "mini.mp4",
+                                                   "size": str(len(raw)), "chunk": (io.BytesIO(parts[i]), "chunk")},
+               content_type="multipart/form-data")
+    check(r.status_code == 200, f"chunk {i}: {r.status_code} {r.data[:80]}")
+    if i == 1:
+        st = c.get(f"/match/{mid}/upload_status?uid={uid}").json
+        check(1 in st["got"], "Upload-Status zeigt empfangene Stücke")
+check(r.json.get("done") and m.get("video") and Path(m["video"]).read_bytes() == raw, "Stück-Upload vollständig und identisch")
+check(not (A.UPLOAD_TMP / f"{uid}.json").exists(), "Temp-Meta aufgeräumt")
 r = c.post(f"/match/{mid}/marks", data={"start": "0", "end": "1.5"})
 check(r.status_code == 302, "Marks")
 # Freigabe: spieler2 ohne Einwilligung darf nicht

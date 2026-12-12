@@ -403,6 +403,15 @@ Verein, ggf. Auftragsverarbeitungsvertrag mit dem Betreiber — bleibt beim Vere
 * **Datenschutzhinweise** unter `/datenschutz` (vom Login aus erreichbar), Text im
   Admin anpassbar — Verein, Ansprechpartner und Fristen eintragen.
 
+### Upload großer Videos
+
+Der Upload läuft in 32-MB-Stücken: unabhängig von Größenlimits und Timeouts
+des Reverse-Proxys, jedes Stück wird bei Fehlern wiederholt, und ein
+abgebrochener Upload derselben Datei wird beim nächsten Versuch fortgesetzt
+(Browser merkt sich die Upload-Kennung). Liegengebliebene Teil-Uploads werden
+nach einem Tag gelöscht. Hinter Nginx Proxy Manager trotzdem sinnvoll
+(Proxy Host → Advanced): `client_max_body_size 0; proxy_read_timeout 600;`
+
 ### Upgrade / Migration
 
 Datenschema wird versioniert (`data/meta.json`). Beim Start laufen nötige
