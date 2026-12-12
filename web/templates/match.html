@@ -473,7 +473,8 @@
         xhr.upload.onprogress=(ev)=>{ if(ev.lengthComputable){ const done=got.size*CH+ev.loaded, pct=Math.min(100,done/f.size*100);
           bar.style.width=pct+"%"; hint.textContent="Lädt hoch… "+pct.toFixed(0)+"%  ("+MB(done)+"/"+MB(f.size)+" MB)"; } };
         xhr.onload=()=>{ if(xhr.status>=200&&xhr.status<300){ try{ res(JSON.parse(xhr.responseText)); }catch(e){ res({}); } }
-                         else rej(new Error("HTTP "+xhr.status+(xhr.responseText?": "+xhr.responseText.slice(0,120):""))); };
+                         else { let msg="HTTP "+xhr.status; try{ const d=JSON.parse(xhr.responseText); if(d.error) msg=d.error; }catch(e){ if(xhr.responseText) msg+=": "+xhr.responseText.replace(/<[^>]+>/g," ").replace(/\s+/g," ").trim().slice(0,120); }
+                                rej(new Error(msg)); } };
         xhr.onerror=()=>rej(new Error("Verbindung unterbrochen")); xhr.ontimeout=()=>rej(new Error("Zeitüberschreitung"));
         xhr.send(fd);
       });
@@ -484,7 +485,7 @@
         while(true){
           try{ result=await sendChunk(i); got.add(i); break; }
           catch(err){ tries++; lastErr=err;
-            if(tries>6 || String(err.message).startsWith("HTTP 4")){ hint.textContent="Upload fehlgeschlagen ("+err.message+"). Erneut starten setzt fort."; document.getElementById("upbtn").disabled=false; return; }
+            if(tries>6 || /^HTTP 4|^Video zu groß|^Stück-Upload/.test(err.message)){ hint.textContent="Upload fehlgeschlagen: "+err.message+" — erneut starten setzt fort."; document.getElementById("upbtn").disabled=false; return; }
             hint.textContent="Stück "+(i+1)+"/"+total+" fehlgeschlagen ("+err.message+") — neuer Versuch "+tries+"…";
             await new Promise(r=>setTimeout(r, Math.min(30000, 2000*tries))); }
         }

@@ -51,7 +51,9 @@ DATA = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024 * 1024  # 8 GB
+app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024 * 1024  # 8 GB je Anfrage (Direkt-Upload)
+# Gesamtgröße eines Videos beim Stück-Upload (4K-Spiele liegen schnell über 8 GB)
+MAX_VIDEO_BYTES = int(float(os.environ.get("MAX_VIDEO_GB", "40")) * 1024 ** 3)
 app.config["MAX_FORM_MEMORY_SIZE"] = None   # kein 500-KB-Limit für Textfelder (neuere Werkzeug)
 app.secret_key = os.environ.get("FLASK_SECRET") or os.urandom(32)
 # Sitzungen: nach 12 h Inaktivität abgemeldet; Cookie nur per HTTP, nicht cross-site;
@@ -4097,12 +4099,17 @@ def match_upload_chunk(mid):
     try:
         idx, total, size = int(request.form["idx"]), int(request.form["total"]), int(request.form["size"])
     except (KeyError, ValueError):
-        abort(400)
-    if not uid or idx < 0 or idx >= total or total <= 0 or size <= 0 or size > app.config["MAX_CONTENT_LENGTH"]:
-        abort(400)
+        return jsonify(error="Stück-Upload: Felder idx/total/size fehlen oder sind ungültig."), 400
+    if not uid:
+        return jsonify(error="Stück-Upload: Upload-Kennung fehlt."), 400
+    if idx < 0 or idx >= total or total <= 0 or size <= 0:
+        return jsonify(error=f"Stück-Upload: ungültige Stücknummer {idx}/{total} oder Größe {size}."), 400
+    if size > MAX_VIDEO_BYTES:
+        return jsonify(error=f"Video zu groß: {size / 1024 ** 3:.1f} GB, erlaubt sind {MAX_VIDEO_BYTES / 1024 ** 3:.0f} GB "
+                             f"(MAX_VIDEO_GB in .env)."), 400
     chunk = request.files.get("chunk")
     if not chunk:
-        abort(400)
+        return jsonify(error="Stück-Upload: kein Datenstück erhalten."), 400
     name = secure_filename(request.form.get("name", "")) or "video.mp4"
     UPLOAD_TMP.mkdir(exist_ok=True)
     part, meta_p = UPLOAD_TMP / f"{uid}.part", UPLOAD_TMP / f"{uid}.json"
