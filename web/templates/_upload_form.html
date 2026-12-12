@@ -1,0 +1,8 @@
+    <form id="upform" class="box" action="/match/{{ m.id }}/upload" method="post" enctype="multipart/form-data">
+      <strong>Video hochladen</strong>
+      <input id="upfile" type="file" name="video" accept="video/*" required style="margin:.7rem 0">
+      <button id="upbtn" type="submit">Hochladen</button>
+      <div class="bar" id="upbarwrap" style="display:none"><div id="upbar"></div></div>
+      <div class="hint" id="uphint" style="margin-top:.5rem">Läuft in Stücken und setzt nach Abbruch fort — aber nur, solange diese Seite offen bleibt.</div>
+      {% if not popup %}<div class="hint" style="margin-top:.4rem"><a href="/match/{{ m.id }}/upload_window" onclick="window.open(this.href,'upload_{{ m.id }}','width=560,height=360'); return false;">↗ In eigenem Fenster hochladen</a> — dann kannst du hier weiterarbeiten.</div>{% endif %}
+    </form>

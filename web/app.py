@@ -4086,6 +4086,16 @@ def _finish_upload(m, src, name):
     return True
 
 
+@app.route("/match/<mid>/upload_window")
+def match_upload_window(mid):
+    """Upload in eigenem Fenster, damit der Haupttab frei bleibt (Browser-Uploads hängen an ihrer Seite)."""
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_analyze() and (is_admin() or cur() == m.get("owner")))
+    return render_template("upload.html", m=m, popup=True)
+
+
 @app.route("/match/<mid>/upload_chunk", methods=["POST"])
 def match_upload_chunk(mid):
     """Ein Stück einer Datei: uid (Upload-Kennung), idx (0-basiert), total (Anzahl Stücke),

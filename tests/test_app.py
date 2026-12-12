@@ -114,6 +114,10 @@ for i in [1, 1, 0] + list(range(2, len(parts))):
         check(1 in st["got"], "Upload-Status zeigt empfangene Stücke")
 check(r.json.get("done") and m.get("video") and Path(m["video"]).read_bytes() == raw, "Stück-Upload vollständig und identisch")
 check(not (A.UPLOAD_TMP / f"{uid}.json").exists(), "Temp-Meta aufgeräumt")
+r = c.get(f"/match/{mid}/upload_window")
+check(r.status_code == 200 and b'id="upform"' in r.data and b"upload_chunk" in r.data, "Upload-Fenster")
+r = c.get(f"/match/{mid}")
+check(b"In eigenem Fenster hochladen" not in r.data or not m.get("video"), "Upload-Link nur ohne Video")
 r = c.post(f"/match/{mid}/marks", data={"start": "0", "end": "1.5"})
 check(r.status_code == 302, "Marks")
 # Freigabe: spieler2 ohne Einwilligung darf nicht

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upload — {{ m.home }} vs {{ m.away }}</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/branding.css">
+</head>
+<body>
+<div class="wrap" style="max-width:520px;padding-top:1rem">
+  <p class="hint" style="margin:0 0 .6rem"><b>{{ m.home }} vs {{ m.away }}</b> · {{ m.date or '' }}</p>
+  {% include "_upload_form.html" %}
+  <p class="hint">Dieses Fenster offen lassen, bis „Fertig" erscheint. Der Haupttab kann währenddessen normal genutzt werden.</p>
+</div>
+{% include "_upload_js.html" %}
+</body>
+</html>
