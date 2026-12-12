@@ -159,7 +159,7 @@ r = c.get(f"/job/{jid_bad}/log")
 check(r.status_code == 200 and b"returncode" in r.data, "Job-Log vorhanden")
 r = c.get(f"/api/job/{jid_bad}")
 check(r.json["status"] == "error", "API Fehlerstatus")
-jm = json.loads(Path(str(Path(A.jobs[jid_bad]["video"]).with_suffix("")) + "_job.json").read_text())
+jm = A.store.get_row("jobs", jid_bad)
 check(jm["status"] == "error", "Job-Meta Status error persistiert")
 r = c.post(f"/job/{jid_bad}/cancel")
 check(r.status_code == 200, "cancel auf Fehler-Job harmlos")
@@ -170,9 +170,9 @@ jv = DATA / f"{jid}_mini.mp4"
 os.link(m["video"], jv)
 stem = str(jv.with_suffix(""))
 make_synth.make(stem + "_analysis.jsonl", seconds=240)
-Path(stem + "_job.json").write_text(json.dumps({"match_id": mid, "preset": "normal", "model": "yolo26s.pt",
-                                                "players_per_team": 11, "fps_step": 2, "status": "done",
-                                                "started_by": "trainer1", "filename": "mini.mp4"}))
+A.store.put_row("jobs", jid, {"match_id": mid, "preset": "normal", "model": "yolo26s.pt",
+                              "players_per_team": 11, "fps_step": 2, "status": "done",
+                              "started_by": "trainer1", "filename": "mini.mp4"})
 for cmd in (["python3", "postprocess.py", stem + "_analysis.jsonl"],
             ["python3", "events.py", stem + "_analysis.jsonl", "--top", "12"],
             ["python3", "actions.py", stem + "_analysis.jsonl"]):
@@ -204,9 +204,9 @@ half_n = len(body) // 2
 for i, chunk in ((1, body[:half_n]), (2, body[half_n:])):
     Path(stem2 + f"_s{i}_analysis.jsonl").write_text("\n".join([meta_line] + chunk) + "\n")
 parts2 = [{"suf": "_s1", "label": "S1", "segment": 1, "n": 2}, {"suf": "_s2", "label": "S2", "segment": 2, "n": 2}]
-Path(stem2 + "_job.json").write_text(json.dumps({"match_id": mid, "preset": "normal", "model": "yolo26s.pt",
-                                                 "players_per_team": 11, "fps_step": 2, "status": "done",
-                                                 "started_by": "trainer1", "filename": "mini.mp4", "parts": parts2}))
+A.store.put_row("jobs", jid2, {"match_id": mid, "preset": "normal", "model": "yolo26s.pt",
+                               "players_per_team": 11, "fps_step": 2, "status": "done",
+                               "started_by": "trainer1", "filename": "mini.mp4", "parts": parts2})
 for i in (1, 2):
     ps = stem2 + f"_s{i}"
     for cmd in (["python3", "postprocess.py", ps + "_analysis.jsonl", "--id-offset", str((i - 1) * 100000)],
@@ -263,7 +263,7 @@ r = c.post(f"/job/{jid}/players", data={"track": str(tid), "user": "spieler2"})
 check(r.status_code == 403, "Zuordnung ohne Einwilligung abgelehnt")
 r = c.post(f"/job/{jid}/players", data={"track": str(tid), "user": "spieler1"})
 check(r.status_code == 200 and r.json["players"][str(tid)]["user"] == "spieler1", "Zuordnung ok")
-check(Path(stem + "_players.json").exists(), "Zuordnung persistiert")
+check(A.store.get_row("jobs", jid)["players"].get(str(tid), {}).get("user") == "spieler1", "Zuordnung persistiert")
 r = c.get(f"/api/scenes/{jid}?user=spieler1")
 check(r.status_code == 200 and r.json["tracks"] == [tid] and r.json["stats"]["minuten_im_bild"] > 2, f"Szenen: {r.json['stats']}")
 r = c.get(f"/job/{jid}/suggest?user=spieler1")

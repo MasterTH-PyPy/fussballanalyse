@@ -40,3 +40,7 @@ player_profiles.pkl
 *_stitch.json
 *_players.json
 *_job.log
+app.db
+app.db-wal
+app.db-shm
+*.json.imported

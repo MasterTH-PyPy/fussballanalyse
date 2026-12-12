@@ -425,6 +425,20 @@ abgebrochener Upload derselben Datei wird beim nächsten Versuch fortgesetzt
 nach einem Tag gelöscht. Hinter Nginx Proxy Manager trotzdem sinnvoll
 (Proxy Host → Advanced): `client_max_body_size 0; proxy_read_timeout 600;`
 
+### Datenhaltung (SQLite)
+
+Nutzer, Gruppen, Vereine, Spiele, Analysen-Metadaten, Einstellungen und das
+Zugriffsprotokoll liegen in `data/app.db` (SQLite, WAL-Modus). Jede Änderung ist
+eine Transaktion; ändernde Anfragen werden serialisiert — kein „der Letzte
+gewinnt" mehr zwischen gleichzeitigen Trainern. Beim ersten Start mit dieser
+Version werden die bisherigen JSON-Dateien automatisch übernommen und als
+`*.json.imported` liegen gelassen (Sicherung; können später gelöscht werden).
+Große Ergebnisdateien (Tracking-JSONL, Highlights, Heatmaps, Videos) bleiben
+Dateien in `data/`.
+
+**Backup:** `data/` komplett sichern (Videos + `app.db`). Die Datenbank allein
+konsistent kopieren: `sqlite3 data/app.db ".backup data/app-backup.db"`.
+
 ### Upgrade / Migration
 
 Datenschema wird versioniert (`data/meta.json`). Beim Start laufen nötige

@@ -34,6 +34,7 @@ from pathlib import Path
 import cv2
 from flask import (Flask, abort, jsonify, redirect, render_template,
                    request, send_file, session, url_for)
+from flask import g as flask_g
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
@@ -47,8 +48,13 @@ import teams as teams_mod               # noqa: E402  (Team-/unklar-Quote)
 import quality as quality_mod           # noqa: E402  (Automatik gegen Trainer-Marker messen)
 import metrics as metrics_mod           # noqa: E402  (Laufleistung in Metern)
 import actions as actions_mod           # noqa: E402  (Ballbesitz-Segmente für "Meine Szenen")
+import store                            # noqa: E402  (SQLite-Persistenz)
 DATA = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
+store.init(DATA)
+_imported = store.import_json_once(DATA)
+if any(_imported.values()):
+    print(f"[Store] JSON-Dateien nach SQLite übernommen: {_imported}")
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024 * 1024  # 8 GB je Anfrage (Direkt-Upload)
@@ -64,8 +70,6 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = os.environ.get("COOKIE_SECURE", "0") in ("1", "true", "yes")
 MIN_PW = 8                        # Mindestlänge neuer Passwörter (Bestandskonten bleiben gültig)
 
-USERS_FILE = DATA / "users.json"
-VEREINE_FILE = DATA / "vereine.json"
 ROLES = ("admin", "manager", "trainer", "spieler")
 HIGHLIGHT_TYPES = ("linkes Tor", "rechtes Tor", "Chance", "Ecke", "Freistoß", "Elfmeter", "Foul",
                    "Gelbe Karte", "Rote Karte", "Abseits", "Parade", "Sonstiges")
@@ -130,7 +134,6 @@ DEFAULT_PRESETS = {
                    "tracker": "botsort", "track_buffer": 3.0, "ball_crop": True, "ball_model": ""},
 }
 TRACKERS = ("bytetrack", "botsort")
-PRESETS_FILE = DATA / "presets.json"
 # Bekannte YOLO26-Modelle (klein -> groß); eigener Pfad bleibt zusätzlich möglich.
 YOLO_MODELS = ("yolo26n.pt", "yolo26s.pt", "yolo26m.pt", "yolo26l.pt", "yolo26x.pt")
 
@@ -169,10 +172,7 @@ def load_presets():
     pr = {}
     for k, v in DEFAULT_PRESETS.items():
         pr[k] = dict(v, label=PRESET_LABELS[k], desc=PRESET_DESC[k], admin_only=False)
-    try:
-        saved = json.loads(PRESETS_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        saved = {}
+    saved = store.kv_get("presets") or {}
     for k, s in saved.items():
         if k in pr:
             pr[k] = _norm_preset(s, pr[k])
@@ -195,10 +195,9 @@ def visible_presets(admin):
 
 
 def save_presets(pr):
-    PRESETS_FILE.write_text(json.dumps(pr, indent=2), encoding="utf-8")
+    store.kv_set("presets", pr)
 
 
-SETTINGS_FILE = DATA / "settings.json"
 
 
 DEFAULT_SETTINGS = {
@@ -217,7 +216,7 @@ DEFAULT_SETTINGS = {
 def load_settings():
     s = {k: (dict(v) if isinstance(v, dict) else v) for k, v in DEFAULT_SETTINGS.items()}
     try:
-        saved = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        saved = store.kv_get("settings") or {}
         for k, v in saved.items():
             if isinstance(v, dict) and isinstance(s.get(k), dict):
                 s[k].update(v)
@@ -229,7 +228,7 @@ def load_settings():
 
 
 def save_settings(s):
-    SETTINGS_FILE.write_text(json.dumps(s, indent=2), encoding="utf-8")
+    store.kv_set("settings", s)
 
 
 def base_domain():
@@ -376,26 +375,28 @@ ETA_RE = re.compile(r"ETA\s+(\d+:\d+(?::\d+)?)")
 
 # ── Nutzer / Rollen ──────────────────────────────────────────────────────────
 def load_users():
-    try:
-        raw = json.loads(USERS_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-    return {k: ({"hash": v, "role": "admin"} if isinstance(v, str) else v) for k, v in raw.items()}
+    return store.all_rows("users")
 
 
 def save_users(u):
-    USERS_FILE.write_text(json.dumps(u, indent=2), encoding="utf-8")
+    store.replace_all("users", u)
+
+
+def edit_users():
+    """`with edit_users() as users:` — Lese-Ändern-Schreib unter Lock (keine verlorenen Updates)."""
+    return store.edit("users")
 
 
 def load_vereine():
-    try:
-        return json.loads(VEREINE_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    return store.all_rows("vereine")
 
 
 def save_vereine(v):
-    VEREINE_FILE.write_text(json.dumps(v, indent=2), encoding="utf-8")
+    store.replace_all("vereine", v)
+
+
+def edit_vereine():
+    return store.edit("vereine")
 
 
 def verein_of(name):
@@ -453,7 +454,6 @@ def _hexval(s):
     return s if re.fullmatch(r"#[0-9a-f]{6}", s) else ""
 
 
-GROUPS_FILE = DATA / "groups.json"
 
 
 GROUP_SHARES_FILE = DATA / "group_shares.json"   # Alt-Datei, nur für die einmalige Migration
@@ -505,10 +505,7 @@ def _migrate_old_groups(old):
 def load_groups():
     """Gruppenzentriert: {gid: {verein, name, players[], trainers[]}}.
     Altes Format wird beim ersten Laden transparent migriert."""
-    try:
-        g = json.loads(GROUPS_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    g = store.all_rows("groups")
     if g and not _is_new_groups(g):
         g = _migrate_old_groups(g)
         save_groups(g)
@@ -516,7 +513,11 @@ def load_groups():
 
 
 def save_groups(g):
-    GROUPS_FILE.write_text(json.dumps(g, indent=2), encoding="utf-8")
+    store.replace_all("groups", g)
+
+
+def edit_groups():
+    return store.edit("groups")
 
 
 def groups_in_verein(vid):
@@ -675,8 +676,6 @@ def require(cond):
 
 
 # ── Zugriffsprotokoll (Datenschutz: wer hat wann was gesehen/geändert) ───────
-AUDIT_FILE = DATA / "audit.jsonl"
-_audit_lock = threading.Lock()
 _audit_seen = {}      # (user, action, target) -> ts  — Mehrfachzugriffe (Video-Streaming) nur 1x/Stunde
 
 
@@ -698,73 +697,26 @@ def audit(action, target="", detail="", user=None, once_per=0):
             if len(_audit_seen) > 5000:
                 for k in [k for k, v in _audit_seen.items() if now - v > once_per]:
                     _audit_seen.pop(k, None)
-        rec = {"ts": round(time.time(), 1), "user": u, "ip": _client_ip(),
-               "action": action, "target": str(target), "detail": str(detail)[:200]}
-        with _audit_lock:
-            with open(AUDIT_FILE, "a", encoding="utf-8") as f:
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        store.audit_add({"ts": round(time.time(), 1), "user": u, "ip": _client_ip(),
+                         "action": action, "target": str(target), "detail": str(detail)[:200]})
     except Exception:
         pass
 
 
 def read_audit(limit=500, user="", action="", target=""):
-    if not AUDIT_FILE.exists():
-        return []
-    out = []
-    for line in AUDIT_FILE.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            r = json.loads(line)
-        except Exception:
-            continue
-        if user and r.get("user") != user:
-            continue
-        if action and not r.get("action", "").startswith(action):
-            continue
-        if target and r.get("target") != target:
-            continue
-        out.append(r)
-    return out[-limit:][::-1]
+    return store.audit_query(limit, user, action, target)
 
 
 def prune_audit(days):
     """Protokoll auf die Aufbewahrungsfrist kürzen (Minimierung)."""
-    if not AUDIT_FILE.exists() or not days:
+    if not days:
         return 0
-    cut = time.time() - days * 86400
-    keep, dropped = [], 0
-    for line in AUDIT_FILE.read_text(encoding="utf-8").splitlines():
-        try:
-            if json.loads(line).get("ts", 0) >= cut:
-                keep.append(line)
-            else:
-                dropped += 1
-        except Exception:
-            pass
-    if dropped:
-        with _audit_lock:
-            AUDIT_FILE.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
-    return dropped
+    return store.audit_prune(time.time() - days * 86400)
 
 
 def anonymize_audit(user):
     """Beim Löschen eines Kontos: Name im Protokoll durch Platzhalter ersetzen."""
-    if not AUDIT_FILE.exists():
-        return
-    out = []
-    for line in AUDIT_FILE.read_text(encoding="utf-8").splitlines():
-        try:
-            r = json.loads(line)
-        except Exception:
-            continue
-        if r.get("user") == user:
-            r["user"] = "[gelöscht]"
-        if r.get("target") == user:
-            r["target"] = "[gelöscht]"
-        out.append(json.dumps(r, ensure_ascii=False))
-    with _audit_lock:
-        AUDIT_FILE.write_text("\n".join(out) + ("\n" if out else ""), encoding="utf-8")
+    store.audit_anonymize(user)
 
 
 # ── Einwilligung (Datenschutz: ohne Einwilligung keine Freigabe, keine Namenszuordnung) ──
@@ -913,6 +865,16 @@ def _record_activity():
         pass
 
 
+@app.teardown_request
+def _release_store_lock(exc=None):
+    if getattr(flask_g, "store_locked", False):
+        flask_g.store_locked = False
+        try:
+            store.LOCK.release()
+        except RuntimeError:
+            pass
+
+
 @app.before_request
 def gate():
     ep = request.endpoint or ""
@@ -924,6 +886,11 @@ def gate():
         return redirect(url_for("login"))
     session.permanent = True            # Ablauf nach PERMANENT_SESSION_LIFETIME Inaktivität
     _record_activity()
+    # Ändernde Anfragen werden serialisiert: jedes "laden -> ändern -> speichern" läuft
+    # damit atomar, egal wie viele Threads gunicorn hat. Lesende Anfragen bleiben parallel.
+    if request.method == "POST":
+        store.LOCK.acquire()
+        flask_g.store_locked = True
     if ep.startswith("admin") or ep.startswith("verein"):
         if is_admin():
             return
@@ -1148,8 +1115,9 @@ def _parallel(tasks, job):
 
 
 def save_job_meta(job, status=None):
-    stem = str(Path(job["video"]).with_suffix(""))
-    Path(stem + "_job.json").write_text(json.dumps({
+    stem = Path(job["video"]).stem
+    store.put_row("jobs", job["id"], {
+        "id": job["id"], "stem": stem, "players": job.get("players") or {}, "rejected": job.get("rejected") or {},
         "model": job.get("model", ""), "players_per_team": job.get("players_per_team", 0),
         "fps_step": job.get("fps_step", 1), "imgsz": job.get("imgsz", 1280),
         "preset": job.get("preset", ""), "split": job.get("split", False),
@@ -1161,7 +1129,7 @@ def save_job_meta(job, status=None):
         "filename": job.get("filename", ""), "fps": job.get("fps"), "total": job.get("total"),
         "parts": job.get("parts"), "streams": job.get("streams"),
         "width": job.get("width"), "height": job.get("height"),
-    }), encoding="utf-8")
+    })
 
 
 def preview_loop(job, stem):
@@ -1405,6 +1373,8 @@ def delete_prefix(prefix):
             shutil.rmtree(p, ignore_errors=True) if p.is_dir() else p.unlink()
         except OSError:
             pass
+    for t in ("matches", "jobs"):
+        store.delete_row(t, prefix)
 
 
 def save_match_meta(m):
@@ -1413,8 +1383,7 @@ def save_match_meta(m):
             "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
             "calibration", "motion", "sketches", "verein",
             "show_analyses", "show_report", "sport", "video_deleted")
-    (DATA / f"{m['id']}_match.json").write_text(
-        json.dumps({k: m.get(k) for k in keys}, indent=2), encoding="utf-8")
+    store.put_row("matches", m["id"], {k: m.get(k) for k in keys})
 
 
 def delete_match(m):
@@ -1432,13 +1401,9 @@ def match_analyses(mid):
 
 
 def rebuild_from_disk():
-    # Spiele laden
-    for p in sorted(DATA.glob("*_match.json")):
-        try:
-            m = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        mid = m.get("id") or p.name.split("_", 1)[0]
+    # Spiele laden (Metadaten aus der DB, Videos/Dateien von der Platte)
+    for mid, m in sorted(store.all_rows("matches").items(), key=lambda kv: kv[1].get("created") or 0):
+        m["id"] = mid
         m.setdefault("marks", {})
         m.setdefault("user_highlights", {})
         m.setdefault("shared", [])
@@ -1455,21 +1420,16 @@ def rebuild_from_disk():
     # deren Video schon gelöscht wurde (Aufbewahrungsfrist): die hängen nur noch an
     # <jid>_<name>_job.json und behalten ihre Ergebnisse (Heatmaps, Highlights).
     VIDEO_EXT = {".mp4", ".mkv", ".avi", ".mov", ".m4v"}
+    rows = store.all_rows("jobs")
     entries = []
-    for p in sorted(DATA.iterdir()):
-        if not p.is_file() or "_" not in p.name:
-            continue
-        if p.suffix.lower() in VIDEO_EXT:
+    for p in sorted(DATA.iterdir()):          # Hardlink-Videos (auch ohne DB-Zeile: alte Läufe)
+        if p.is_file() and "_" in p.name and p.suffix.lower() in VIDEO_EXT:
             entries.append((p, False))
-        elif p.name.endswith("_job.json"):
-            try:
-                jm0 = json.loads(p.read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            jid0 = p.name.split("_", 1)[0]
-            fn0 = jm0.get("filename") or ""
-            if fn0 and not (DATA / f"{jid0}_{fn0}").exists():
-                entries.append((DATA / f"{jid0}_{fn0}", True))
+    seen = {p.name.split("_", 1)[0] for p, _ in entries}
+    for jid0, jm0 in rows.items():            # DB-Zeilen ohne Video (Aufbewahrungsfrist)
+        fn0 = jm0.get("filename") or ""
+        if jid0 not in seen and fn0:
+            entries.append((DATA / f"{jid0}_{fn0}", True))
     for p, gone in entries:
         jid, filename = p.name.split("_", 1)
         if len(jid) != 12 or jid in jobs or jid in matches:
@@ -1482,7 +1442,7 @@ def rebuild_from_disk():
                 return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
             except Exception:
                 return {}
-        jm, mk = _read(stem + "_job.json"), _read(stem + "_marks.json")
+        jm, mk = (rows.get(jid) or {}), _read(stem + "_marks.json")
         single = Path(stem + "_analysis_highlights.json")
         split = Path(stem + "_h1_analysis_highlights.json").exists()
         parts_meta = jm.get("parts") or None
@@ -1521,8 +1481,8 @@ def rebuild_from_disk():
             "marks": mk, "started_by": jm.get("started_by", ""),
             "owner": parent.get("owner", ""), "shared": parent.get("shared", []),
             "shared_groups": parent.get("shared_groups", []),
-            "post": {}, "players": _read(stem + "_players.json"), "video_deleted": gone,
-            "rejected": _read(stem + "_rejected.json"), "parts": parts_meta, "streams": jm.get("streams"),
+            "post": {}, "players": jm.get("players") or {}, "video_deleted": gone,
+            "rejected": jm.get("rejected") or {}, "parts": parts_meta, "streams": jm.get("streams"),
         }
         if interrupted:
             st = jm.get("status", "")
@@ -1600,25 +1560,20 @@ def _backup_data(tag):
             shutil.copy2(p, bdir / p.name)
         except OSError:
             pass
+    try:
+        store.backup_to(bdir)
+    except Exception as e:
+        print(f"[Backup] DB-Sicherung fehlgeschlagen: {e}")
     return bdir
 
 
 def _migrate_v2_users_trainers():
-    """users.json: Einzel-Feld 'trainer' -> Liste 'trainers'."""
-    if not USERS_FILE.exists():
-        return
-    try:
-        u = json.loads(USERS_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return
-    changed = False
-    for rec in u.values():
-        if isinstance(rec, dict) and "trainer" in rec and "trainers" not in rec:
-            t = rec.pop("trainer")
-            rec["trainers"] = [t] if t else []
-            changed = True
-    if changed:
-        USERS_FILE.write_text(json.dumps(u, indent=2), encoding="utf-8")
+    """Nutzer: Einzel-Feld 'trainer' -> Liste 'trainers'."""
+    with edit_users() as u:
+        for rec in u.values():
+            if isinstance(rec, dict) and "trainer" in rec and "trainers" not in rec:
+                t = rec.pop("trainer")
+                rec["trainers"] = [t] if t else []
 
 
 def _migrate_v3_vereine():
@@ -1630,31 +1585,19 @@ def _migrate_v3_vereine():
     else:
         vid = uuid.uuid4().hex[:12]
         save_vereine({vid: {"name": "SKV Büttelborn"}})
-    if USERS_FILE.exists():
-        try:
-            u = json.loads(USERS_FILE.read_text(encoding="utf-8"))
-            ch = False
-            for rec in u.values():
-                if isinstance(rec, dict) and not rec.get("verein"):
-                    rec["verein"] = vid
-                    ch = True
-            if ch:
-                USERS_FILE.write_text(json.dumps(u, indent=2), encoding="utf-8")
-        except Exception:
-            pass
-    for p in DATA.glob("*_match.json"):
-        try:
-            mj = json.loads(p.read_text(encoding="utf-8"))
+    with edit_users() as u:
+        for rec in u.values():
+            if isinstance(rec, dict) and not rec.get("verein"):
+                rec["verein"] = vid
+    with store.edit("matches") as ms:
+        for mj in ms.values():
             if not mj.get("verein"):
                 mj["verein"] = vid
-                p.write_text(json.dumps(mj, indent=2), encoding="utf-8")
-        except Exception:
-            pass
 
 
 def run_migrations():
     cur = _schema_version()
-    fresh = not META_FILE.exists() and not USERS_FILE.exists()
+    fresh = not META_FILE.exists() and not load_users()
     if fresh or cur >= SCHEMA_VERSION:
         _set_schema(SCHEMA_VERSION)    # Neuinstallation bzw. schon aktuell: nur markieren
         return
@@ -3961,10 +3904,10 @@ def _match_or_load(mid):
     m = matches.get(mid)
     if m:
         return m
-    p = DATA / f"{mid}_match.json"
-    if p.exists():
+    m = store.get_row("matches", mid)
+    if m:
         try:
-            m = json.loads(p.read_text(encoding="utf-8"))
+            m["id"] = mid
             m.setdefault("marks", {})
             m.setdefault("user_highlights", {})
             m.setdefault("shared", [])
@@ -4647,15 +4590,8 @@ def assignable_groups(mm):
         seen.update(single)
     return out
 
-def _players_file(job):
-    return str(Path(job["video"]).with_suffix("")) + "_players.json"
-
-
 def _save_players(job):
-    try:
-        Path(_players_file(job)).write_text(json.dumps(job.get("players") or {}, indent=2), encoding="utf-8")
-    except OSError:
-        pass
+    save_job_meta(job)
 
 
 @app.route("/job/<jid>/players", methods=["GET", "POST"])
@@ -4923,10 +4859,7 @@ def job_reject(jid):
     lst = rj.setdefault(tid, [])
     if user not in lst:
         lst.append(user)
-    try:
-        Path(str(Path(job["video"]).with_suffix("")) + "_rejected.json").write_text(json.dumps(rj), encoding="utf-8")
-    except OSError:
-        pass
+    save_job_meta(job)
     return jsonify(ok=True)
 
 
