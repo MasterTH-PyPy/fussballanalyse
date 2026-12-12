@@ -2825,7 +2825,7 @@ def match_page(mid):
                                              "default": s["players"]} for k, s in SPORTS.items()},
                            forms=sport_cfg(sport_of_match(m))["forms"], teams=TEAMS, num_gpus=NUM_GPUS,
                            total_slots=TOTAL_SLOTS, slots_per_gpu=SLOTS_PER_GPU, marks_sec=marks_sec,
-                           streams_setting=load_settings().get("streams") or "auto", is_admin=is_admin(),
+                           streams_setting=load_settings().get("streams") or "auto",
                            hl_types=sport_cfg(sport_of_match(m))["hl"], start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
                            share_players=share_players, share_groups=share_groups,
