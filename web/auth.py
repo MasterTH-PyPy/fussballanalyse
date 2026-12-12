@@ -532,6 +532,11 @@ def _release_store_lock(exc=None):
             pass
 
 
+NO_GLOBAL_LOCK = {"match_upload_chunk", "match_upload", "match_import", "verein_logo", "verein_style",
+                  "verein_colors", "sketch_save", "admin_mailtest", "job_delete", "label_save",
+                  "admin_selftest_reference", "admin_selftest_run", "admin_preview_backfill"}
+
+
 @app.before_request
 def gate():
     ep = request.endpoint or ""
@@ -544,8 +549,11 @@ def gate():
     session.permanent = True            # Ablauf nach PERMANENT_SESSION_LIFETIME Inaktivität
     _record_activity()
     # Ändernde Anfragen werden serialisiert: jedes "laden -> ändern -> speichern" läuft
-    # damit atomar, egal wie viele Threads gunicorn hat. Lesende Anfragen bleiben parallel.
-    if request.method == "POST":
+    # damit atomar, egal wie viele Threads gunicorn hat. Ausgenommen sind Anfragen, die
+    # lange dauern oder große Bodies empfangen (Upload-Stücke, Bilder, Mailtest): die
+    # würden mit dem Lock alle anderen Anfragen für ihre Laufzeit anhalten. Sie schreiben
+    # nur über store.put_row/edit(), die selbst je Transaktion sperren.
+    if request.method == "POST" and ep not in NO_GLOBAL_LOCK:
         store.LOCK.acquire()
         flask_g.store_locked = True
     if ep.startswith("admin") or ep.startswith("verein"):
