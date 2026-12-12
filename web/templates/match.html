@@ -315,6 +315,13 @@
       const k=btn.closest("[data-k]").dataset.k, t=player.currentTime;
       document.getElementById(k).value=t.toFixed(2);
       document.getElementById("l_"+k).textContent=mmss(t);
+      const lab=document.getElementById("l_"+k); lab.style.cursor="pointer"; lab.title="zur Marke springen";
+    });
+    // Klick auf die angezeigte Zeit springt im Video dorthin (auch nach frischem Setzen, vor dem Speichern)
+    document.querySelectorAll(".marks .mk[data-k] .val").forEach(lab=>{
+      const k=lab.closest("[data-k]").dataset.k;
+      if(marks[k]!=null){ lab.style.cursor="pointer"; lab.title="zur Marke springen"; }
+      lab.onclick=(e)=>{ e.stopPropagation(); const v=parseFloat(document.getElementById(k).value); if(isFinite(v)){ player.currentTime=v; } };
     });
     // Nur-Lese-Spielzeiten: Klick springt an die Marke
     document.querySelectorAll(".marks.ro .mk[data-seek]").forEach(el=>{
