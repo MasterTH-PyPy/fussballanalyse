@@ -621,6 +621,10 @@ def admin_settings():
             except ValueError:
                 v = "auto"
         s["streams"] = v
+        try:
+            s["watchdog_min"] = max(0, min(240, int(request.form.get("watchdog_min", 20))))
+        except ValueError:
+            s["watchdog_min"] = 20
     elif sec == "post":
         po = s.get("post") or {}
         for k, d, lo, hi in (("gap_sec", 2.5, 0.2, 15.0), ("max_speed", 0.12, 0.02, 1.0),

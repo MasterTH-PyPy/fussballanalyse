@@ -384,6 +384,14 @@ Faustregel B60: 2 Streams je Karte sind der Sweet Spot; mehr teilt sich nur die
 Rechenzeit und bringt zusätzliche Fragmentgrenzen. Abschnitte unter einer
 Minute Video werden nicht gebildet.
 
+### Watchdog (hängende Tracker)
+
+Gibt ein Tracker-Prozess länger als `watchdog_min` (Admin → Parallele GPU-Streams, Standard 20 min)
+keine Ausgabe mehr — typisch bei einem hängenden GPU-Treiber — wird er hart beendet und nur
+dieser Stream einmal neu gestartet. Hängt er erneut, endet die Analyse mit Fehler (Job-Log:
+`WATCHDOG`). Pausierte Analysen zählen nicht. Beim ersten Lauf mit neuer Auflösung dauert der
+OpenVINO-Export einige Minuten ohne Fortschrittsausgabe — den Wert nicht zu knapp setzen.
+
 ### Betrieb
 
 * **Admin → Analysen:** alle Jobs quer über alle Spiele — abbrechen, vorziehen,

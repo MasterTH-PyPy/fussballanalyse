@@ -164,6 +164,29 @@ check(jm["status"] == "error", "Job-Meta Status error persistiert")
 r = c.post(f"/job/{jid_bad}/cancel")
 check(r.status_code == 200, "cancel auf Fehler-Job harmlos")
 
+# ── Watchdog: hängender Tracker (keine Ausgabe) wird beendet, 1x neu gestartet, dann Fehler ──
+import tempfile
+_fake_root = Path(tempfile.mkdtemp(prefix="fa_fake_"))
+(_fake_root / "tracker_core.py").write_text(
+    "import sys, time\nprint('10.0% 5.0 fps ETA 00:10', flush=True)\ntime.sleep(600)\n")
+_real_root = A.engine.ROOT
+A.engine.ROOT = _fake_root
+_st = A.load_settings(); _st["watchdog_min"] = 0.03; A.save_settings(_st)     # 1,8 s
+A.PRESETS["schnell"]["model"] = "yolo26n.pt"
+r = c.post(f"/match/{mid}/analyze", data={"quality": "schnell"})
+jid_wd = r.headers["Location"].rsplit("/", 1)[-1]
+for _ in range(60):
+    if A.jobs[jid_wd]["status"] in ("error", "done"):
+        break
+    time.sleep(0.5)
+A.engine.ROOT = _real_root
+_st["watchdog_min"] = 20; A.save_settings(_st)
+check(A.jobs[jid_wd]["status"] == "error" and "Watchdog" in (A.jobs[jid_wd].get("error") or ""),
+      f"Watchdog: Fehler nach erneutem Hänger ({A.jobs[jid_wd].get('error')})")
+_log = c.get(f"/job/{jid_wd}/log").data.decode()
+check(_log.count("WATCHDOG") == 2 and "neu gestartet" in _log, "Watchdog: 2x beendet, 1x neu gestartet (Log)")
+check(all(p.poll() is not None for p in A.jobs[jid_wd]["_procs"].values()), "Watchdog: keine Zombie-Prozesse")
+
 # ── Fertige Analyse simulieren: synthetische JSONL + Nachlauf ─────────────────
 jid = "abcdefabcdef"
 jv = DATA / f"{jid}_mini.mp4"
@@ -326,7 +349,7 @@ check(r.json["rows"] and r.json["rows"][0]["user"] == "trainer1", "Protokoll cli
 r = c.get("/admin/audit?action=login")
 check(any(x["action"] == "login_fail" for x in r.json["rows"]), "Protokoll login_fail")
 r = c.get("/admin/jobs")
-check(len(r.json["rows"]) == 3, "Admin-Jobs")
+check(len(r.json["rows"]) == 4, "Admin-Jobs")
 r = c.get("/admin/storage")
 check(r.json["matches"] and r.json["disk"]["total"] > 0, "Speicher")
 r = c.get("/admin")

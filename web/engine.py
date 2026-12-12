@@ -79,6 +79,7 @@ def _run_tracker(job, part, gpu, slot):
     proc = subprocess.Popen(cmd, cwd=str(DATA), text=True, start_new_session=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     job["_procs"][slot] = proc
+    job["_alive"][slot] = time.time()
     buf, line = "", ""
     logf = open(job_log_path(job), "a", encoding="utf-8")
     try:
@@ -86,6 +87,7 @@ def _run_tracker(job, part, gpu, slot):
             chunk = proc.stdout.read(128)
             if not chunk:
                 break
+            job["_alive"][slot] = time.time()      # jede Ausgabe zählt als Lebenszeichen
             buf += chunk
             if (m := PCT_RE.findall(buf)):
                 job["_prog"][slot] = float(m[-1])
@@ -107,8 +109,42 @@ def _run_tracker(job, part, gpu, slot):
     finally:
         logf.close()
     proc.wait()
+    if slot in job.get("_stalled", {}):
+        job_log(job, f"[{slot}] ende: vom Watchdog beendet (returncode {proc.returncode})")
+        return WATCHDOG_RC
     job_log(job, f"[{slot}] ende: returncode {proc.returncode}")
     return proc.returncode
+
+
+WATCHDOG_RC = -999          # Rückgabecode "vom Watchdog abgeschossen"
+
+
+def _kill_proc(proc):
+    """Prozessgruppe des Trackers hart beenden (auch bei hängendem GPU-Treiber)."""
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (ProcessLookupError, OSError):
+        pass
+
+
+def _watchdog_check(job, now):
+    """Tracker-Streams ohne Lebenszeichen (keine Ausgabe) länger als watchdog_min abschießen.
+    Pausierte Jobs zählen nicht. Liefert die Liste der abgeschossenen Slots."""
+    limit = float(job.get("_watchdog_sec") or 0)
+    if limit <= 0 or job.get("status") == "paused":
+        return []
+    killed = []
+    for slot, proc in list(job.get("_procs", {}).items()):
+        if not proc or proc.poll() is not None or slot in job.get("_stalled", {}):
+            continue
+        idle = now - job["_alive"].get(slot, now)
+        if idle > limit:
+            job.setdefault("_stalled", {})[slot] = idle
+            job_log(job, f"[{slot}] WATCHDOG: {idle:.0f} s ohne Lebenszeichen "
+                         f"(Fortschritt {job['_prog'].get(slot, 0):.0f} %) — Prozess wird beendet")
+            _kill_proc(proc)
+            killed.append(slot)
+    return killed
 
 
 H2_ID_OFFSET = 100000     # Track-IDs der 2. Halbzeit, damit sie nicht mit HZ1 kollidieren
@@ -226,6 +262,11 @@ def _parallel(tasks, job):
     while any(t.is_alive() for t in threads):
         vals = list(job["_prog"].values())
         job["progress"] = min(80.0, (sum(vals) / len(vals)) * 0.8)
+        now = time.time()
+        if job.get("status") == "paused":          # Pause zählt nicht als Hänger
+            for slot in job["_alive"]:
+                job["_alive"][slot] = now
+        _watchdog_check(job, now)
         time.sleep(0.5)
     for t in threads:
         t.join()
@@ -325,7 +366,8 @@ def _collect_results(job, stem, parts):
 def run_job(job):
     stem = str(Path(job["video"]).with_suffix(""))
     job["_prog"], job["_fps"], job["_eta"], job["_label"], job["_procs"] = {}, {}, {}, {}, {}
-    job["preview"] = []
+    job["_alive"], job["_stalled"], job["preview"] = {}, {}, []
+    job["_watchdog_sec"] = float(load_settings().get("watchdog_min") or 0) * 60
     # Streams: "auto" = alle gerade freien GPU-Streams (mind. 1), sonst feste Zahl
     want = job.get("streams") or "auto"
     if want == "auto":
@@ -350,9 +392,21 @@ def run_job(job):
         job["stage"] = (f"Analysiere: {n} Streams parallel auf {len(set(gpus))} GPU(s)" if n > 1
                         else "Analysiere: Tracking (GPU)")
         job_log(job, f"{n} Stream(s) auf GPUs {gpus}")
-        res = _parallel([(pt, g, pt["suf"] or "h1") for pt, g in zip(parts, gpus)], job)
+        tasks = [(pt, g, pt["suf"] or "h1") for pt, g in zip(parts, gpus)]
+        res = _parallel(tasks, job)
         if job.get("status") == "cancelled":
             raise RuntimeError("abgebrochen")
+        stalled = [slot for slot, rc in res.items() if rc == WATCHDOG_RC]
+        if stalled:
+            # einmaliger Neustart nur der hängenden Streams (GPU-Treiber-Hänger sind meist einmalig)
+            job_log(job, f"Watchdog: Streams {stalled} werden einmal neu gestartet")
+            job["stage"] = "Analysiere: hängende Streams neu gestartet (Watchdog)"
+            job["_stalled"] = {}
+            retry = _parallel([t for t in tasks if t[2] in stalled], job)
+            res.update(retry)
+            if any(rc == WATCHDOG_RC for rc in retry.values()):
+                raise RuntimeError("Tracker hing erneut ohne Fortschritt (Watchdog) — GPU/Treiber prüfen, "
+                                   "siehe Job-Log.")
         if any(rc != 0 for rc in res.values()):
             raise RuntimeError("Analyse (tracker_core) fehlgeschlagen — siehe Job-Log.")
         job["stage"], job["progress"] = "Tracks zusammenführen", 82.0
