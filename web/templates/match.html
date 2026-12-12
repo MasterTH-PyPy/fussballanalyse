@@ -191,9 +191,7 @@
          <form action="/match/{{ m.id }}/analyze" method="post" style="margin-top:.5rem">
            <label class="f">Qualität</label>
            <select name="quality">
-             <option value="schnell">schnell (grob, schnell)</option>
-             <option value="normal" selected>normal (empfohlen)</option>
-             <option value="gruendlich">gründlich (genau, langsam)</option>
+             {% for k, p in preset_list %}<option value="{{ k }}" {{ 'selected' if k == 'normal' }}>{{ p.label }}{% if p.desc %} ({{ p.desc }}){% endif %}{% if p.admin_only %} · nur Admin{% endif %}</option>{% endfor %}
            </select>
            {% if is_admin %}
            <label class="f" style="margin-top:.6rem">Parallele Streams <span class="hint">(Admin; Standard aus den Einstellungen)</span>

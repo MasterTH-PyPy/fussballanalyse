@@ -115,8 +115,10 @@ TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
          "C-Jugend", "B-Jugend", "A-Jugend", "2. Mannschaft", "1. Mannschaft")
 # Qualitätsstufen statt roher Modellwahl: (Modell, Inferenzauflösung, jeder N-te Frame)
 # Vom Admin editierbar und in presets.json persistiert.
-PRESET_KEYS = ("schnell", "normal", "gruendlich")
+PRESET_KEYS = ("schnell", "normal", "gruendlich")          # eingebaute Stufen (nicht löschbar)
 PRESET_LABELS = {"schnell": "schnell", "normal": "normal", "gruendlich": "gründlich"}
+PRESET_DESC = {"schnell": "grob, schnell", "normal": "empfohlen", "gruendlich": "genau, langsam"}
+PRESET_FIELDS = ("model", "imgsz", "fps_step", "tracker", "track_buffer", "ball_crop", "ball_model")
 # tracker: bytetrack | botsort · track_buffer: Sekunden, die ein verlorener Track seine ID
 # behält · ball_crop: Zoom-Pass für den Ball · ball_model: optionales Ball-Spezialmodell (Pfad)
 DEFAULT_PRESETS = {
@@ -133,24 +135,63 @@ PRESETS_FILE = DATA / "presets.json"
 YOLO_MODELS = ("yolo26n.pt", "yolo26s.pt", "yolo26m.pt", "yolo26l.pt", "yolo26x.pt")
 
 
+def _norm_preset(s, base):
+    """Gespeicherte Stufe gegen eine Basis (Default oder 'normal') validieren."""
+    out = dict(base)
+    if not isinstance(s, dict):
+        return out
+    out["model"] = str(s.get("model", base["model"])).strip() or base["model"]
+    try:
+        out["imgsz"] = max(320, int(s.get("imgsz", base["imgsz"])))
+    except (TypeError, ValueError):
+        pass
+    try:
+        out["fps_step"] = max(1, int(s.get("fps_step", base["fps_step"])))
+    except (TypeError, ValueError):
+        pass
+    tr = str(s.get("tracker", base["tracker"])).replace(".yaml", "")
+    out["tracker"] = tr if tr in TRACKERS else base["tracker"]
+    try:
+        out["track_buffer"] = max(0.2, float(s.get("track_buffer", base["track_buffer"])))
+    except (TypeError, ValueError):
+        pass
+    out["ball_crop"] = bool(s.get("ball_crop", base["ball_crop"]))
+    out["ball_model"] = str(s.get("ball_model", base["ball_model"]) or "").strip()
+    out["label"] = str(s.get("label") or base.get("label") or "").strip()[:40]
+    out["desc"] = str(s.get("desc") or base.get("desc") or "").strip()[:80]
+    out["admin_only"] = bool(s.get("admin_only", base.get("admin_only", False)))
+    return out
+
+
 def load_presets():
-    pr = {k: dict(v) for k, v in DEFAULT_PRESETS.items()}
+    """Eingebaute Stufen (schnell/normal/gründlich) + beliebige eigene aus presets.json.
+    Eigene Stufen können 'admin_only' sein — dann sehen nur Admins sie (zum Testen)."""
+    pr = {}
+    for k, v in DEFAULT_PRESETS.items():
+        pr[k] = dict(v, label=PRESET_LABELS[k], desc=PRESET_DESC[k], admin_only=False)
     try:
         saved = json.loads(PRESETS_FILE.read_text(encoding="utf-8"))
-        for k in PRESET_KEYS:
-            s = saved.get(k)
-            if isinstance(s, dict):
-                pr[k]["model"] = str(s.get("model", pr[k]["model"])).strip() or pr[k]["model"]
-                pr[k]["imgsz"] = int(s.get("imgsz", pr[k]["imgsz"]))
-                pr[k]["fps_step"] = max(1, int(s.get("fps_step", pr[k]["fps_step"])))
-                tr = str(s.get("tracker", pr[k]["tracker"])).replace(".yaml", "")
-                pr[k]["tracker"] = tr if tr in TRACKERS else pr[k]["tracker"]
-                pr[k]["track_buffer"] = max(0.2, float(s.get("track_buffer", pr[k]["track_buffer"])))
-                pr[k]["ball_crop"] = bool(s.get("ball_crop", pr[k]["ball_crop"]))
-                pr[k]["ball_model"] = str(s.get("ball_model", pr[k]["ball_model"]) or "").strip()
     except Exception:
-        pass
+        saved = {}
+    for k, s in saved.items():
+        if k in pr:
+            pr[k] = _norm_preset(s, pr[k])
+            pr[k]["label"] = pr[k]["label"] or PRESET_LABELS[k]
+        elif re.fullmatch(r"[a-z0-9_-]{1,32}", k) and isinstance(s, dict):
+            pr[k] = _norm_preset(s, dict(pr["normal"], label=k, desc="", admin_only=True))
+            pr[k]["label"] = pr[k]["label"] or k
     return pr
+
+
+def preset_label(k):
+    p = PRESETS.get(k) or {}
+    return p.get("label") or PRESET_LABELS.get(k, k)
+
+
+def visible_presets(admin):
+    """[(key, preset)] in Anzeigereihenfolge; Nicht-Admins sehen keine admin_only-Stufen."""
+    keys = list(PRESET_KEYS) + sorted(k for k in PRESETS if k not in PRESET_KEYS)
+    return [(k, PRESETS[k]) for k in keys if admin or not PRESETS[k].get("admin_only")]
 
 
 def save_presets(pr):
@@ -317,7 +358,7 @@ _QNAMES = {"schnell": "Schnell", "normal": "Normal", "gruendlich": "Gründlich"}
 
 def job_label(j):
     """Lesbarer Name einer Analyse: Qualität + Datum statt Modell-Dateiname."""
-    q = _QNAMES.get(j.get("preset"), j.get("preset") or "Analyse")
+    q = _QNAMES.get(j.get("preset")) or preset_label(j.get("preset") or "") or "Analyse"
     ts = j.get("created")
     if ts:
         try:
@@ -1723,6 +1764,7 @@ def admin():
                            my_verein=mv, my_v=(allv.get(mv) or {}),
                            is_admin=is_admin(), min_pw=MIN_PW,
                            presets=PRESETS, preset_keys=PRESET_KEYS, trackers=TRACKERS,
+                           preset_list=visible_presets(True), builtin_keys=PRESET_KEYS,
                            preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS,
                            base_domain=base_domain(), settings=st, smtp=st.get("smtp") or {},
                            total_slots=TOTAL_SLOTS, num_gpus=NUM_GPUS, slots_per_gpu=SLOTS_PER_GPU,
@@ -2202,7 +2244,13 @@ def _branding_ctx():
 def admin_presets():
     global PRESETS
     pr = {k: dict(v) for k, v in PRESETS.items()}
-    for k in PRESET_KEYS:
+    for k in list(pr):
+        if request.form.get(f"{k}_model") is None:      # Stufe nicht im Formular
+            continue
+        if k not in PRESET_KEYS:
+            pr[k]["label"] = (request.form.get(f"{k}_label") or k).strip()[:40]
+            pr[k]["desc"] = (request.form.get(f"{k}_desc") or "").strip()[:80]
+        pr[k]["admin_only"] = request.form.get(f"{k}_admin_only") is not None if k not in PRESET_KEYS else False
         model = request.form.get(f"{k}_model", "").strip()
         if model:
             pr[k]["model"] = model
@@ -2225,6 +2273,39 @@ def admin_presets():
         pr[k]["ball_model"] = (request.form.get(f"{k}_ball_model") or "").strip()[:300]
     save_presets(pr)
     PRESETS = pr
+    audit("presets_change", ",".join(pr))
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/presets/add", methods=["POST"])
+def admin_presets_add():
+    """Eigene Stufe anlegen — als Kopie einer bestehenden, standardmäßig nur für Admins sichtbar."""
+    global PRESETS
+    require(is_admin())
+    label = (request.form.get("label") or "").strip()[:40]
+    key = re.sub(r"[^a-z0-9_-]", "", label.lower().replace(" ", "-").replace("ä", "ae").replace("ö", "oe").replace("ü", "ue"))[:32]
+    base = request.form.get("copy_from") or "normal"
+    if not key or key in PRESETS or base not in PRESETS:
+        abort(400, "Name fehlt, ist ungültig oder schon vergeben.")
+    pr = {k: dict(v) for k, v in PRESETS.items()}
+    pr[key] = dict(pr[base], label=label, desc="", admin_only=True)
+    save_presets(pr)
+    PRESETS = pr
+    audit("preset_add", key)
+    return redirect(url_for("admin"))
+
+
+@app.route("/admin/presets/delete", methods=["POST"])
+def admin_presets_delete():
+    global PRESETS
+    require(is_admin())
+    key = request.form.get("key", "")
+    if key in PRESET_KEYS or key not in PRESETS:
+        abort(400)
+    pr = {k: dict(v) for k, v in PRESETS.items() if k != key}
+    save_presets(pr)
+    PRESETS = pr
+    audit("preset_delete", key)
     return redirect(url_for("admin"))
 
 
@@ -2826,6 +2907,7 @@ def match_page(mid):
                            forms=sport_cfg(sport_of_match(m))["forms"], teams=TEAMS, num_gpus=NUM_GPUS,
                            total_slots=TOTAL_SLOTS, slots_per_gpu=SLOTS_PER_GPU, marks_sec=marks_sec,
                            streams_setting=load_settings().get("streams") or "auto",
+                           preset_list=visible_presets(is_admin()),
                            hl_types=sport_cfg(sport_of_match(m))["hl"], start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
                            share_players=share_players, share_groups=share_groups,
@@ -4279,7 +4361,9 @@ def match_analyze(mid):
     if not m.get("video"):
         abort(400, "Erst ein Video hochladen.")
     quality = request.form.get("quality", "normal")
-    pr = PRESETS.get(quality, PRESETS["normal"])
+    if quality not in PRESETS or (PRESETS[quality].get("admin_only") and not is_admin()):
+        quality = "normal"
+    pr = PRESETS[quality]
     jid = uuid.uuid4().hex[:12]
     name = m["filename"]
     newvid = DATA / f"{jid}_{name}"
@@ -4423,7 +4507,7 @@ def api_job(jid):
     return jsonify({k: job[k] for k in keys} |
                    {"ball_pct": job.get("ball_pct"), "threads": threads,
                     "model": job.get("model"), "marks": marks_sec, "user_hl": user_hl,
-                    "preset": PRESET_LABELS.get(job.get("preset"), job.get("preset") or ""),
+                    "preset": preset_label(job.get("preset") or ""),
                     "actions": job.get("actions", []), "action_counts": job.get("action_counts", {}),
                     "team_counts": job.get("team_counts", {}), "team_mode": job.get("team_mode", ""),
                     "team_colors": _match_colors(job),
@@ -5090,7 +5174,7 @@ def admin_quality():
     for k, lst in per.items():
         a = quality_mod.aggregate(lst)
         if a:
-            by_preset.append({"preset": PRESET_LABELS.get(k, k), **a})
+            by_preset.append({"preset": preset_label(k), **a})
     return jsonify(rows=rows, by_preset=by_preset)
 
 

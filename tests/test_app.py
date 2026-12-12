@@ -336,6 +336,33 @@ r = c.post("/admin/presets", data={"normal_model": "yolo26m.pt", "normal_imgsz":
                                    "normal_ball_model": "/data/ball.pt"})
 check(A.PRESETS["normal"]["tracker"] == "botsort" and A.PRESETS["normal"]["ball_crop"] and A.PRESETS["normal"]["track_buffer"] == 3.5, "Presets gespeichert")
 check(not A.PRESETS["schnell"]["ball_crop"], "Checkbox aus bleibt aus")
+# eigene Stufe: nur Admin sichtbar
+r = c.post("/admin/presets/add", data={"label": "Test 2560", "copy_from": "gruendlich"})
+check(r.status_code == 302 and "test-2560" in A.PRESETS and A.PRESETS["test-2560"]["admin_only"], "Stufe angelegt (nur Admin)")
+r = c.get(f"/match/{mid}")
+check(b"Test 2560" in r.data, "Admin sieht Test-Stufe")
+login("trainer1")
+r = c.get(f"/match/{mid}")
+check(b"Test 2560" not in r.data, "Trainer sieht Test-Stufe nicht")
+A.PRESETS["test-2560"]["model"] = "/nonexistent/x.pt"
+r = c.post(f"/match/{mid}/analyze", data={"quality": "test-2560"})
+jid_t = r.headers["Location"].rsplit("/", 1)[-1]
+check(A.jobs[jid_t]["preset"] == "normal", "Trainer fällt auf normal zurück")
+for _ in range(120):
+    if A.jobs[jid_t]["status"] in ("error", "done"):
+        break
+    time.sleep(1)
+login("admin")
+r = c.post("/admin/presets", data={"test-2560_model": "yolo26l.pt", "test-2560_imgsz": "2560", "test-2560_fps_step": "1",
+                                   "test-2560_tracker": "botsort", "test-2560_track_buffer": "3", "test-2560_label": "Test 2560",
+                                   "test-2560_desc": "Versuch"})
+check(A.PRESETS["test-2560"]["imgsz"] == 2560 and not A.PRESETS["test-2560"]["admin_only"], "Stufe bearbeitet, Häkchen aus")
+A.PRESETS = A.load_presets()
+check(A.PRESETS["test-2560"]["imgsz"] == 2560 and A.PRESETS["test-2560"]["desc"] == "Versuch", "Stufe persistiert")
+r = c.post("/admin/presets/delete", data={"key": "test-2560"})
+check("test-2560" not in A.PRESETS, "Stufe gelöscht")
+r = c.post("/admin/presets/delete", data={"key": "normal"})
+check(r.status_code == 400, "eingebaute Stufe nicht löschbar")
 r = c.post("/admin/settings", data={"section": "streams", "streams": "1"})
 check(A.load_settings()["streams"] == "1", "Streams-Einstellung gespeichert")
 login("trainer1")
