@@ -32,7 +32,8 @@ def save_match_meta(m):
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
             "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
             "calibration", "motion", "sketches", "verein",
-            "show_analyses", "show_report", "sport", "video_deleted")
+            "show_analyses", "show_report", "sport", "video_deleted",
+            "preview", "preview_info", "orig_deleted")
     store.put_row("matches", m["id"], {k: m.get(k) for k in keys})
 
 
@@ -64,7 +65,13 @@ def rebuild_from_disk():
         # Video-Pfad wiederfinden
         vids = [q for q in DATA.glob(mid + "_*") if q.suffix.lower() in
                 {".mp4", ".mkv", ".avi", ".mov", ".m4v"}]
-        m["video"] = str(vids[0]) if vids else None
+        pv = [q for q in vids if q.name.endswith("_preview.mp4")]
+        orig = [q for q in vids if q not in pv]
+        m["preview"] = str(pv[0]) if pv else None
+        # Original zuerst; ist nur noch die Wiedergabe-Fassung da (Frist), ist sie das Video
+        m["video"] = str(orig[0]) if orig else (str(pv[0]) if pv else None)
+        if not orig and pv and not m.get("orig_deleted"):
+            m["orig_deleted"] = {"when": "?", "reason": "Original nicht mehr vorhanden"}
         matches[mid] = m
     # Analysen laden (Hardlink-Videos <jid>_name mit Highlights) — plus Analysen,
     # deren Video schon gelöscht wurde (Aufbewahrungsfrist): die hängen nur noch an

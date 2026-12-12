@@ -1,5 +1,6 @@
 """Analyse-Jobs: Ergebnisseite, APIs, Spieler-Zuordnung mit Vorschlägen, Steuerung (abbrechen/neu starten/vorziehen), Admin-Jobliste."""
 import json
+import os
 import re
 import signal
 import statistics
@@ -14,6 +15,7 @@ from engine import (_collect_results, _match_colors, _merge_post, _run_post, _si
 from persist import _analysis_files, _save_players, delete_prefix
 from views_match import goal_team, job_quality
 from views_report import _METRICS_CACHE, job_metrics
+import preview                        # noqa: E402
 import actions as actions_mod   # noqa: E402  (Projektroot, sys.path in core)
 import events as events_mod   # noqa: E402  (Projektroot, sys.path in core)
 import teams as teams_mod   # noqa: E402  (Projektroot, sys.path in core)
@@ -117,9 +119,23 @@ def video(jid):
     if not job:
         abort(404)
     require(can_open_job(job))
-    if not Path(job["video"]).exists():
-        abort(404)
     audit("video_view", job.get("match_id") or jid, "Analyse-Video", once_per=3600)
+    m = matches.get(job.get("match_id")) or {}
+    want_orig = bool(request.args.get("orig")) and is_admin()
+    jv = Path(job["video"])
+    # Wiedergabe-Fassung des Spiels, wenn sie zum Analyse-Video passt (Hardlink = dieselbe Datei)
+    # oder das Analyse-Video schon gelöscht wurde
+    if m and preview.has_preview(m) and not want_orig:
+        try:
+            same = not jv.exists() or (m.get("video") and os.path.samefile(jv, m["video"]))
+        except OSError:
+            same = False
+        if same:
+            return send_file(m["preview"], conditional=True)
+    if not jv.exists():
+        if m.get("video") and Path(m["video"]).exists():
+            return send_file(m["video"], conditional=True)
+        abort(404)
     return send_file(job["video"], conditional=True)
 
 

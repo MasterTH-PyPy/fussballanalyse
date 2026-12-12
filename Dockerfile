@@ -22,11 +22,14 @@ RUN wget -qO - https://repositories.intel.com/gpu/intel-graphics.key \
         > /etc/apt/sources.list.d/intel-gpu-noble.list \
     && apt-get update && apt-get install -y --no-install-recommends \
         intel-opencl-icd libze-intel-gpu1 libze1 intel-ocloc clinfo \
+        intel-media-va-driver-non-free vainfo \
     && rm -rf /var/lib/apt/lists/*
 
 # Python-Abhängigkeiten in ein venv (Ubuntu 24.04 ist PEP-668 "externally managed")
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
+# VAAPI (ffmpeg h264_vaapi) für die Wiedergabe-Fassung: Intel-Media-Treiber (iHD)
+ENV LIBVA_DRIVER_NAME=iHD
 
 WORKDIR /app
 # CPU-torch ZUERST (ultralytics zieht sonst das grosse CUDA-torch; Inferenz laeuft

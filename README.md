@@ -392,6 +392,26 @@ dieser Stream einmal neu gestartet. Hängt er erneut, endet die Analyse mit Fehl
 `WATCHDOG`). Pausierte Analysen zählen nicht. Beim ersten Lauf mit neuer Auflösung dauert der
 OpenVINO-Export einige Minuten ohne Fortschrittsausgabe — den Wert nicht zu knapp setzen.
 
+### Wiedergabe-Fassung (flüssiges Abspielen)
+
+Der Player spielt nicht das 4K-Original (50–100 Mbit/s, oft HEVC — im Browser je nach Rechner
+ruckelig oder gar nicht dekodierbar), sondern eine automatisch erzeugte **1080p-H.264-Fassung**
+mit ~6 Mbit/s (`<mid>_<name>_preview.mp4`, 90 min ≈ 4 GB, also ~10 % des Originals). Sie entsteht
+nach Upload/Import im Hintergrund — per VAAPI auf der Intel-GPU in wenigen Minuten, sonst auf der
+CPU (x264 veryfast, ~30 min je Spiel); bis dahin läuft das Original. Analyse, Clips und
+Standbilder nutzen weiterhin das Original; **Admins** können im Player auf das Original
+umschalten, alle anderen sehen immer die Fassung. Einstellungen (Höhe 720/1080/1440p, Bitrate,
+Encoder, „fehlende erzeugen" / „alle neu") unter Admin → Wiedergabe-Fassung; beim Start werden
+fehlende Fassungen nachgeholt.
+
+Die Aufbewahrungsfrist löscht standardmäßig **nur das Original** und behält die Fassung: das
+Spiel bleibt anschaubar, Marker/Szenen/Clips funktionieren weiter, nur eine neue Analyse liefe in
+Wiedergabe-Auflösung (abschaltbar unter Aufbewahrung).
+
+VAAPI braucht im Container den Intel-Media-Treiber (`intel-media-va-driver-non-free`, im
+Dockerfile) und `/dev/dri` (docker-compose). Prüfen: `docker compose exec web vainfo`. Schlägt
+VAAPI fehl, fällt „auto" von selbst auf die CPU zurück.
+
 ### GPU-Selbsttest nach Rebuild
 
 Admin → „GPU-Selbsttest": aus einer fertigen Analyse einen ~20-s-Referenzclip schneiden
@@ -469,6 +489,7 @@ konsistent kopieren: `sqlite3 data/app.db ".backup data/app-backup.db"`.
 | `persist.py` | Spiel-/Analyse-Metadaten, Rebuild beim Start, Schema-Migrationen, Kamerabewegungs-Worker |
 | `store.py` | SQLite-Zugriff |
 | `selftest.py` | GPU-Selbsttest mit Referenzclip |
+| `preview.py` | Wiedergabe-Fassung (ffmpeg VAAPI/CPU), Warteschlange, Status |
 | `views_*.py` | Routen nach Bereich: auth, admin, team, match, report, motion, sketch, upload, job, storage |
 
 Die Module bauen in dieser Reihenfolge aufeinander auf (core → auth → engine → persist → views);

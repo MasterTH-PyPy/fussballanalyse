@@ -62,7 +62,10 @@
     <div class="info" id="ballinfo"></div>
     <div class="info" id="trackinfo"></div>
     <div class="info" id="teaminfo"></div>
-    {% if job.video_deleted %}<p class="err">Das Video dieser Analyse wurde gelöscht (Aufbewahrungsfrist). Ergebnisse, Marker und Heatmaps sind noch da.</p>{% endif %}
+    {% if job.video_deleted and not (match and match.video) %}<p class="err">Das Video dieser Analyse wurde gelöscht (Aufbewahrungsfrist). Ergebnisse, Marker und Heatmaps sind noch da.</p>
+    {% elif job.video_deleted %}<p class="hint">Original gelöscht (Aufbewahrungsfrist) — der Player zeigt die Wiedergabe-Fassung des Spiels.</p>
+    {% elif match and match.preview and is_admin %}<p class="hint" style="margin:0 0 .3rem">Wiedergabe: {{ match.preview_info.height if match.preview_info else '' }}p-Fassung ·
+      <a href="#" id="pvorig" data-orig="0">Original anzeigen</a></p>{% endif %}
     <div id="marks"></div>
     <div class="jobview" id="viewer">
       <div>
@@ -604,6 +607,12 @@ poll();
   if(player && qt>0){ const seek=()=>{ try{ player.currentTime=qt; }catch(e){} };
     if(player.readyState>=1) seek(); else player.addEventListener("loadedmetadata",seek,{once:true}); }
 })();
+</script>
+<script>
+(function(){ const a=document.getElementById("pvorig"), p=document.getElementById("player");
+  if(a&&p){ a.onclick=function(e){ e.preventDefault(); const t=p.currentTime, was=!p.paused; const orig=a.dataset.orig!=="1";
+    p.src="/video/{{ job.id }}"+(orig?"?orig=1":""); p.currentTime=t; if(was)p.play(); a.dataset.orig=orig?"1":"0";
+    a.textContent=orig?"Wiedergabe-Fassung anzeigen":"Original anzeigen"; }; } })();
 </script>
 </body>
 </html>

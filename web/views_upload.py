@@ -14,6 +14,7 @@ from auth import audit, can_analyze, cur, is_admin, require
 from engine import probe_video
 from persist import delete_prefix, save_match_meta
 from views_match import _VIDEO_EXT
+import preview                        # noqa: E402
 
 @app.route("/match/<mid>/import", methods=["POST"])
 def match_import(mid):
@@ -32,6 +33,7 @@ def match_import(mid):
     if src.name.startswith(m["id"] + "_"):
         abort(400, "Bitte die Quelldatei vorher umbenennen (Namenskonflikt).")
     delete_prefix(m["id"] + "")      # evtl. altes Match-Video weg (nur mid_*, nicht jid_*)
+    preview.drop(m)
     safe = secure_filename(name) or "video.mp4"
     dest = DATA / f"{m['id']}_{safe}"
     try:
@@ -49,7 +51,9 @@ def match_import(mid):
         abort(400, "Video nicht lesbar — defekt oder noch nicht fertig kopiert. "
                    "Bitte prüfen, dass die Datei vollständig in /data liegt, und erneut versuchen.")
     m.update(video=str(dest), filename=safe, fps=fps, total=total, width=w, height=h)
+    m.pop("orig_deleted", None)
     save_match_meta(m)
+    preview.enqueue(m)
     return redirect(url_for("match_page", mid=mid))
 
 
@@ -80,6 +84,7 @@ UPLOAD_CHUNK = 32 * 1024 * 1024
 def _finish_upload(m, src, name):
     """Hochgeladene Datei als Spielvideo übernehmen (gemeinsam für Direkt- und Stück-Upload)."""
     delete_prefix(m["id"] + "")  # evtl. altes Video weg — nur mid_*, nicht Analysen (jid_*)
+    preview.drop(m)
     dest = DATA / f"{m['id']}_{name}"
     shutil.move(str(src), str(dest))
     ok, fps, total, w, h = probe_video(dest)
@@ -92,8 +97,10 @@ def _finish_upload(m, src, name):
         return False
     m.update(video=str(dest), filename=name, fps=fps, total=total, width=w, height=h)
     m.pop("video_deleted", None)
+    m.pop("orig_deleted", None)
     save_match_meta(m)
     audit("video_upload", m["id"], name)
+    preview.enqueue(m)
     return True
 
 

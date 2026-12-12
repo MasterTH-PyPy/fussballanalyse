@@ -3,6 +3,7 @@ import datetime
 import shutil
 import threading
 import time
+from pathlib import Path
 
 from flask import abort, jsonify, request
 
@@ -12,6 +13,7 @@ from engine import _cleanup_clips
 from persist import match_analyses, save_match_meta
 from views_match import _VIDEO_EXT, job_quality
 from views_upload import _cleanup_uploads
+import preview                        # noqa: E402
 import quality as quality_mod   # noqa: E402  (Projektroot, sys.path in core)
 
 # ── Speicher + Aufräumen (Löschkonzept) ───────────────────────────────────────
@@ -67,8 +69,10 @@ def delete_match_video(m, reason="Aufbewahrungsfrist"):
     """Video eines Spiels (+ Analyse-Hardlinks + Roh-JSONL) löschen; Marker, Skizzen,
     Ergebnisse und Heatmap-Daten bleiben. Das Spiel bleibt sichtbar, nur ohne Video."""
     n = 0
+    keep = load_settings().get("retention_keep_preview", True) and preview.has_preview(m)
+    keep_path = Path(m["preview"]).resolve() if keep else None
     for p in list(DATA.glob(m["id"] + "_*")):
-        if p.suffix.lower() in _VIDEO_EXT:
+        if p.suffix.lower() in _VIDEO_EXT and p.resolve() != keep_path:
             try:
                 p.unlink()
                 n += 1
@@ -83,8 +87,14 @@ def delete_match_video(m, reason="Aufbewahrungsfrist"):
                 except OSError:
                     pass
         j["video_deleted"] = True
-    m["video"] = None
-    m["video_deleted"] = {"when": datetime.date.today().isoformat(), "reason": reason}
+    if keep:
+        # die Wiedergabe-Fassung wird zum Video des Spiels: anschauen, Marker, Clips gehen weiter,
+        # nur eine neue Analyse liefe in dieser Auflösung
+        m["video"] = m["preview"]
+        m["orig_deleted"] = {"when": datetime.date.today().isoformat(), "reason": reason}
+    else:
+        m["video"] = None
+        m["video_deleted"] = {"when": datetime.date.today().isoformat(), "reason": reason}
     save_match_meta(m)
     audit("video_retention_delete", m["id"], f"{m.get('home')} vs {m.get('away')} · {reason}", user="system")
     return n

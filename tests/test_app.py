@@ -440,8 +440,9 @@ check(b'name="streams"' not in r.data, "Trainer sieht keine Streams-Wahl")
 login("admin")
 r = c.get(f"/match/{mid}")
 check(b'name="streams"' in r.data, "Admin sieht Streams-Wahl")
-r = c.post("/admin/settings", data={"section": "retention", "retention_video_days": "30", "retention_clip_hours": "2", "audit_retention_days": "90"})
-check(A.load_settings()["retention_video_days"] == 30, "Retention gespeichert")
+r = c.post("/admin/settings", data={"section": "retention", "retention_video_days": "30", "retention_clip_hours": "2", "audit_retention_days": "90",
+                                    "retention_keep_preview": "on"})
+check(A.load_settings()["retention_video_days"] == 30 and A.load_settings()["retention_keep_preview"], "Retention gespeichert")
 r = c.post("/admin/settings", data={"section": "smtp", "host": "smtp.test", "port": "587", "user": "u", "password": "p", "from": "a@b.c", "tls": "on"})
 check(A.load_settings()["smtp"]["host"] == "smtp.test", "SMTP gespeichert")
 r = c.post("/admin/settings", data={"section": "smtp", "host": "smtp.test", "port": "587", "user": "u", "password": "", "from": "a@b.c"})
@@ -460,11 +461,54 @@ check(d["konto"]["name"] == "spieler1" and "hash" not in d["konto"] and d["zuord
 r = c.get("/admin")
 check(r.status_code == 403, "Spieler kein Admin")
 
-# Aufbewahrung: Spiel ist 'alt' -> Video weg, Ergebnisse bleiben
+# Wiedergabe-Fassung: nach Upload automatisch erzeugt (CPU, mini ist mpeg4 -> braucht eine)
 login("admin")
+for _ in range(120):
+    if A.preview.status(m).get("status") in ("done", "error", "skipped"):
+        break
+    time.sleep(0.5)
+check(A.preview.status(m).get("status") == "done" and A.preview.has_preview(m) and m["preview_info"]["encoder"] == "cpu",
+      f"Wiedergabe-Fassung erzeugt ({A.preview.status(m)})")
+_orig_size, _pv_size = Path(m["video"]).stat().st_size, Path(m["preview"]).stat().st_size
+check(_pv_size != _orig_size and m["preview"].endswith("_preview.mp4"), "Fassung ist eigene Datei")
+r = c.get(f"/match/{mid}/video")
+check(r.status_code == 200 and int(r.headers["Content-Length"]) == _pv_size, "Player bekommt Wiedergabe-Fassung")
+r = c.get(f"/match/{mid}/video?orig=1")
+check(int(r.headers["Content-Length"]) == _orig_size, "Admin kann Original sehen")
+r = c.get(f"/video/{jid}")
+check(int(r.headers["Content-Length"]) == _pv_size, "Analyse-Player bekommt Fassung (Hardlink = gleiche Datei)")
+r = c.get(f"/match/{mid}")
+check(b"Wiedergabe:" in r.data and b'id="pvorig"' in r.data, "Spielseite zeigt Fassung + Admin-Umschalter")
+r = c.get(f"/match/{mid}/preview_status")
+check(r.json["status"] == "done", "Status-API")
+login("trainer1")
+r = c.get(f"/match/{mid}/video?orig=1")
+check(int(r.headers["Content-Length"]) == _pv_size, "Trainer bekommt trotz orig=1 die Fassung")
+r = c.get(f"/match/{mid}")
+check(b'id="pvorig"' not in r.data, "Trainer ohne Umschalter")
+login("admin")
+r = c.get("/admin")
+check(b"Wiedergabe-Fassung (leichtes Video" in r.data and b"Nichts in Arbeit" in r.data, "Admin-Abschnitt Wiedergabe-Fassung")
+r = c.post("/admin/settings", data={"section": "preview", "preview_enabled": "on", "preview_height": "720", "preview_mbit": "4", "preview_encoder": "cpu"})
+_st = A.load_settings()
+check(_st["preview_height"] == 720 and _st["preview_mbit"] == 4 and _st["preview_encoder"] == "cpu", "Preview-Einstellungen gespeichert")
+
+# Aufbewahrung: Spiel ist 'alt' -> Original weg, Wiedergabe-Fassung bleibt (Standard)
 m["date"] = "2020-01-01"
 n = A.housekeeping()
-check(n == 1 and m["video"] is None and m.get("video_deleted") and not jv.exists(), "Video nach Frist gelöscht")
+check(n >= 1 and m["video"] == m["preview"] and m.get("orig_deleted") and not jv.exists() and Path(m["preview"]).exists(),
+      "Original nach Frist gelöscht, Fassung bleibt")
+r = c.get(f"/match/{mid}")
+check(r.status_code == 200 and b"Original am" in r.data and b'id="player"' in r.data, "Spiel bleibt anschaubar")
+r = c.get(f"/video/{jid}")
+check(r.status_code == 200 and int(r.headers["Content-Length"]) == _pv_size, "Analyse-Player fällt auf Fassung zurück")
+r = c.get(f"/job/{jid}")
+check(r.status_code == 200 and b"Original gel" in r.data, "Analyse-Seite: Hinweis Original gelöscht")
+# ohne 'Fassung behalten': alles weg
+r = c.post("/admin/settings", data={"section": "retention", "retention_video_days": "30", "retention_clip_hours": "2", "audit_retention_days": "90"})
+check(A.load_settings()["retention_keep_preview"] is False, "Fassung-behalten abgeschaltet")
+n = A.delete_match_video(m, "Test")
+check(n == 1 and m["video"] is None and m.get("video_deleted") and not jv.exists() and not Path(m["preview"]).exists(), "Video nach Frist gelöscht")
 check(Path(stem + "_analysis.jsonl").exists() and not Path(stem + "_analysis_raw.jsonl").exists(), "Analyse bleibt, Rohdaten weg")
 A.jobs.clear()
 A.rebuild_from_disk()

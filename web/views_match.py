@@ -14,6 +14,7 @@ from core import (DATA, DEFAULT_SPORT, NUM_GPUS, PRESETS, SLOTS_PER_GPU, SPORTS,
 from auth import (audit, can_analyze, can_manage, can_view, coaches_in_verein, cur, has_consent, is_admin, is_manager, is_staff_user, load_users, load_vereine, my_groups, pitch_dims, players_in_verein, players_of, require, same_verein, sport_of_match, sport_of_vid, verein_of)
 from engine import _cleanup_clips, save_job_meta
 from persist import delete_match, match_analyses, save_match_meta
+import preview                        # noqa: E402
 import calib as calib_mod   # noqa: E402  (Projektroot, sys.path in core)
 import quality as quality_mod   # noqa: E402  (Projektroot, sys.path in core)
 
@@ -157,7 +158,7 @@ def match_page(mid):
     _users = load_users()
     no_consent = {u for u in share_players if not has_consent(u, _users)}
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
-                           no_consent=no_consent,
+                           no_consent=no_consent, preview_status=preview.status(m),
                            server_videos=(_importable_videos() if is_admin() else []),
                            can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
                            see_analyses=see_analyses, see_report=see_report, is_admin=is_admin(),
@@ -208,7 +209,17 @@ def match_video(mid):
         abort(404)
     require(can_view(m))
     audit("video_view", mid, f"{m.get('home')} vs {m.get('away')}", once_per=3600)
-    return send_file(m["video"], conditional=True)
+    src = preview.playback_source(m, want_orig=bool(request.args.get("orig")) and is_admin())
+    return send_file(src, conditional=True)
+
+
+@app.route("/match/<mid>/preview_status")
+def match_preview_status(mid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_view(m))
+    return jsonify(preview.status(m))
 
 
 @app.route("/match/<mid>/frame")

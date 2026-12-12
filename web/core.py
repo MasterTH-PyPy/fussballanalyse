@@ -157,7 +157,12 @@ DEFAULT_SETTINGS = {
     "privacy_text": "",
     "streams": "auto",              # parallele GPU-Streams je Analyse: auto | 1..TOTAL_SLOTS (nur Admin)
     "watchdog_min": 20,
-    "selftest_on_start": True,      # GPU-Selbsttest mit Referenzclip nach jedem Start (wenn Referenz gesetzt)             # Tracker ohne Lebenszeichen so lange -> abschießen, 1x neu starten (0 = aus)
+    "selftest_on_start": True,
+    "preview_enabled": True,        # Wiedergabe-Fassung (1080p H.264) je Spielvideo erzeugen
+    "preview_height": 1080,
+    "preview_mbit": 6,
+    "preview_encoder": "auto",      # auto (VAAPI, sonst CPU) | vaapi | cpu
+    "retention_keep_preview": True, # Aufbewahrungsfrist löscht nur das Original, Wiedergabe-Fassung bleibt      # GPU-Selbsttest mit Referenzclip nach jedem Start (wenn Referenz gesetzt)             # Tracker ohne Lebenszeichen so lange -> abschießen, 1x neu starten (0 = aus)
     "post": {"gap_sec": 2.5, "max_speed": 0.06, "color_max": 30.0,
              "ball_speed": 1.0, "ball_gap": 1.2},
 }

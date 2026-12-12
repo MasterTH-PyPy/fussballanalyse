@@ -90,6 +90,14 @@
      <div id="viewer" class="viewer" style="display:flex;gap:1rem;align-items:flex-start;flex-wrap:wrap">
       <div class="vcol" style="flex:3 1 520px;min-width:320px">
         <div class="vidbox"><video id="player" controls src="/match/{{ m.id }}/video"></video></div>
+        <p class="hint" id="pvhint" style="margin:.2rem 0 0">
+          {% if m.orig_deleted %}Original am {{ m.orig_deleted.when }} gelöscht ({{ m.orig_deleted.reason }}) — Wiedergabe-Fassung
+          {{ m.preview_info.height if m.preview_info else '' }}p erhalten.
+          {% elif m.preview and m.preview_info %}Wiedergabe: {{ m.preview_info.height }}p-Fassung{% if is_admin %}
+            · <a href="#" id="pvorig" data-orig="0">Original ({{ m.height }}p) anzeigen</a>{% endif %}
+          {% elif preview_status.status in ('queued', 'running') %}<span id="pvprog">Wiedergabe-Fassung wird erzeugt{% if preview_status.status == 'running' %} … {{ preview_status.pct | round }} %{% endif %}</span>
+            — bis dahin läuft das Original.
+          {% endif %}</p>
         <div class="seek">
           <button type="button" data-d="-60">−1min</button>
           <button type="button" data-d="-10">−10s</button>
@@ -448,5 +456,21 @@
 
 </script>
 {% include "_upload_js.html" %}
+<script>
+(function(){
+  const a=document.getElementById("pvorig"), p=document.getElementById("player");
+  if(a&&p){ a.onclick=function(e){ e.preventDefault(); const t=p.currentTime, was=!p.paused; const orig=a.dataset.orig!=="1";
+    p.src="/match/{{ m.id }}/video"+(orig?"?orig=1":""); p.currentTime=t; if(was)p.play(); a.dataset.orig=orig?"1":"0";
+    a.textContent=orig?"Wiedergabe-Fassung anzeigen":"Original ({{ m.height }}p) anzeigen"; }; }
+  const pr=document.getElementById("pvprog");
+  if(pr){ const tick=async()=>{ try{ const s=await (await fetch("/match/{{ m.id }}/preview_status")).json();
+      if(s.status==="running") pr.textContent="Wiedergabe-Fassung wird erzeugt … "+Math.round(s.pct||0)+" %";
+      else if(s.status==="done"){ pr.textContent="Wiedergabe-Fassung fertig — "; const b=document.createElement("a"); b.href="#"; b.textContent="jetzt umschalten";
+        b.onclick=(e)=>{e.preventDefault(); const p=document.getElementById("player"), t=p.currentTime, was=!p.paused; p.src="/match/{{ m.id }}/video?x="+Date.now(); p.currentTime=t; if(was)p.play(); pr.textContent="Wiedergabe-Fassung aktiv";}; pr.appendChild(b); return; }
+      else if(s.status==="error"){ pr.textContent="Wiedergabe-Fassung fehlgeschlagen (Admin → Wiedergabe-Fassung)"; return; }
+      else if(s.status==="skipped"){ pr.textContent=""; return; }
+    }catch(e){} setTimeout(tick,5000); }; setTimeout(tick,5000); }
+})();
+</script>
 </body>
 </html>

@@ -20,6 +20,7 @@ from engine import _cleanup_clips, send_mail
 from persist import _analysis_files, _save_players, match_analyses, save_match_meta
 from views_auth import DEFAULT_PRIVACY
 import selftest                       # noqa: E402
+import preview                        # noqa: E402
 import measure as measure_mod   # noqa: E402  (Projektroot, sys.path in core)
 import teams as teams_mod   # noqa: E402  (Projektroot, sys.path in core)
 
@@ -39,6 +40,9 @@ def admin():
     done_jobs = sorted((j for j in jobs.values() if j.get("status") == "done" and Path(j["video"]).exists()),
                        key=lambda j: j.get("created", 0), reverse=True)[:40] if is_admin() else []
     return render_template("admin.html", users=mu, me=cur(), my_email=(allu.get(cur()) or {}).get("email", ""),
+                           preview_state=preview.STATE, preview_matches={k: f"{v.get('home', '?')} vs {v.get('away', '?')}" for k, v in matches.items()},
+                           preview_missing=sum(1 for v in matches.values() if v.get("video") and Path(v["video"]).exists() and not preview.has_preview(v)
+                                               and preview.STATE.get(v["id"], {}).get("status") != "skipped"),
                            selftest=selftest.last_result() or {}, selftest_base=selftest.baseline(),
                            selftest_state=selftest.STATE, selftest_jobs=[(j["id"], f"{(matches.get(j.get('match_id')) or {}).get('home', '?')} vs "
                                                                           f"{(matches.get(j.get('match_id')) or {}).get('away', '?')} — {job_label(j)}")
@@ -602,6 +606,7 @@ def admin_settings():
             except (TypeError, ValueError):
                 return d
         s["retention_video_days"] = _i("retention_video_days", 0, 0, 3650)
+        s["retention_keep_preview"] = request.form.get("retention_keep_preview") is not None
         s["retention_clip_hours"] = _i("retention_clip_hours", 1, 1, 168)
         s["audit_retention_days"] = _i("audit_retention_days", 180, 7, 3650)
     elif sec == "smtp":
@@ -633,6 +638,17 @@ def admin_settings():
         except ValueError:
             s["watchdog_min"] = 20
         s["selftest_on_start"] = request.form.get("selftest_on_start") is not None
+    elif sec == "preview":
+        s["preview_enabled"] = request.form.get("preview_enabled") is not None
+        try:
+            s["preview_height"] = int(request.form.get("preview_height") or 1080)
+            if s["preview_height"] not in (720, 1080, 1440):
+                s["preview_height"] = 1080
+            s["preview_mbit"] = max(1.0, min(30.0, float(request.form.get("preview_mbit") or 6)))
+        except ValueError:
+            s["preview_height"], s["preview_mbit"] = 1080, 6
+        enc = request.form.get("preview_encoder") or "auto"
+        s["preview_encoder"] = enc if enc in ("auto", "vaapi", "cpu") else "auto"
     elif sec == "post":
         po = s.get("post") or {}
         for k, d, lo, hi in (("gap_sec", 2.5, 0.2, 15.0), ("max_speed", 0.12, 0.02, 1.0),
@@ -975,3 +991,15 @@ def admin_selftest_status():
     require(is_admin())
     return jsonify(running=selftest.STATE["running"], step=selftest.STATE["step"],
                    result=selftest.last_result() or {}, baseline=selftest.baseline())
+
+
+@app.route("/admin/preview/backfill", methods=["POST"])
+def admin_preview_backfill():
+    """Fehlende Wiedergabe-Fassungen (oder alle neu, z. B. nach Änderung der Auflösung) anstoßen."""
+    require(is_admin())
+    if request.form.get("all"):
+        n = sum(preview.enqueue(m, force=True) for m in matches.values() if m.get("video") and Path(m["video"]).exists())
+    else:
+        n = preview.backfill(matches)
+    audit("preview_backfill", "", f"{n} Spiele")
+    return redirect(url_for("admin"))
