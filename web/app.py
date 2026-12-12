@@ -167,6 +167,7 @@ DEFAULT_SETTINGS = {
     "audit_retention_days": 180,
     "smtp": {"host": "", "port": 587, "user": "", "password": "", "from": "", "tls": True},
     "privacy_text": "",
+    "streams": "auto",              # parallele GPU-Streams je Analyse: auto | 1..TOTAL_SLOTS (nur Admin)
     "post": {"gap_sec": 2.5, "max_speed": 0.06, "color_max": 30.0,
              "ball_speed": 1.0, "ball_gap": 1.2},
 }
@@ -1724,6 +1725,7 @@ def admin():
                            presets=PRESETS, preset_keys=PRESET_KEYS, trackers=TRACKERS,
                            preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS,
                            base_domain=base_domain(), settings=st, smtp=st.get("smtp") or {},
+                           total_slots=TOTAL_SLOTS, num_gpus=NUM_GPUS, slots_per_gpu=SLOTS_PER_GPU,
                            post=st.get("post") or {}, privacy_default=DEFAULT_PRIVACY)
 
 
@@ -2259,6 +2261,14 @@ def admin_settings():
         s["smtp"] = sm
     elif sec == "privacy":
         s["privacy_text"] = (request.form.get("privacy_text") or "")[:20000]
+    elif sec == "streams":
+        v = (request.form.get("streams") or "auto").strip()
+        if v != "auto":
+            try:
+                v = str(max(1, min(TOTAL_SLOTS, int(v))))
+            except ValueError:
+                v = "auto"
+        s["streams"] = v
     elif sec == "post":
         po = s.get("post") or {}
         for k, d, lo, hi in (("gap_sec", 2.5, 0.2, 15.0), ("max_speed", 0.12, 0.02, 1.0),
@@ -2815,6 +2825,7 @@ def match_page(mid):
                                              "default": s["players"]} for k, s in SPORTS.items()},
                            forms=sport_cfg(sport_of_match(m))["forms"], teams=TEAMS, num_gpus=NUM_GPUS,
                            total_slots=TOTAL_SLOTS, slots_per_gpu=SLOTS_PER_GPU, marks_sec=marks_sec,
+                           streams_setting=load_settings().get("streams") or "auto", is_admin=is_admin(),
                            hl_types=sport_cfg(sport_of_match(m))["hl"], start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
                            share_players=share_players, share_groups=share_groups,
@@ -4282,7 +4293,10 @@ def match_analyze(mid):
         Path(stem + "_marks.json").write_text(json.dumps(marks, indent=2), encoding="utf-8")
     has_ht = marks.get("ht_start") is not None and marks.get("ht_end") is not None
     split = False
-    streams = (request.form.get("streams") or "auto").strip()
+    # Parallele Streams: Admin-Einstellung; nur ein Admin darf sie je Lauf überschreiben
+    streams = str(load_settings().get("streams") or "auto")
+    if is_admin() and request.form.get("streams"):
+        streams = request.form.get("streams").strip()
     if streams != "auto":
         try:
             streams = str(max(1, min(TOTAL_SLOTS, int(streams))))
