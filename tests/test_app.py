@@ -606,6 +606,35 @@ r = c.get("/admin")
 check(b"Wiedergabe-Fassung (leichtes Video" in r.data and b"Nichts in Arbeit" in r.data, "Admin-Abschnitt Wiedergabe-Fassung")
 r = c.get("/admin/preview/status")
 check(r.status_code == 200 and r.json["running"] == [] and r.json["missing"] == 0 and r.json["workers"], "Preview-Status-API")
+# ── Mehrere Domains: Basis-Domains + eigene Vereinsdomain ──
+r = c.post("/admin/settings", data={"section": "domain", "base_domain": "Fussballanalyse.de, spielanalyse.app"})
+check(A.base_domains() == ["fussballanalyse.de", "spielanalyse.app"] and A.base_domain() == "fussballanalyse.de", "mehrere Basis-Domains gespeichert")
+_v = A.load_vereine()[vid]
+r = c.post("/verein/style", data={"id": vid, "css": "", "subdomain": "skv", "sport": "fussball",
+                                  "domains": "Analyse.SKV-Test.de, kaputt, analyse.skv-test.de"})
+check(A.load_vereine()[vid].get("domains") == ["analyse.skv-test.de"], "eigene Domain normalisiert, Müll verworfen")
+with A.app.test_request_context("/", base_url="http://skv.spielanalyse.app"):
+    check(A.subdomain_vid() == vid, "Subdomain unter zweiter Basis-Domain erkannt")
+with A.app.test_request_context("/", base_url="http://skv.fussballanalyse.de:8000"):
+    check(A.subdomain_vid() == vid, "Subdomain unter erster Basis-Domain (mit Port)")
+with A.app.test_request_context("/", base_url="http://analyse.skv-test.de"):
+    check(A.subdomain_vid() == vid, "eigene Vereinsdomain erkannt")
+with A.app.test_request_context("/", base_url="http://fussballanalyse.de"):
+    check(A.subdomain_vid() is None, "Hauptdomain ohne Verein")
+with A.app.test_request_context("/", base_url="http://skv.fremd.de"):
+    check(A.subdomain_vid() is None, "fremder Host ohne Verein")
+check(A.verein_url(vid) == "https://analyse.skv-test.de", "Vereins-URL = eigene Domain")
+c.post("/verein/style", data={"id": vid, "css": "", "subdomain": "skv", "sport": "fussball", "domains": ""})
+check(A.verein_url(vid) == "https://skv.fussballanalyse.de", "Vereins-URL = Subdomain unter Hauptdomain")
+c.post("/verein/add", data={"name": "Anderer"})
+_vid2 = [k for k in A.load_vereine() if k != vid][0]
+c.post("/verein/style", data={"id": _vid2, "css": "", "subdomain": "", "sport": "fussball", "domains": "analyse.skv-test.de"})
+c.post("/verein/style", data={"id": vid, "css": "", "subdomain": "skv", "sport": "fussball", "domains": "analyse.skv-test.de"})
+check(A.load_vereine()[vid].get("domains") == [], "Domain eines anderen Vereins nicht übernehmbar")
+r = c.get("/admin")
+check(b"spielanalyse.app" in r.data and b'name="domains"' in r.data, "Admin zeigt Domains")
+c.post("/admin/settings", data={"section": "domain", "base_domain": ""})
+
 r = c.post("/admin/settings", data={"section": "preview", "preview_enabled": "on", "preview_height": "720", "preview_mbit": "4", "preview_encoder": "cpu"})
 _st = A.load_settings()
 check(_st["preview_height"] == 720 and _st["preview_mbit"] == 4 and _st["preview_encoder"] == "cpu", "Preview-Einstellungen gespeichert")

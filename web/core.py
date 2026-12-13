@@ -208,9 +208,17 @@ def save_settings(s):
     store.kv_set("settings", s)
 
 
+def base_domains():
+    """Basis-Domains fürs Subdomain-Matching (z. B. fussballanalyse.de, spielanalyse.app) —
+    mehrere durch Komma/Leerzeichen getrennt, die erste ist die Hauptdomain."""
+    raw = (load_settings().get("base_domain") or os.environ.get("BASE_DOMAIN", "")).lower()
+    return [d.strip().strip(".") for d in re.split(r"[,\s]+", raw) if d.strip().strip(".")]
+
+
 def base_domain():
-    """Basis-Domain fürs Subdomain-Matching (z. B. fussballanalyse.de)."""
-    return (load_settings().get("base_domain") or os.environ.get("BASE_DOMAIN", "")).strip().lower()
+    """Hauptdomain (erste Basis-Domain) — für Links in Mails u. ä."""
+    bds = base_domains()
+    return bds[0] if bds else ""
 
 
 PRESETS = load_presets()

@@ -494,9 +494,10 @@ def notify_job(job):
             subj, body = f"Analyse fertig: {name}", f"Die Analyse '{job_label(job)}' von {name} ist fertig."
         else:
             subj, body = f"Analyse fehlgeschlagen: {name}", f"Die Analyse von {name} ist fehlgeschlagen: {job.get('error')}"
-        bd = base_domain()
-        if bd:
-            body += f"\n\nhttps://{bd}/job/{job['id']}"
+        from auth import verein_url
+        base = verein_url(m.get("verein")) or (("https://" + base_domain()) if base_domain() else "")
+        if base:
+            body += f"\n\n{base}/job/{job['id']}"
         send_mail(to, subj, body)
     except Exception as e:
         job_log(job, f"[mail] {e}")

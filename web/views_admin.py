@@ -14,8 +14,8 @@ from pathlib import Path
 from werkzeug.security import generate_password_hash
 from werkzeug.utils import secure_filename
 
-from core import (DATA, DEFAULT_SPORT, MIN_PW, NUM_GPUS, PRESETS, PRESET_KEYS, PRESET_LABELS, ROLES, SKETCH_DIR, SLOTS_PER_GPU, SPORTS, TOTAL_SLOTS, TRACKERS, YOLO_MODELS, app, base_domain, job_label, jobs, load_settings, matches, queue_position, save_presets, save_settings, sport_cfg, visible_presets)
-from auth import (ACTIVITY, CONSENT_STATES, LOGO_DIR, LOGO_EXT, _hexval, _rec_has, _rec_roles, _slug, active_vid, anonymize_audit, assignable_roles, audit, can_analyze, can_edit_verein, can_manage_user, consent_of, cur, groups_of_player, is_admin, load_groups, load_users, load_vereine, manageable_users, read_audit, require, role_of, save_groups, save_users, save_vereine, trainers, trainers_in_verein, verein_name, verein_of, verein_subdomain)
+from core import (DATA, DEFAULT_SPORT, MIN_PW, NUM_GPUS, PRESETS, PRESET_KEYS, PRESET_LABELS, ROLES, SKETCH_DIR, SLOTS_PER_GPU, SPORTS, TOTAL_SLOTS, TRACKERS, YOLO_MODELS, app, base_domain, base_domains, job_label, jobs, load_settings, matches, queue_position, save_presets, save_settings, sport_cfg, visible_presets)
+from auth import (ACTIVITY, CONSENT_STATES, LOGO_DIR, LOGO_EXT, _hexval, _rec_has, _rec_roles, _slug, active_vid, anonymize_audit, assignable_roles, audit, can_analyze, can_edit_verein, can_manage_user, consent_of, cur, groups_of_player, is_admin, load_groups, load_users, load_vereine, manageable_users, read_audit, require, role_of, save_groups, save_users, save_vereine, trainers, trainers_in_verein, verein_domains, verein_name, verein_of, verein_subdomain)
 from engine import _cleanup_clips, send_mail
 from persist import _analysis_files, _save_players, match_analyses, save_match_meta
 from views_auth import DEFAULT_PRIVACY
@@ -56,7 +56,7 @@ def admin():
                            presets=PRESETS, preset_keys=PRESET_KEYS, trackers=TRACKERS,
                            preset_list=visible_presets(True), builtin_keys=PRESET_KEYS,
                            preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS,
-                           base_domain=base_domain(), settings=st, smtp=st.get("smtp") or {},
+                           base_domain=base_domain(), base_domains=base_domains(), settings=st, smtp=st.get("smtp") or {},
                            total_slots=TOTAL_SLOTS, num_gpus=NUM_GPUS, slots_per_gpu=SLOTS_PER_GPU,
                            post=st.get("post") or {}, privacy_default=DEFAULT_PRIVACY)
 
@@ -368,6 +368,14 @@ def verein_style():
         if sub and any(k != vid and verein_subdomain(vv) == sub for k, vv in v.items()):
             sub = v[vid].get("subdomain", "")
         v[vid]["subdomain"] = sub
+        # eigene Domains (vollständige Hostnamen), eindeutig über alle Vereine
+        raw = (request.form.get("domains") or "").lower()
+        doms = []
+        for d in re.split(r"[,\s]+", raw):
+            d = re.sub(r"[^a-z0-9.\-]", "", d).strip(".")
+            if d and "." in d and d not in doms and not any(k != vid and d in verein_domains(vv) for k, vv in v.items()):
+                doms.append(d)
+        v[vid]["domains"] = doms
         save_vereine(v)
     return redirect(url_for("admin"))
 
@@ -597,8 +605,9 @@ def admin_settings():
     s = load_settings()
     sec = request.form.get("section", "domain")
     if sec == "domain":
-        bd = (request.form.get("base_domain") or "").strip().lower().lstrip(".")
-        s["base_domain"] = re.sub(r"[^a-z0-9.\-]", "", bd)
+        raw = (request.form.get("base_domain") or "").lower()
+        s["base_domain"] = ", ".join(dict.fromkeys(                      # mehrere, Reihenfolge erhalten
+            d for d in (re.sub(r"[^a-z0-9.\-]", "", x).strip(".") for x in re.split(r"[,\s]+", raw)) if d))
     elif sec == "retention":
         def _i(k, d, lo, hi):
             try:

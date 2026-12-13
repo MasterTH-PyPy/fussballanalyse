@@ -148,7 +148,7 @@
   </section>
 
   <!-- ── Vereine / Manager ────────────────────────────────────────────────── -->
-  {% macro brand_editor(vid, v, bd) %}
+  {% macro brand_editor(vid, v, bd, bds) %}
     <form method="post" action="/verein/logo" enctype="multipart/form-data" class="row" style="gap:.5rem;align-items:center;flex-wrap:wrap">
       <input type="hidden" name="id" value="{{ vid }}">
       {% if v.logo %}<img src="/branding/logo/{{ vid }}?v={{ v.logo }}" alt="Logo" style="height:34px;border-radius:5px;background:#ffffff14;padding:3px">{% endif %}
@@ -166,7 +166,9 @@
 
       <label class="f">Subdomain <span class="hint">(leer = automatisch aus dem Namen)</span></label>
       <input name="subdomain" value="{{ v.subdomain or '' }}" placeholder="z. B. skv-buettelborn" autocomplete="off" style="max-width:320px">
-      <p class="hint" style="margin:.2rem 0 0">→ <b>{{ v.subdomain or '<Name>' }}.{{ bd or 'deine-domain.de' }}</b></p>
+      <p class="hint" style="margin:.2rem 0 0">→ {% for b in (bds or ['deine-domain.de']) %}<b>{{ v.subdomain or '<Name>' }}.{{ b }}</b>{{ ', ' if not loop.last }}{% endfor %}</p>
+      <label class="f" style="margin-top:.5rem">Eigene Domain(s) <span class="hint">(vollständig, mehrere durch Komma; DNS und Proxy-Host müssen auf den Server zeigen)</span></label>
+      <input name="domains" value="{{ (v.domains or []) | join(', ') }}" placeholder="z. B. analyse.skv-buettelborn.de" autocomplete="off" style="max-width:420px">
 
       <label class="f" style="margin-top:.7rem">Vereinsfarben</label>
       <div class="row" style="gap:1rem;align-items:center;flex-wrap:wrap">
@@ -215,7 +217,7 @@
         <input type="hidden" name="id" value="{{ vid }}">
         <input name="name" value="{{ v.name }}" style="flex:1"><button type="submit">umbenennen</button>
       </form>
-      {{ brand_editor(vid, v, base_domain) }}
+      {{ brand_editor(vid, v, base_domain, base_domains) }}
     </details>
     {% endfor %}
     <p id="vnone" class="hint" style="display:none">Keine Treffer.</p>
@@ -225,21 +227,22 @@
     </form>
     <p class="hint">Manager werden als Benutzer mit der Rolle „manager" angelegt (Reiter Benutzer) und dort einem Verein zugeordnet.</p>
   {% else %}
-    <div class="box">{{ brand_editor(my_verein, my_v, base_domain) }}</div>
+    <div class="box">{{ brand_editor(my_verein, my_v, base_domain, base_domains) }}</div>
   {% endif %}
   </section>
 
   <!-- ── Einstellungen (nur Admin) ────────────────────────────────────────── -->
   {% if is_admin %}
   <section class="apane" data-pane="einstellungen">
-    <details class="sec" open><summary>Basis-Domain</summary>
-    <p class="hint">Die Domain, unter der die Plattform läuft. Daraus wird je Verein die Subdomain
-      gebildet (z. B. <b>skv-buettelborn.{{ base_domain or 'deine-domain.de' }}</b>) und beim Aufruf
-      automatisch das passende Vereins-Branding geladen. Wildcard-DNS <b>*.{{ base_domain or 'deine-domain.de' }}</b>
-      muss auf den Server zeigen.</p>
+    <details class="sec" open><summary>Domains</summary>
+    <p class="hint">Die Domain(s), unter denen die Plattform läuft — mehrere durch Komma, die erste ist die Hauptdomain
+      (für Links in Mails). Unter jeder Basis-Domain wird je Verein die Subdomain gebildet
+      (z. B. <b>skv-buettelborn.{{ base_domain or 'deine-domain.de' }}</b>) und beim Aufruf automatisch das passende
+      Vereins-Branding geladen; Wildcard-DNS <b>*.{{ base_domain or 'deine-domain.de' }}</b> muss auf den Server zeigen.
+      Ein Verein kann zusätzlich eigene Domains bekommen (im Verein unter „Eigene Domain(s)").</p>
     <form class="box" method="post" action="/admin/settings">
-      <label class="f">Basis-Domain (ohne http://, ohne Subdomain)</label>
-      <div class="row" style="gap:.5rem"><input name="base_domain" value="{{ base_domain }}" placeholder="fussballanalyse.de" autocomplete="off" style="flex:1"><button type="submit">speichern</button></div>
+      <label class="f">Basis-Domains (ohne http://, ohne Subdomain)</label>
+      <div class="row" style="gap:.5rem"><input name="base_domain" value="{{ settings.base_domain }}" placeholder="fussballanalyse.de, spielanalyse.app" autocomplete="off" style="flex:1"><button type="submit">speichern</button></div>
     </form></details>
 
     <details class="sec"><summary>Qualitätsstufen / YOLO-Modelle</summary>

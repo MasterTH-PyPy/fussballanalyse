@@ -395,6 +395,19 @@ dieser Stream einmal neu gestartet. Hängt er erneut, endet die Analyse mit Fehl
 `WATCHDOG`). Pausierte Analysen zählen nicht. Beim ersten Lauf mit neuer Auflösung dauert der
 OpenVINO-Export einige Minuten ohne Fortschrittsausgabe — den Wert nicht zu knapp setzen.
 
+### Vereine, Domains, Branding
+
+Jeder Verein hat eigenes Branding (Logo, Farben, Sportart) und wird am aufgerufenen Host erkannt:
+
+- **Basis-Domains** (Admin → Einstellungen → Domains, mehrere durch Komma): unter jeder davon
+  bekommt jeder Verein eine Subdomain, `skv-buettelborn.fussballanalyse.de` wie
+  `skv-buettelborn.spielanalyse.app`. Wildcard-DNS `*.<domain>` und ein Proxy-Host je Domain
+  müssen auf den Server zeigen. Die erste Basis-Domain ist die Hauptdomain (Links in Mails).
+- **Eigene Domain(s) je Verein** (im Verein unter Branding): vollständige Hostnamen wie
+  `analyse.skv-buettelborn.de` — der Verein wird daran direkt erkannt, DNS und Proxy-Host wie
+  oben. Mails an diesen Verein verlinken dann auf diese Domain.
+- Download-Links werden immer unter dem Host erzeugt, über den man gerade angemeldet ist.
+
 ### Download-Link mit Passwort (Weitergabe an andere Vereine)
 
 Auf der Spielseite (Abschnitt „Download-Link") erzeugt jeder, der das Spiel verwalten darf, einen

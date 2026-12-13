@@ -7,7 +7,7 @@ import uuid
 
 from flask import abort, g as flask_g, redirect, request, session, url_for
 
-from core import DATA, DEFAULT_SPORT, ROLES, SPORTS, app, base_domain, jobs, matches
+from core import DATA, DEFAULT_SPORT, ROLES, SPORTS, app, base_domain, base_domains, jobs, matches
 import calib as calib_mod   # noqa: E402  (Projektroot, sys.path in core)
 import store   # noqa: E402  (Projektroot, sys.path in core)
 
@@ -76,25 +76,59 @@ def verein_subdomain(v):
     return v.get("subdomain") or _slug(v.get("name"))
 
 
-def subdomain_vid():
-    """Verein aus der aufgerufenen Subdomain (skv-buettelborn.fussballanalyse.de).
-    Mit gesetzter Basis-Domain wird das Label davor genommen, sonst das erste Label."""
-    host = (request.host or "").split(":")[0].lower()
-    bd = base_domain()
-    if bd:
-        if host != bd and not host.endswith("." + bd):
+def verein_domains(v):
+    """Eigene (vollständige) Domains eines Vereins, z. B. analyse.skv-buettelborn.de."""
+    return [d for d in (v.get("domains") or []) if d]
+
+
+def vid_for_host(host, vereine=None):
+    """Verein zu einem Hostnamen: zuerst eigene Domain des Vereins, dann Subdomain unter
+    einer der Basis-Domains (skv-buettelborn.fussballanalyse.de), ohne Basis-Domain das
+    erste Label eines Hosts mit mindestens drei Labeln."""
+    host = (host or "").split(":")[0].lower().strip(".")
+    vereine = vereine if vereine is not None else load_vereine()
+    for vid, v in vereine.items():
+        if host in verein_domains(v):
+            return vid
+    bds = base_domains()
+    sub = ""
+    if bds:
+        for bd in bds:
+            if host == bd:
+                return None
+            if host.endswith("." + bd):
+                rest = host[:-(len(bd) + 1)]
+                sub = rest.split(".")[-1] if rest else ""
+                break
+        else:
             return None
-        rest = host[:-(len(bd) + 1)] if host.endswith("." + bd) else ""
-        sub = rest.split(".")[-1] if rest else ""
     else:
         parts = host.split(".")
         sub = parts[0] if len(parts) >= 3 else ""
     if not sub or sub == "www":
         return None
-    for vid, v in load_vereine().items():
+    for vid, v in vereine.items():
         if verein_subdomain(v) == sub:
             return vid
     return None
+
+
+def subdomain_vid():
+    """Verein aus dem aufgerufenen Host (eigene Domain oder Subdomain)."""
+    return vid_for_host(request.host)
+
+
+def verein_url(vid):
+    """Öffentliche Adresse eines Vereins für Links in Mails: eigene Domain, sonst Subdomain
+    unter der Hauptdomain, sonst die Hauptdomain selbst."""
+    v = load_vereine().get(vid) or {}
+    doms = verein_domains(v)
+    if doms:
+        return "https://" + doms[0]
+    bd = base_domain()
+    if not bd:
+        return ""
+    return f"https://{verein_subdomain(v)}.{bd}" if v else f"https://{bd}"
 
 
 def active_vid():
