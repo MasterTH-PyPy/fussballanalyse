@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spieler angelegt — {{ sport_name }}analyse</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/branding.css">
+<style>@media print { .topbar, .noprint { display:none } body { background:#fff; color:#000 } .box { border:1px solid #000 } }</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}{{ sport_icon }} {{ sport_name }}<b>analyse</b></div>
+  <div class="right">{% include "_nav.html" %}</div>
+</div>
+<div class="wrap" style="max-width:720px">
+  <h1>Spieler angelegt — {{ grp.name }}</h1>
+  <p>{{ n_new }} neu angelegt{% if n_add %}, {{ n_add }} schon vorhanden und nur aufgenommen{% endif %}{% if n_skip %}, {{ n_skip }} übersprungen{% endif %}.</p>
+  {% if n_new %}
+  <div class="box" style="border-color:#e0b341">
+    <p class="noprint"><b>Zugänge zum Weitergeben — diese Liste gibt es nur jetzt.</b> Gespeichert wird nur ein Hash; später kann ein Trainer
+      das Passwort auf der Team-Seite (🔑) neu setzen. Spieler sollten es nach dem ersten Login ändern.</p>
+    <div class="row noprint" style="gap:.5rem;margin-bottom:.5rem">
+      <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('pwlist').textContent);this.textContent='kopiert'">Liste kopieren</button>
+      <button type="button" onclick="const b=new Blob([document.getElementById('pwlist').textContent],{type:'text/plain'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='zugaenge_{{ grp.name | replace(' ', '_') }}.txt';a.click();">als Textdatei</button>
+      <button type="button" onclick="window.print()">drucken</button>
+    </div>
+    <pre id="pwlist" style="white-space:pre;font-size:.95rem;margin:0">{{ grp.name }} — Zugänge {{ sport_name }}analyse{% if host %} ({{ host }}){% endif %}
+{% for r in rows if r.status == 'angelegt' %}{{ '%-14s' | format(r.vorname) }} Benutzer: {{ '%-22s' | format(r.name) }} Passwort: {{ r.pw }}
+{% endfor %}</pre>
+  </div>
+  {% endif %}
+  <table style="margin-top:.8rem" class="noprint">
+    <tr><th>Vorname</th><th>Benutzername</th><th>Passwort</th><th>Status</th></tr>
+    {% for r in rows %}<tr><td>{{ r.vorname }}</td><td>{{ r.name }}</td><td><code>{{ r.pw or '—' }}</code></td><td>{{ r.status }}</td></tr>{% endfor %}
+  </table>
+  <p style="margin-top:1rem" class="noprint"><a href="/team#g-{{ gid }}">← zurück zur Mannschaft</a></p>
+</div>
+</body>
+</html>

@@ -1,4 +1,5 @@
 """Mannschaften (Gruppen) verwalten."""
+import re
 import uuid
 
 from flask import abort, jsonify, redirect, render_template, request, url_for
@@ -6,7 +7,7 @@ from flask import abort, jsonify, redirect, render_template, request, url_for
 from core import app, matches
 from werkzeug.security import generate_password_hash
 
-from auth import (audit, can_analyze, coaches_in_verein, cur, edit_users, group_can_manage, has_role, is_admin, load_groups,
+from auth import (_slug, audit, can_analyze, coaches_in_verein, cur, edit_users, group_can_manage, has_role, is_admin, load_groups,
                   load_vereine, my_groups, players_in_verein, require, save_groups, trainer_can_manage_player, verein_of)
 from core import MIN_PW
 from persist import match_analyses, save_match_meta
@@ -152,3 +153,88 @@ def team_player_password():
         users[who]["hash"] = generate_password_hash(p)
     audit("password_reset", who, f"durch Trainer ({grp.get('name')})")
     return jsonify(ok=True)
+
+
+_PW_WORDS = ("rot", "blau", "gruen", "gelb", "weiss", "ball", "tor", "ecke", "flanke", "pass", "sprint", "elfer",
+             "abseits", "anstoss", "kapitaen", "latte", "pfosten", "netz", "rasen", "trikot")
+
+
+def _gen_pw():
+    """Lesbares Startpasswort: wort-wort-zahl (Spieler sollen es beim ersten Login ändern)."""
+    import secrets
+    return f"{secrets.choice(_PW_WORDS)}-{secrets.choice(_PW_WORDS)}-{secrets.randbelow(90) + 10}"
+
+
+def batch_username(vorname, grp, users):
+    """Benutzername = vorname-gruppe (klein, ohne Umlaute/Sonderzeichen), z. B. max-d1;
+    bei zwei gleichen Vornamen max2-d1, max3-d1 …"""
+    v, gslug = _slug(vorname), _slug(grp.get("name") or "team")
+    if not v:
+        return None
+    cand, n = f"{v}-{gslug}", 1
+    while cand in users:
+        n += 1
+        cand = f"{v}{n}-{gslug}"
+    return cand
+
+
+@app.route("/team/player/batch", methods=["POST"])
+def team_player_batch():
+    """Mehrere Spieler auf einmal anlegen und in die Mannschaft aufnehmen.
+    Eine Zeile je Spieler: Vorname, optional Passwort dahinter (Leerzeichen, Komma oder
+    Semikolon). Benutzername = vorname-gruppe; ohne Passwort wird eins erzeugt. Ergebnis: Liste
+    mit den Kennwörtern zum Weitergeben — gespeichert wird nur der Hash, die Liste gibt es nur jetzt."""
+    require(can_analyze())
+    gid = request.form.get("gid", "")
+    g = load_groups()
+    grp = g.get(gid)
+    if not grp or not group_can_manage(grp):
+        abort(403)
+    vid = grp.get("verein")
+    rows, seen = [], set()
+    with edit_users() as users:
+        for raw in (request.form.get("lines") or "").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = [p for p in re.split(r"[\s,;]+", line) if p]
+            vorname, pw = parts[0][:40], (parts[1] if len(parts) > 1 else "")
+            # Vorname, der schon ein Benutzername dieser Mannschaft ist (z. B. "max-d1" aus einer
+            # früheren Liste): nur aufnehmen, nicht doppelt anlegen. Derselbe Vorname zweimal in
+            # EINER Liste sind dagegen zwei Kinder -> max-d1 und max2-d1.
+            existing = next((n for n in users if n == _slug(vorname) + "-" + _slug(grp.get("name") or "team")
+                             or n == vorname.lower()), None)
+            if _slug(vorname) in seen:
+                existing = None
+            seen.add(_slug(vorname))
+            if existing and existing in (grp.get("players") or []):
+                rows.append({"vorname": vorname, "name": existing, "status": "schon in der Mannschaft", "pw": ""})
+                continue
+            if existing and users[existing].get("verein") == vid \
+                    and not (set(users[existing].get("roles") or [users[existing].get("role", "")]) - {"spieler", "viewer"}):
+                name = existing
+                rows.append({"vorname": vorname, "name": name, "status": "schon vorhanden — nur aufgenommen", "pw": ""})
+            else:
+                name = batch_username(vorname, grp, users)
+                if not name:
+                    rows.append({"vorname": vorname, "name": "", "status": "übersprungen: kein brauchbarer Vorname"})
+                    continue
+                if pw and len(pw) < MIN_PW:
+                    rows.append({"vorname": vorname, "name": name, "status": f"übersprungen: Passwort kürzer als {MIN_PW}"})
+                    continue
+                pw = pw or _gen_pw()
+                users[name] = {"hash": generate_password_hash(pw), "roles": ["spieler"], "verein": vid,
+                               "display": vorname, "consent": {"status": "fehlt"}}
+                rows.append({"vorname": vorname, "name": name, "status": "angelegt", "pw": pw})
+            lst = grp.setdefault("players", [])
+            if name not in lst:
+                lst.append(name)
+    grp["players"].sort()
+    save_groups(g)
+    created = [r["name"] for r in rows if r["status"] == "angelegt"]
+    if created:
+        audit("user_add", ", ".join(created[:20]) + (" …" if len(created) > 20 else ""),
+              f"{len(created)} Spieler per Liste (Mannschaft {grp.get('name')})")
+    return render_template("team_batch.html", grp=grp, gid=gid, rows=rows, host=request.host,
+                           n_new=len(created), n_add=sum(1 for r in rows if r.get("pw") == ""),
+                           n_skip=sum(1 for r in rows if r["status"].startswith("übersprungen")))

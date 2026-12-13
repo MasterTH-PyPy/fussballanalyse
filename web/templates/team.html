@@ -67,6 +67,17 @@
         <button type="submit">Konto anlegen + aufnehmen</button>
         <span class="hint">Spieler-Konto im Verein; Einwilligung setzt der Admin/Manager.</span>
       </form>
+      <details style="margin-top:.4rem"><summary class="hint" style="cursor:pointer">Mehrere Spieler auf einmal (Liste)</summary>
+        <form method="post" action="/team/player/batch" style="margin-top:.4rem">
+          <input type="hidden" name="gid" value="{{ g.gid }}">
+          <textarea name="lines" rows="6" placeholder="ein Spieler je Zeile — Vorname, optional Passwort dahinter:&#10;Max&#10;Leon rasen-tor-42&#10;Noah" style="width:100%;font-family:monospace"></textarea>
+          <div class="row" style="gap:.6rem;align-items:center;margin-top:.3rem">
+            <button type="submit">Alle anlegen + aufnehmen</button>
+            <span class="hint">Benutzername wird <b>vorname-{{ g.name | lower | replace(' ', '-') }}</b> (bei gleichen Vornamen max2-…). Ohne Passwort wird eins erzeugt.
+              Danach kommt die Liste mit den Kennwörtern zum Weitergeben — die gibt es nur einmal.</span>
+          </div>
+        </form>
+      </details>
       {% endif %}
       <strong style="display:block;margin-top:.7rem">Trainer</strong>
       <ul class="mem" data-kind="trainers"></ul>

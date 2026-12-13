@@ -347,8 +347,10 @@ aus) und anklickbare Highlight-/Marker-Zeitpunkte im Ergebnisvideo.
 `admin` (alles, alle Vereine), `manager` (verwaltet die Nutzer des eigenen Vereins über die
 Admin-Seite: Trainer und Spieler anlegen, Rollen, Passwörter, Einwilligung, löschen — keine
 Admins), `trainer`/`analyst` (analysieren, eigene + freigegebene Spiele; verwalten ihre
-Mannschaften auf der Team-Seite: Spieler-Konten anlegen, Passwort neu setzen, aus der
-Mannschaft nehmen — nur Spieler-Konten), `spieler`/`viewer` (nur freigegebene ansehen).
+Mannschaften auf der Team-Seite: Spieler-Konten anlegen — einzeln oder als Liste, ein Vorname
+je Zeile, Benutzername wird `vorname-mannschaft`, Passwörter werden erzeugt und einmalig als
+Liste zum Weitergeben angezeigt —, Passwort neu setzen, aus der Mannschaft nehmen — nur
+Spieler-Konten), `spieler`/`viewer` (nur freigegebene ansehen).
 Spiele haben einen Besitzer und lassen sich für Trainer, Spieler und Mannschaften freigeben.
 
 **Parallelität / Spieltag:** Analysen laufen serverseitig (Browser kann zu) über
