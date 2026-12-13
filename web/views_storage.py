@@ -106,6 +106,8 @@ def housekeeping():
     days = int(st.get("retention_video_days") or 0)
     done = 0
     remove_core_dumps()
+    from views_download import prune_shares
+    prune_shares()
     if days > 0:
         for m in list(matches.values()):
             if m.get("video") and match_age_days(m) > days:

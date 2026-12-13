@@ -540,7 +540,7 @@ NO_GLOBAL_LOCK = {"match_upload_chunk", "match_upload", "match_import", "verein_
 @app.before_request
 def gate():
     ep = request.endpoint or ""
-    if ep in ("login", "first_run", "datenschutz") or ep.startswith("static"):
+    if ep in ("login", "first_run", "datenschutz", "dl_page", "dl_file") or ep.startswith("static"):
         return
     if not load_users():
         return redirect(url_for("first_run"))

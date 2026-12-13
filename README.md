@@ -392,6 +392,15 @@ dieser Stream einmal neu gestartet. Hängt er erneut, endet die Analyse mit Fehl
 `WATCHDOG`). Pausierte Analysen zählen nicht. Beim ersten Lauf mit neuer Auflösung dauert der
 OpenVINO-Export einige Minuten ohne Fortschrittsausgabe — den Wert nicht zu knapp setzen.
 
+### Download-Link mit Passwort (Weitergabe an andere Vereine)
+
+Auf der Spielseite (Abschnitt „Download-Link") erzeugt jeder, der das Spiel verwalten darf, einen
+Link `/dl/<token>` mit Passwort (mind. 6 Zeichen), Gültigkeit 1/7/30/90 Tage und Vermerk, wer ihn
+bekommt. Der Empfänger braucht kein Konto: Passwort eingeben, Datei laden (Wiedergabe-Fassung;
+Admins können auch das Original freigeben). Fehlversuche werden gebremst wie beim Login, jeder
+Abruf zählt und steht im Protokoll (`dl_download`), Links lassen sich jederzeit zurückziehen und
+werden nach Ablauf automatisch entfernt. Link und Passwort getrennt weitergeben.
+
 ### Wiedergabe-Fassung (flüssiges Abspielen)
 
 Der Player spielt nicht das 4K-Original (50–100 Mbit/s, oft HEVC — im Browser je nach Rechner
@@ -514,7 +523,7 @@ konsistent kopieren: `sqlite3 data/app.db ".backup data/app-backup.db"`.
 | `store.py` | SQLite-Zugriff |
 | `selftest.py` | GPU-Selbsttest mit Referenzclip |
 | `preview.py` | Wiedergabe-Fassung (ffmpeg VAAPI/CPU), Warteschlange, Status |
-| `views_*.py` | Routen nach Bereich: auth, admin, team, match, report, motion, sketch, upload, job, storage |
+| `views_*.py` | Routen nach Bereich: auth, admin, team, match, report, motion, sketch, upload, job, storage, download |
 
 Die Module bauen in dieser Reihenfolge aufeinander auf (core → auth → engine → persist → views);
 Rückwärts-Abhängigkeiten gibt es nicht.

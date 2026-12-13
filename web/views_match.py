@@ -15,6 +15,7 @@ from auth import (audit, can_analyze, can_manage, can_view, coaches_in_verein, c
 from engine import _cleanup_clips, save_job_meta
 from persist import delete_match, match_analyses, save_match_meta
 import preview                        # noqa: E402
+import views_download                 # noqa: E402
 import calib as calib_mod   # noqa: E402  (Projektroot, sys.path in core)
 import quality as quality_mod   # noqa: E402  (Projektroot, sys.path in core)
 
@@ -172,7 +173,9 @@ def match_page(mid):
                            hl_types=sport_cfg(sport_of_match(m))["hl"], start_sec=start_sec, end_sec=end_sec,
                            my_hl=my_hl, others=others,
                            share_players=share_players, share_groups=share_groups,
-                           share_trainers=share_trainers)
+                           share_trainers=share_trainers,
+                           dl_links=views_download.match_links(m) if can_manage(m) else [],
+                           dl_min_pw=views_download.MIN_PW, dl_days=views_download.DAYS)
 
 
 def match_markers(m):

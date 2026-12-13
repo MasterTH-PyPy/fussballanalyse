@@ -28,7 +28,7 @@ LOCK = _LOCK          # für die App: ändernde Anfragen laufen komplett unter d
 _conn = None
 _path = None
 
-TABLES = ("users", "groups", "vereine", "matches", "jobs")
+TABLES = ("users", "groups", "vereine", "matches", "jobs", "shares")
 
 
 def init(data_dir):

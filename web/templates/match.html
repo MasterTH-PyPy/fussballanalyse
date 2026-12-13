@@ -297,6 +297,37 @@
     {% endif %}
     <button type="submit" style="margin-top:.5rem">Freigabe speichern</button>
   </form>
+
+  <h2 id="dl">Download-Link (Weitergabe)</h2>
+  <div class="box">
+    <p class="hint">Für Trainer anderer Vereine ohne Konto: Link + Passwort getrennt weitergeben (z. B. Link per Mail, Passwort per
+      Nachricht). Der Link läuft automatisch ab; jeder Abruf wird protokolliert.</p>
+    {% if m.video or m.preview %}
+    <form method="post" action="/match/{{ m.id }}/dl/create" class="row" style="gap:.6rem;align-items:flex-end;flex-wrap:wrap">
+      <label class="f">Passwort (min. {{ dl_min_pw }})<input type="text" name="password" minlength="{{ dl_min_pw }}" required autocomplete="off" style="width:11rem"
+        value="{{ range(100000, 999999) | random }}-{{ ['rot','blau','grün','gelb','weiß'] | random }}"></label>
+      <label class="f">gültig<select name="days" style="width:auto">{% for dd in dl_days %}<option value="{{ dd }}" {{ 'selected' if dd == 7 }}>{{ dd }} Tage</option>{% endfor %}</select></label>
+      {% if is_admin and m.preview and m.video != m.preview %}
+      <label class="f">Datei<select name="kind" style="width:auto"><option value="preview">Wiedergabe-Fassung</option><option value="orig">Original</option></select></label>
+      {% else %}<input type="hidden" name="kind" value="preview">{% endif %}
+      <label class="f">Vermerk<input name="note" maxlength="80" placeholder="z. B. Trainer SV Musterstadt" style="width:14rem"></label>
+      <button type="submit">Link erzeugen</button>
+    </form>
+    {% else %}<p class="hint">Kein Video vorhanden.</p>{% endif %}
+    {% if dl_links %}
+    <table style="margin-top:.6rem">
+      <tr><th>Link</th><th>Vermerk</th><th>Datei</th><th>gültig bis</th><th>Abrufe</th><th>von</th><th></th></tr>
+      {% for l in dl_links %}
+      <tr {% if l.expired %}style="opacity:.5"{% endif %}>
+        <td><code style="font-size:.8rem">{{ l.url }}</code> <button type="button" style="font-size:.75rem;padding:.15rem .45rem" onclick="navigator.clipboard.writeText('{{ l.url }}');this.textContent='kopiert'">kopieren</button></td>
+        <td>{{ l.note }}</td><td>{{ 'Original' if l.kind == 'orig' else 'Fassung' }}</td>
+        <td>{{ l.expires_txt }}{% if l.expired %} (abgelaufen){% endif %}</td><td>{{ l.downloads }}</td><td>{{ l.created_by }}</td>
+        <td><form method="post" action="/match/{{ m.id }}/dl/{{ l.token }}/delete"><button type="submit" class="del">zurückziehen</button></form></td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+  </div>
   {% endif %}
 </div>
 
