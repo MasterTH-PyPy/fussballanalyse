@@ -316,13 +316,18 @@
         <label class="f">Encoder<select name="preview_encoder" style="width:auto">
           {% for e, l in [('auto', 'auto (VAAPI, sonst CPU)'), ('vaapi', 'nur VAAPI (GPU)'), ('cpu', 'nur CPU (x264)')] %}
           <option value="{{ e }}" {{ 'selected' if settings.preview_encoder == e }}>{{ l }}</option>{% endfor %}</select></label>
+        <label class="f">Parallel<select name="preview_workers" style="width:auto">
+          <option value="auto" {{ 'selected' if settings.preview_workers == 'auto' }}>auto (eine je GPU: {{ preview_devices | length or 1 }})</option>
+          {% for n in [1, 2, 3, 4] %}<option value="{{ n }}" {{ 'selected' if settings.preview_workers == n | string }}>{{ n }}</option>{% endfor %}</select></label>
         <button type="submit">Speichern</button>
       </div>
+      <p class="hint" style="margin:.4rem 0 0">Jede Umwandlung läuft auf einer eigenen GPU (Render-Nodes: {{ preview_devices | join(', ') or 'keine — CPU' }});
+        aktiv: {{ preview_workers | join(', ') }}. „Parallel" wirkt nach einem Neustart des Containers.</p>
     </form>
     <div class="box">
       {% set running = preview_state.items() | selectattr('1.status', 'in', ['queued', 'running']) | list %}
-      <p>{% if running %}<b>{{ running | length }}</b> in Arbeit:
-        {% for mid, st in running %}<br>{{ preview_matches.get(mid, mid) }} — {{ st.status }}{% if st.status == 'running' %} {{ st.pct | round }} % ({{ st.encoder }}){% endif %}{% endfor %}
+      <p id="pv_status">{% if running %}<b>{{ running | length }}</b> in Arbeit:
+        {% for mid, st in running %}<br>{{ preview_matches.get(mid, mid) }} — {{ st.status }}{% if st.status == 'running' %} {{ st.pct | round }} % ({{ st.encoder }}{% if st.device and st.device != 'cpu' %}, {{ st.device | replace('/dev/dri/', '') }}{% endif %}){% endif %}{% endfor %}
         {% else %}Nichts in Arbeit.{% endif %}
         {% if preview_missing %}<br><b>{{ preview_missing }}</b> Spiel(e) ohne Wiedergabe-Fassung.{% endif %}</p>
       {% set failed = preview_state.items() | selectattr('1.status', 'equalto', 'error') | list %}
@@ -331,7 +336,14 @@
         <button type="submit">fehlende jetzt erzeugen</button>
         <button type="submit" name="all" value="1" class="del" onclick="return confirm('Alle Wiedergabe-Fassungen neu erzeugen (z. B. nach Änderung von Höhe/Bitrate)?')">alle neu erzeugen</button>
       </form>
-      {% if running %}<script>setTimeout(function(){ location.reload(); }, 10000);</script>{% endif %}
+      <script>
+      (function(){ const el=document.getElementById("pv_status"); if(!el) return;
+        const tick=async()=>{ try{ const s=await (await fetch("/admin/preview/status")).json();
+          let h=""; if(s.running.length){ h="<b>"+s.running.length+"</b> in Arbeit:";
+            for(const r of s.running){ h+="<br>"+r.label+" — "+r.status+(r.status==="running"?" "+Math.round(r.pct||0)+" % ("+r.encoder+(r.device&&r.device!=="cpu"?", "+r.device.replace("/dev/dri/",""):"")+")":""); } }
+          else h="Nichts in Arbeit."; if(s.missing) h+="<br><b>"+s.missing+"</b> Spiel(e) ohne Wiedergabe-Fassung."; el.innerHTML=h; }catch(e){}
+          setTimeout(tick,5000); }; setTimeout(tick,5000); })();
+      </script>
     </div></details>
 
     <details class="sec" {{ 'open' if selftest_state.running or (selftest and not selftest.ok) }}><summary>GPU-Selbsttest (Referenzclip)</summary>
@@ -370,7 +382,26 @@
       <button type="submit" {{ 'disabled' if selftest_state.running or not selftest_jobs }}>Referenz setzen</button>
       <span class="hint">Eine Szene mit viel Spiel wählen (Ball im Bild, beide Teams). Analyse-Parameter dieser Analyse werden übernommen.</span>
     </form>
-    {% if selftest_state.running %}<script>setTimeout(function(){ location.reload(); }, 5000);</script>{% endif %}
+    <script>
+    // Offene Abschnitte + Scrollposition über Speichern/Neuladen hinweg behalten:
+    // jedes Formular merkt sich beim Absenden den Zustand, die neue Seite stellt ihn wieder her.
+    (function(){
+      const save=()=>{ try{ sessionStorage.setItem("adm_open", JSON.stringify([...document.querySelectorAll("details[open]")].map(d=>d.querySelector("summary").textContent.trim())));
+        sessionStorage.setItem("adm_y", window.scrollY); }catch(e){} };
+      document.addEventListener("submit", save, true);
+      window.admReload=()=>{ save(); location.reload(); };
+      try{ const o=JSON.parse(sessionStorage.getItem("adm_open")||"null"); if(o){ sessionStorage.removeItem("adm_open");
+        document.querySelectorAll("details").forEach(d=>{ const t=d.querySelector("summary").textContent.trim(); if(o.includes(t)) d.open=true; });
+        const y=sessionStorage.getItem("adm_y"); if(y){ sessionStorage.removeItem("adm_y"); requestAnimationFrame(()=>window.scrollTo(0, +y)); } } }catch(e){}
+      {% if selftest_state.running %}
+      // Selbsttest läuft: Schritt in-place anzeigen, erst bei Abschluss einmal neu laden
+      const st=document.getElementById("st_run");
+      const tick=async()=>{ try{ const s=await (await fetch("/admin/selftest/status")).json();
+        if(!s.running){ window.admReload(); return; } if(st) st.innerHTML="<b>läuft:</b> "+s.step+" …"; }catch(e){} setTimeout(tick,4000); };
+      setTimeout(tick,4000);
+      {% endif %}
+    })();
+    </script>
     </details>
 
     <details class="sec"><summary>Nachlauf: Track-Stitching &amp; Ballspur</summary>

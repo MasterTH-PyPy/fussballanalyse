@@ -402,7 +402,9 @@ CPU (x264 veryfast, ~30 min je Spiel); bis dahin läuft das Original. Analyse, C
 Standbilder nutzen weiterhin das Original; **Admins** können im Player auf das Original
 umschalten, alle anderen sehen immer die Fassung. Einstellungen (Höhe 720/1080/1440p, Bitrate,
 Encoder, „fehlende erzeugen" / „alle neu") unter Admin → Wiedergabe-Fassung; beim Start werden
-fehlende Fassungen nachgeholt.
+fehlende Fassungen nachgeholt. Mit mehreren GPUs laufen so viele Umwandlungen parallel, wie
+Render-Nodes da sind (je eine pro GPU; `VAAPI_DEVICE=/dev/dri/renderD128,/dev/dri/renderD129`
+schränkt das ein, „Parallel" im Admin überschreibt es).
 
 Die Aufbewahrungsfrist löscht standardmäßig **nur das Original** und behält die Fassung: das
 Spiel bleibt anschaubar, Marker/Szenen/Clips funktionieren weiter, nur eine neue Analyse liefe in

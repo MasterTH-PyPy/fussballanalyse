@@ -40,7 +40,7 @@ def admin():
     done_jobs = sorted((j for j in jobs.values() if j.get("status") == "done" and Path(j["video"]).exists()),
                        key=lambda j: j.get("created", 0), reverse=True)[:40] if is_admin() else []
     return render_template("admin.html", users=mu, me=cur(), my_email=(allu.get(cur()) or {}).get("email", ""),
-                           preview_state=preview.STATE, preview_matches={k: f"{v.get('home', '?')} vs {v.get('away', '?')}" for k, v in matches.items()},
+                           preview_state=preview.STATE, preview_workers=preview.WORKERS, preview_devices=preview.VAAPI_DEVICES, preview_matches={k: f"{v.get('home', '?')} vs {v.get('away', '?')}" for k, v in matches.items()},
                            preview_missing=sum(1 for v in matches.values() if v.get("video") and Path(v["video"]).exists() and not preview.has_preview(v)
                                                and preview.STATE.get(v["id"], {}).get("status") != "skipped"),
                            selftest=selftest.last_result() or {}, selftest_base=selftest.baseline(),
@@ -649,6 +649,8 @@ def admin_settings():
             s["preview_height"], s["preview_mbit"] = 1080, 6
         enc = request.form.get("preview_encoder") or "auto"
         s["preview_encoder"] = enc if enc in ("auto", "vaapi", "cpu") else "auto"
+        w = request.form.get("preview_workers") or "auto"
+        s["preview_workers"] = w if w in ("auto", "1", "2", "3", "4") else "auto"
     elif sec == "post":
         po = s.get("post") or {}
         for k, d, lo, hi in (("gap_sec", 2.5, 0.2, 15.0), ("max_speed", 0.12, 0.02, 1.0),
@@ -1003,3 +1005,13 @@ def admin_preview_backfill():
         n = preview.backfill(matches)
     audit("preview_backfill", "", f"{n} Spiele")
     return redirect(url_for("admin"))
+
+
+@app.route("/admin/preview/status")
+def admin_preview_status():
+    require(is_admin())
+    lab = lambda mid: f"{(matches.get(mid) or {}).get('home', '?')} vs {(matches.get(mid) or {}).get('away', '?')}"  # noqa: E731
+    running = [dict(st, mid=mid, label=lab(mid)) for mid, st in preview.STATE.items() if st.get("status") in ("queued", "running")]
+    missing = sum(1 for v in matches.values() if v.get("video") and Path(v["video"]).exists() and not preview.has_preview(v)
+                  and preview.STATE.get(v["id"], {}).get("status") != "skipped")
+    return jsonify(running=running, missing=missing, workers=preview.WORKERS)

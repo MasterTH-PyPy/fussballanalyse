@@ -17,7 +17,16 @@ from pathlib import Path
 
 from core import load_settings
 
-VAAPI_DEVICE = os.environ.get("VAAPI_DEVICE", "/dev/dri/renderD128")
+def vaapi_devices():
+    """Render-Nodes für VAAPI: VAAPI_DEVICE aus .env (eine oder mehrere, Komma), sonst alle
+    /dev/dri/renderD*. Je Gerät läuft eine Umwandlung parallel."""
+    env = os.environ.get("VAAPI_DEVICE", "").strip()
+    if env:
+        return [d for d in env.split(",") if d.strip()]
+    return sorted(str(p) for p in Path("/dev/dri").glob("renderD*")) if Path("/dev/dri").exists() else []
+
+
+VAAPI_DEVICES = vaapi_devices()
 STATE = {}          # mid -> {"status": queued|running|done|error|skipped, "pct", "encoder", "error", "seconds"}
 _q = queue.Queue()
 _lock = threading.Lock()
@@ -69,16 +78,16 @@ def _needs_preview(info, height, mbit):
                 and 0 < info["bitrate"] <= mbit * 1e6 * 1.5)
 
 
-def _cmd(src, dst, height, mbit, mode):
+def _cmd(src, dst, height, mbit, mode, device):
     br, mx, bs = f"{mbit:g}M", f"{mbit * 1.3:g}M", f"{mbit * 2:g}M"
     common_out = ["-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(dst)]
     if mode == "vaapi":                   # Decode + Scale + Encode komplett auf der GPU
-        return ["ffmpeg", "-y", "-loglevel", "error", "-hwaccel", "vaapi", "-hwaccel_device", VAAPI_DEVICE,
+        return ["ffmpeg", "-y", "-loglevel", "error", "-hwaccel", "vaapi", "-hwaccel_device", device,
                 "-hwaccel_output_format", "vaapi", "-i", str(src),
                 "-vf", f"scale_vaapi=w=-2:h={height}:format=nv12", "-c:v", "h264_vaapi",
                 "-b:v", br, "-maxrate", mx, "-bufsize", bs, "-g", "120"] + common_out
     if mode == "vaapi-upload":            # Decode auf CPU (z. B. 10-bit HEVC), Encode auf der GPU
-        return ["ffmpeg", "-y", "-loglevel", "error", "-vaapi_device", VAAPI_DEVICE, "-i", str(src),
+        return ["ffmpeg", "-y", "-loglevel", "error", "-vaapi_device", device, "-i", str(src),
                 "-vf", f"scale=-2:{height},format=nv12,hwupload", "-c:v", "h264_vaapi",
                 "-b:v", br, "-maxrate", mx, "-bufsize", bs, "-g", "120"] + common_out
     return ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
@@ -99,16 +108,18 @@ def _run(cmd, st, duration):
     return p.returncode, err
 
 
-def _modes(encoder):
-    if encoder == "cpu" or (encoder != "vaapi" and not Path(VAAPI_DEVICE).exists()):
+def _modes(encoder, device):
+    if encoder == "cpu" or (encoder != "vaapi" and not (device and Path(device).exists())):
         return ["cpu"]
     if encoder == "vaapi":
         return ["vaapi", "vaapi-upload"]
     return ["vaapi", "vaapi-upload", "cpu"]           # auto
 
 
-def build(m):
+def build(m, device=None):
     """Wiedergabe-Fassung für ein Spiel erzeugen (synchron; läuft im Worker)."""
+    if device is None:
+        device = VAAPI_DEVICES[0] if VAAPI_DEVICES else ""
     s = load_settings()
     height, mbit, encoder = int(s.get("preview_height") or 1080), float(s.get("preview_mbit") or 6), s.get("preview_encoder") or "auto"
     src = m.get("video")
@@ -129,9 +140,10 @@ def build(m):
     duration = info["duration"] or ((m.get("total") or 0) / (m.get("fps") or 25.0))
     tmp = dst.with_suffix(".part.mp4")
     rc, err, used = 1, "", None
-    for mode in _modes(encoder):
+    for mode in _modes(encoder, device):
         st["encoder"] = used = mode
-        rc, err = _run(_cmd(src, tmp, height, mbit, mode), st, duration)
+        st["device"] = device if mode != "cpu" else "cpu"
+        rc, err = _run(_cmd(src, tmp, height, mbit, mode, device), st, duration)
         if rc == 0 and tmp.exists() and tmp.stat().st_size > 1000:
             break
         tmp.unlink(missing_ok=True)
@@ -140,7 +152,7 @@ def build(m):
         return
     shutil.move(str(tmp), str(dst))
     m["preview"] = str(dst)
-    m["preview_info"] = {"height": height, "mbit": mbit, "encoder": used, "bytes": dst.stat().st_size,
+    m["preview_info"] = {"height": height, "mbit": mbit, "encoder": used, "device": st.get("device"), "bytes": dst.stat().st_size,
                          "seconds": round(time.time() - st["started"])}
     _save(m)
     st.update(status="done", pct=100.0, seconds=m["preview_info"]["seconds"])
@@ -170,7 +182,7 @@ def drop(m):
     STATE.pop(m["id"], None)
 
 
-def _worker(matches):
+def _worker(matches, device):
     while True:
         mid = _q.get()
         m = matches.get(mid)
@@ -178,14 +190,39 @@ def _worker(matches):
             STATE.pop(mid, None)
             continue
         try:
-            build(m)
+            build(m, device)
         except Exception as e:
             STATE.setdefault(mid, {}).update(status="error", error=str(e))
 
 
+def worker_plan():
+    """Welche Worker laufen: je VAAPI-Gerät einer (parallel auf allen GPUs), bei CPU-Encoder
+    nur einer (x264 nutzt ohnehin alle Kerne). Einstellung preview_workers: auto | Zahl."""
+    s = load_settings()
+    enc = s.get("preview_encoder") or "auto"
+    devs = [] if enc == "cpu" else list(VAAPI_DEVICES)
+    want = s.get("preview_workers") or "auto"
+    if want != "auto":
+        try:
+            n = max(1, min(8, int(want)))
+        except ValueError:
+            n = len(devs) or 1
+    else:
+        n = len(devs) or 1
+    if not devs:
+        return [""] * (1 if enc != "vaapi" else n)
+    return [devs[i % len(devs)] for i in range(n)]
+
+
+WORKERS = []
+
+
 def start(matches):
-    """Worker starten und fehlende Fassungen aller Spiele nachholen (neueste zuerst)."""
-    threading.Thread(target=_worker, args=(matches,), daemon=True).start()
+    """Worker starten (einer je GPU) und fehlende Fassungen aller Spiele nachholen (neueste zuerst)."""
+    for dev in worker_plan():
+        t = threading.Thread(target=_worker, args=(matches, dev), daemon=True)
+        t.start()
+        WORKERS.append(dev or "cpu")
     backfill(matches)
 
 
