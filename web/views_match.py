@@ -501,12 +501,15 @@ def _importable_videos():
     for mm in matches.values():
         if mm.get("video"):
             used.add(str(Path(mm["video"]).resolve()))
+        if mm.get("preview"):
+            used.add(str(Path(mm["preview"]).resolve()))
     for jj in jobs.values():
         if jj.get("video"):
             used.add(str(Path(jj["video"]).resolve()))
     out = []
     for p in sorted(DATA.iterdir()):
         if (p.is_file() and p.suffix.lower() in _VIDEO_EXT
+                and not p.name.endswith("_preview.mp4") and ".part." not in p.name   # eigene Fassungen/Teildateien
                 and str(p.resolve()) not in used):
             out.append(p.name)
     return out

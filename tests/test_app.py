@@ -488,6 +488,8 @@ m = A.matches[mid]
 check(".part." not in m["video"] and Path(m["video"]).stat().st_size == _orig_size and m["preview"].endswith("_preview.mp4"),
       "Rebuild ignoriert Teildatei der Umwandlung")
 _part.unlink()
+r = c.get(f"/match/{mid}")
+check(b"_preview.mp4</option>" not in r.data, "Wiedergabe-Fassung nicht in der Import-Liste")
 A.core.MEDIA_ACCEL = "/_media/"
 r = c.get(f"/match/{mid}/video")
 check(r.status_code == 200 and r.headers["X-Accel-Redirect"] == "/_media/" + Path(m["preview"]).name
