@@ -344,9 +344,12 @@ Fortschritt mit FPS+ETA je Thread, Pause/Fortsetzen, Tracking-Overlay (default
 aus) und anklickbare Highlight-/Marker-Zeitpunkte im Ergebnisvideo.
 
 **Login & Rollen:** Beim ersten Start wird das Admin-Konto angelegt. Rollen:
-`admin` (Nutzer/Rollen verwalten + alles sehen), `analyst` (analysieren, eigene +
-freigegebene Spiele), `viewer` (nur freigegebene ansehen). Spiele haben einen
-Besitzer und lassen sich für andere freigeben.
+`admin` (alles, alle Vereine), `manager` (verwaltet die Nutzer des eigenen Vereins über die
+Admin-Seite: Trainer und Spieler anlegen, Rollen, Passwörter, Einwilligung, löschen — keine
+Admins), `trainer`/`analyst` (analysieren, eigene + freigegebene Spiele; verwalten ihre
+Mannschaften auf der Team-Seite: Spieler-Konten anlegen, Passwort neu setzen, aus der
+Mannschaft nehmen — nur Spieler-Konten), `spieler`/`viewer` (nur freigegebene ansehen).
+Spiele haben einen Besitzer und lassen sich für Trainer, Spieler und Mannschaften freigeben.
 
 **Parallelität / Spieltag:** Analysen laufen serverseitig (Browser kann zu) über
 einen GPU-Slot-Scheduler: jede GPU trägt `SLOTS_PER_GPU` gleichzeitige Streams

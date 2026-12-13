@@ -680,10 +680,10 @@ def admin_mailtest():
 def admin_add():
     u, p = request.form.get("username", "").strip(), request.form.get("password", "")
     allowed = set(assignable_roles())
-    roles = [r for r in request.form.getlist("roles") if r in allowed]
-    if not roles:                       # Rückfall: Einzel-Feld 'role'
-        r = request.form.get("role", "trainer")
-        roles = [r] if r in allowed else []
+    wanted = request.form.getlist("roles") or [request.form.get("role", "trainer")]   # Rückfall: Einzel-Feld 'role'
+    roles = [r for r in wanted if r in allowed]
+    if len(roles) != len(wanted):      # z. B. Manager will einen Admin anlegen: kein stiller Rückfall
+        abort(403)
     if not roles:
         abort(403)
     if is_admin():

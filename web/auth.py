@@ -201,6 +201,15 @@ def group_can_manage(g):
             or cur() in (g.get("trainers") or []))
 
 
+def trainer_can_manage_player(grp, who):
+    """Ein Trainer verwaltet seine Spieler über die Mannschaft: Passwort setzen, aus der
+    Mannschaft nehmen. Nur Spieler-Konten (keine Trainer/Manager/Admins) und nur, wenn der
+    Spieler in dieser Gruppe ist und der Trainer die Gruppe verwalten darf."""
+    if not grp or not group_can_manage(grp) or who not in (grp.get("players") or []):
+        return False
+    return not (set(roles_of(who)) - {"spieler", "viewer"})
+
+
 def trainers_of(player, users=None):
     """Trainer eines Spielers = Trainer aller Gruppen, in denen der Spieler ist."""
     out = set()

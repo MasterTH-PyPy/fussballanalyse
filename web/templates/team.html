@@ -46,7 +46,7 @@
   <input id="gfilter" placeholder="Gruppe suchen…" autocomplete="off" style="margin:.4rem 0 .6rem">
 
   {% for g in groups %}
-  <details class="sec gvrow" data-name="{{ g.name|lower }} {{ g.verein_name|lower }}" data-gid="{{ g.gid }}">
+  <details class="sec gvrow" id="g-{{ g.gid }}" data-name="{{ g.name|lower }} {{ g.verein_name|lower }}" data-gid="{{ g.gid }}">
     <summary>{{ g.name }} <span class="hint">· {{ g.verein_name }} · <span class="cnt-p">{{ g.players|length }}</span> Spieler · <span class="cnt-t">{{ g.trainers|length }}</span> Trainer</span></summary>
     {% if g.can_manage %}
     <form method="post" action="/group/rename" class="row" style="gap:.4rem;margin:.4rem 0">
@@ -60,6 +60,13 @@
       {% if g.can_manage %}
       <div class="row" style="gap:.4rem"><select class="addsel" data-kind="players"></select>
         <button type="button" class="addbtn" data-kind="players">+ hinzufügen</button></div>
+      <form method="post" action="/team/player/new" class="row" style="gap:.4rem;margin-top:.4rem;flex-wrap:wrap;align-items:flex-end">
+        <input type="hidden" name="gid" value="{{ g.gid }}">
+        <label class="f">Neuer Spieler<input name="username" required maxlength="40" pattern="[^\s/\\]+" placeholder="Benutzername" autocomplete="off" style="width:10rem"></label>
+        <label class="f">Passwort<input name="password" required minlength="{{ min_pw }}" autocomplete="new-password" style="width:9rem"></label>
+        <button type="submit">Konto anlegen + aufnehmen</button>
+        <span class="hint">Spieler-Konto im Verein; Einwilligung setzt der Admin/Manager.</span>
+      </form>
       {% endif %}
       <strong style="display:block;margin-top:.7rem">Trainer</strong>
       <ul class="mem" data-kind="trainers"></ul>
@@ -83,7 +90,7 @@
 <script>
   const GDATA = {
   {% for g in groups %}"{{ g.gid }}": {players:{{ g.players|tojson }}, trainers:{{ g.trainers|tojson }},
-    vplayers:{{ g.vplayers|tojson }}, vtrainers:{{ g.vtrainers|tojson }}, manage:{{ 'true' if g.can_manage else 'false' }}},
+    vplayers:{{ g.vplayers|tojson }}, vtrainers:{{ g.vtrainers|tojson }}, manage:{{ 'true' if g.can_manage else 'false' }}, pw:{{ g.pw_players|tojson }}},
   {% endfor %}};
 
   function esc(s){ return (s||"").replace(/[<>&]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;'}[c])); }
@@ -95,7 +102,8 @@
       const ul=box.querySelector('ul.mem[data-kind="'+kind+'"]'); if(!ul) return;
       const list=d[kind]||[];
       ul.innerHTML = list.length ? list.map(n=>
-        '<li>'+esc(n)+(d.manage?' <span class="x" data-rm="'+encodeURIComponent(n)+'" data-kind="'+kind+'" title="entfernen">×</span>':'')+'</li>'
+        '<li>'+esc(n)+(d.manage&&kind==="players"&&(d.pw||[]).includes(n)?' <span class="x" data-pw="'+encodeURIComponent(n)+'" title="Passwort neu setzen" style="font-size:.8rem">🔑</span>':'')
+          +(d.manage?' <span class="x" data-rm="'+encodeURIComponent(n)+'" data-kind="'+kind+'" title="aus der Mannschaft nehmen">×</span>':'')+'</li>'
       ).join("") : '<li class="hint" style="border:none;background:none;padding:0">—</li>';
       const sel=box.querySelector('select.addsel[data-kind="'+kind+'"]');
       if(sel){ const pool=(kind==="players"?d.vplayers:d.vtrainers).filter(n=>!list.includes(n));
@@ -120,7 +128,12 @@
     renderGroup(gid);
     det.addEventListener("click",(e)=>{
       const rm=e.target.closest("[data-rm]");
-      if(rm){ e.preventDefault(); member(gid, decodeURIComponent(rm.dataset.rm), rm.dataset.kind, "remove"); return; }
+      if(rm){ e.preventDefault(); const who=decodeURIComponent(rm.dataset.rm);
+        if(rm.dataset.kind!=="players" || confirm(who+" aus der Mannschaft nehmen? (Das Konto bleibt bestehen.)")) member(gid, who, rm.dataset.kind, "remove"); return; }
+      const pw=e.target.closest("[data-pw]");
+      if(pw){ e.preventDefault(); const who=decodeURIComponent(pw.dataset.pw); const p=prompt("Neues Passwort für "+who+" (mind. {{ min_pw }} Zeichen):");
+        if(p===null) return; const fd=new FormData(); fd.append("gid",gid); fd.append("who",who); fd.append("password",p);
+        fetch("/team/player/password",{method:"POST",body:fd}).then(async r=>{ const j=await r.json().catch(()=>({})); alert(r.ok?"Passwort gesetzt.":(j.error||"Fehler")); }); return; }
       const add=e.target.closest(".addbtn");
       if(add){ const sel=det.querySelector('select.addsel[data-kind="'+add.dataset.kind+'"]');
         const who=sel && sel.value ? decodeURIComponent(sel.value) : ""; if(who) member(gid, who, add.dataset.kind, "add"); }

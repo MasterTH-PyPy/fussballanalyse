@@ -4,7 +4,11 @@ import uuid
 from flask import abort, jsonify, redirect, render_template, request, url_for
 
 from core import app, matches
-from auth import (can_analyze, coaches_in_verein, cur, group_can_manage, has_role, is_admin, load_groups, load_vereine, my_groups, players_in_verein, require, save_groups, verein_of)
+from werkzeug.security import generate_password_hash
+
+from auth import (audit, can_analyze, coaches_in_verein, cur, edit_users, group_can_manage, has_role, is_admin, load_groups,
+                  load_vereine, my_groups, players_in_verein, require, save_groups, trainer_can_manage_player, verein_of)
+from core import MIN_PW
 from persist import match_analyses, save_match_meta
 
 # ── Gruppen (= Mannschaften): Spieler UND Trainer sind Mitglieder der Gruppe ──
@@ -24,13 +28,15 @@ def team():
             "gid": gid, "name": grp.get("name", ""), "verein": vid, "verein_name": vlabel(vid),
             "players": grp.get("players") or [], "trainers": grp.get("trainers") or [],
             "vplayers": players_in_verein(vid), "vtrainers": coaches_in_verein(vid),
-            "can_manage": group_can_manage(grp)})
+            "can_manage": group_can_manage(grp),
+            # Spieler-Konten, deren Passwort der Trainer setzen darf (keine Trainer/Manager-Konten)
+            "pw_players": [p for p in (grp.get("players") or []) if trainer_can_manage_player(grp, p)]})
     if is_admin():
         create_vereine = [{"vid": vid, "name": v.get("name")} for vid, v in vereine.items()]
     else:
         vv = verein_of(cur())
         create_vereine = [{"vid": vv, "name": vlabel(vv)}] if vv else []
-    return render_template("team.html", me=cur(), admin=is_admin(),
+    return render_template("team.html", me=cur(), admin=is_admin(), min_pw=MIN_PW,
                            groups=groups, create_vereine=create_vereine)
 
 
@@ -101,3 +107,48 @@ def group_member():
     if request.form.get("ajax"):
         return jsonify(players=grp.get("players", []), trainers=grp.get("trainers", []))
     return redirect(url_for("team"))
+
+
+# ── Spieler durch den Trainer verwalten ─────────────────────────────────────
+@app.route("/team/player/new", methods=["POST"])
+def team_player_new():
+    """Trainer legt ein Spieler-Konto im Verein der Mannschaft an und nimmt es direkt auf."""
+    require(can_analyze())
+    gid = request.form.get("gid", "")
+    u, p = request.form.get("username", "").strip(), request.form.get("password", "")
+    g = load_groups()
+    grp = g.get(gid)
+    if not grp or not group_can_manage(grp):
+        abort(403)
+    if not u or len(u) > 40 or any(ch in u for ch in "/\\ \t") or len(p) < MIN_PW:
+        abort(400, f"Benutzername ohne Leer-/Sonderzeichen, Passwort mindestens {MIN_PW} Zeichen.")
+    with edit_users() as users:
+        if u in users:
+            abort(400, "Benutzername ist schon vergeben.")
+        users[u] = {"hash": generate_password_hash(p), "roles": ["spieler"], "verein": grp.get("verein"),
+                    "consent": {"status": "fehlt"}}
+    grp.setdefault("players", [])
+    if u not in grp["players"]:
+        grp["players"].append(u)
+        grp["players"].sort()
+        save_groups(g)
+    audit("user_add", u, f"spieler (durch Trainer, Mannschaft {grp.get('name')})")
+    return redirect(url_for("team") + f"#g-{gid}")
+
+
+@app.route("/team/player/password", methods=["POST"])
+def team_player_password():
+    """Trainer setzt das Passwort eines Spielers seiner Mannschaft neu (AJAX)."""
+    require(can_analyze())
+    gid, who, p = request.form.get("gid", ""), request.form.get("who", ""), request.form.get("password", "")
+    grp = load_groups().get(gid)
+    if not trainer_can_manage_player(grp, who):
+        abort(403)
+    if len(p) < MIN_PW:
+        return jsonify(ok=False, error=f"Passwort mindestens {MIN_PW} Zeichen."), 400
+    with edit_users() as users:
+        if who not in users:
+            abort(404)
+        users[who]["hash"] = generate_password_hash(p)
+    audit("password_reset", who, f"durch Trainer ({grp.get('name')})")
+    return jsonify(ok=True)
