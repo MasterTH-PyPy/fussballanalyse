@@ -67,6 +67,10 @@ def _run_tracker(job, part, gpu, slot):
            "--tracker", str(job.get("tracker") or "bytetrack"),
            "--track-buffer-sec", str(job.get("track_buffer") or 2.0),
            "--gpu-id", str(gpu), "--no-preview", "--progress"]
+    # Optional camera motion compensation for automatic pans.
+    if (job.get('tracker') in ('botsort', 'botsort.yaml')
+            and os.getenv('FA_BOTSORT_GMC', '0').strip() == '1'):
+        cmd.append('--gmc')
     if job.get("ball_crop"):
         cmd.append("--ball-crop")
     if job.get("ball_model"):
