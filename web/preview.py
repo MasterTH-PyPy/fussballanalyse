@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from core import load_settings
+from core import DATA, load_settings
 
 def vaapi_devices():
     """Render-Nodes für VAAPI: VAAPI_DEVICE aus .env (eine oder mehrere, Komma), sonst alle
@@ -219,6 +219,8 @@ WORKERS = []
 
 def start(matches):
     """Worker starten (einer je GPU) und fehlende Fassungen aller Spiele nachholen (neueste zuerst)."""
+    for p in DATA.glob("*_preview.part.mp4"):      # Reste abgebrochener Umwandlungen (Neustart)
+        p.unlink(missing_ok=True)
     for dev in worker_plan():
         t = threading.Thread(target=_worker, args=(matches, dev), daemon=True)
         t.start()

@@ -63,8 +63,8 @@ def rebuild_from_disk():
         # alte Gruppen-Freigaben ([Besitzer, Gruppe]-Paare) verwerfen: nur gid-Strings behalten
         m["shared_groups"] = [g for g in (m.get("shared_groups") or []) if isinstance(g, str)]
         # Video-Pfad wiederfinden
-        vids = [q for q in DATA.glob(mid + "_*") if q.suffix.lower() in
-                {".mp4", ".mkv", ".avi", ".mov", ".m4v"}]
+        vids = sorted(q for q in DATA.glob(mid + "_*") if q.suffix.lower() in
+                      {".mp4", ".mkv", ".avi", ".mov", ".m4v"} and ".part." not in q.name)   # keine Teildateien
         pv = [q for q in vids if q.name.endswith("_preview.mp4")]
         orig = [q for q in vids if q not in pv]
         m["preview"] = str(pv[0]) if pv else None
@@ -80,7 +80,7 @@ def rebuild_from_disk():
     rows = store.all_rows("jobs")
     entries = []
     for p in sorted(DATA.iterdir()):          # Hardlink-Videos (auch ohne DB-Zeile: alte Läufe)
-        if p.is_file() and "_" in p.name and p.suffix.lower() in VIDEO_EXT:
+        if p.is_file() and "_" in p.name and p.suffix.lower() in VIDEO_EXT and ".part." not in p.name:
             entries.append((p, False))
     seen = {p.name.split("_", 1)[0] for p, _ in entries}
     for jid0, jm0 in rows.items():            # DB-Zeilen ohne Video (Aufbewahrungsfrist)

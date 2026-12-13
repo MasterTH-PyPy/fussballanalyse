@@ -481,6 +481,13 @@ r = c.get(f"/match/{mid}")
 check(b"Wiedergabe:" in r.data and b'id="pvorig"' in r.data, "Spielseite zeigt Fassung + Admin-Umschalter")
 r = c.get(f"/match/{mid}/preview_status")
 check(r.json["status"] == "done", "Status-API")
+_part = Path(m["preview"]).with_suffix(".part.mp4")
+_part.write_bytes(b"unfertig")
+A.rebuild_from_disk()
+m = A.matches[mid]
+check(".part." not in m["video"] and Path(m["video"]).stat().st_size == _orig_size and m["preview"].endswith("_preview.mp4"),
+      "Rebuild ignoriert Teildatei der Umwandlung")
+_part.unlink()
 A.core.MEDIA_ACCEL = "/_media/"
 r = c.get(f"/match/{mid}/video")
 check(r.status_code == 200 and r.headers["X-Accel-Redirect"] == "/_media/" + Path(m["preview"]).name
