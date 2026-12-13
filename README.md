@@ -494,7 +494,8 @@ Zugriffsprotokoll liegen in `data/app.db` (SQLite, WAL-Modus). Jede Änderung is
 eine Transaktion; ändernde Anfragen werden serialisiert — kein „der Letzte
 gewinnt" mehr zwischen gleichzeitigen Trainern. Beim ersten Start mit dieser
 Version werden die bisherigen JSON-Dateien automatisch übernommen und als
-`*.json.imported` liegen gelassen (Sicherung; können später gelöscht werden).
+`*.json.imported` liegen gelassen (Sicherung; können später gelöscht werden) — auch
+`meta.json` (Schema-Version, jetzt in der DB) und `group_shares.json` (Altformat der Gruppen).
 Große Ergebnisdateien (Tracking-JSONL, Highlights, Heatmaps, Videos) bleiben
 Dateien in `data/`.
 

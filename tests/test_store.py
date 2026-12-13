@@ -56,4 +56,20 @@ bd = d / "bk"
 bd.mkdir()
 assert store.backup_to(bd).exists()
 shutil.rmtree(d)
+
+# App-Start mit Altdateien meta.json / group_shares.json: beide wandern nach *.imported, Schema in kv
+import os, subprocess
+d2 = Path(tempfile.mkdtemp(prefix="fa_meta_"))
+(d2 / "meta.json").write_text(json.dumps({"schema": 3}))
+(d2 / "group_shares.json").write_text("{}")
+(d2 / "users.json").write_text(json.dumps({"admin": {"hash": "x", "role": "admin"}}))
+(d2 / "groups.json").write_text(json.dumps({"g1": {"verein": "v1", "name": "D1", "players": [], "trainers": []}}))
+env = dict(os.environ, DATA_DIR=str(d2))
+r = subprocess.run([sys.executable, "-c", "import app, store; print(store.kv_get('schema'))"],
+                   cwd=str(Path(__file__).resolve().parent.parent / "web"), env=env, text=True, capture_output=True, timeout=120)
+assert r.returncode == 0, r.stderr[-800:]
+assert r.stdout.strip().endswith("3"), r.stdout
+assert (d2 / "meta.json.imported").exists() and (d2 / "group_shares.json.imported").exists() \
+    and not (d2 / "meta.json").exists() and not (d2 / "group_shares.json").exists(), sorted(p.name for p in d2.iterdir())
+shutil.rmtree(d2)
 print("Store: alle Prüfungen bestanden.")

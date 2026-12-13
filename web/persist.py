@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 
 from core import DATA, NUM_GPUS, job_parts, jobs, matches
-from auth import edit_users, load_users, load_vereine, save_vereine
+from auth import GROUP_SHARES_FILE, _is_new_groups, edit_users, load_groups, load_users, load_vereine, save_vereine
 from engine import _half_of, _merge_post, save_job_meta, video_meta
 import motion as motion_mod   # noqa: E402  (Projektroot, sys.path in core)
 import store   # noqa: E402  (Projektroot, sys.path in core)
@@ -194,18 +194,33 @@ def rebuild_from_disk():
 
 # ── Schema-Migrationen (laufen einmal beim Start, mit Backup) ─────────────────
 SCHEMA_VERSION = 3
-META_FILE = DATA / "meta.json"
+META_FILE = DATA / "meta.json"       # Alt: Schema-Version lag in meta.json, jetzt in kv
 
 
 def _schema_version():
-    try:
-        return int(json.loads(META_FILE.read_text(encoding="utf-8")).get("schema", 1))
-    except Exception:
-        return 1                      # vor Einführung der Versionierung
+    v = store.kv_get("schema")
+    if v is not None:
+        return int(v)
+    if META_FILE.exists():            # einmalig aus meta.json übernehmen
+        try:
+            v = int(json.loads(META_FILE.read_text(encoding="utf-8")).get("schema", 1))
+        except Exception:
+            v = 1
+        store.kv_set("schema", v)
+        META_FILE.rename(META_FILE.with_suffix(".json.imported"))
+        return v
+    return None                       # noch nie versioniert
 
 
 def _set_schema(v):
-    META_FILE.write_text(json.dumps({"schema": v}, indent=2), encoding="utf-8")
+    store.kv_set("schema", int(v))
+
+
+def _retire_group_shares():
+    """group_shares.json diente nur der Umstellung des alten Gruppenformats; sind die Gruppen
+    im neuen Format, wird die Datei als *.imported beiseitegelegt."""
+    if GROUP_SHARES_FILE.exists() and _is_new_groups(load_groups()):
+        GROUP_SHARES_FILE.rename(GROUP_SHARES_FILE.with_suffix(".json.imported"))
 
 
 def _backup_data(tag):
@@ -254,7 +269,9 @@ def _migrate_v3_vereine():
 
 def run_migrations():
     cur = _schema_version()
-    fresh = not META_FILE.exists() and not load_users()
+    fresh = cur is None and not load_users()
+    cur = cur or 1                    # Daten ohne Version: vor Einführung der Versionierung
+    _retire_group_shares()
     if fresh or cur >= SCHEMA_VERSION:
         _set_schema(SCHEMA_VERSION)    # Neuinstallation bzw. schon aktuell: nur markieren
         return
