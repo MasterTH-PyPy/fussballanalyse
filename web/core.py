@@ -18,6 +18,27 @@ import store                            # noqa: E402  (SQLite-Persistenz)
 
 DATA = Path(os.environ.get("DATA_DIR", ROOT / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
+
+# Keine Core-Dumps: abstürzende Subprozesse (Tracker, ffmpeg) schrieben sonst je ~4 GB
+# nach data/. Das Limit vererbt sich an alle Kindprozesse.
+try:
+    import resource
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+except Exception:
+    pass
+
+
+def remove_core_dumps():
+    """Liegengebliebene core.<pid>-Dateien in data/ löschen; liefert (Anzahl, Bytes)."""
+    n = b = 0
+    for p in DATA.glob("core.*"):
+        if p.is_file() and p.name[5:].isdigit():
+            b += p.stat().st_size
+            p.unlink(missing_ok=True)
+            n += 1
+    if n:
+        print(f"[housekeeping] {n} Core-Dump(s) gelöscht ({b / 1e9:.1f} GB) — Prozessabstürze, siehe Job-Logs")
+    return n, b
 store.init(DATA)
 _imported = store.import_json_once(DATA)
 if any(_imported.values()):

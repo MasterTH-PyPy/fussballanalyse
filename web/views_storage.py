@@ -7,7 +7,7 @@ from pathlib import Path
 
 from flask import abort, jsonify, request
 
-from core import DATA, app, job_label, jobs, load_settings, matches, preset_label
+from core import DATA, app, job_label, jobs, load_settings, matches, preset_label, remove_core_dumps
 from auth import (audit, cur, is_admin, is_manager, manageable_users, prune_audit, read_audit, require)
 from engine import _cleanup_clips
 from persist import match_analyses, save_match_meta
@@ -105,6 +105,7 @@ def housekeeping():
     st = load_settings()
     days = int(st.get("retention_video_days") or 0)
     done = 0
+    remove_core_dumps()
     if days > 0:
         for m in list(matches.values()):
             if m.get("video") and match_age_days(m) > days:

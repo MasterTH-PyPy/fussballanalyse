@@ -509,6 +509,11 @@ r = c.post("/admin/settings", data={"section": "preview", "preview_enabled": "on
 _st = A.load_settings()
 check(_st["preview_height"] == 720 and _st["preview_mbit"] == 4 and _st["preview_encoder"] == "cpu", "Preview-Einstellungen gespeichert")
 
+(A.DATA / "core.4711").write_bytes(b"x" * 100)
+(A.DATA / "core.txt").write_bytes(b"x")
+check(A.remove_core_dumps() == (1, 100) and not (A.DATA / "core.4711").exists() and (A.DATA / "core.txt").exists(), "Core-Dumps aufgeräumt")
+(A.DATA / "core.txt").unlink()
+
 # Aufbewahrung: Spiel ist 'alt' -> Original weg, Wiedergabe-Fassung bleibt (Standard)
 m["date"] = "2020-01-01"
 n = A.housekeeping()

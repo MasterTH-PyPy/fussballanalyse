@@ -20,6 +20,7 @@ preview.bind(persist.save_match_meta, auth.audit)
 persist.run_migrations()
 persist.rebuild_from_disk()
 preview.start(core.matches)
+core.remove_core_dumps()
 views_storage.start_housekeeping()
 selftest.run_on_start()
 
