@@ -671,6 +671,13 @@ check(f"/dl/{_tok}".encode() in r.data and b"SV Test" in r.data, "Spielseite lis
 c.get("/logout")
 r = c.get(f"/dl/{_tok}")
 check(r.status_code == 200 and b"Passwort" in r.data and b"Fassung" in r.data, "Download-Seite ohne Login erreichbar")
+check(f'/branding.css?v={vid}'.encode() in r.data, "Download-Seite mit Vereins-Branding")
+r = c.get(f"/branding.css?v={vid}")
+check(r.status_code == 200 and r.mimetype == "text/css", "Branding-CSS ohne Login, per Verein")
+r = c.get("/login")
+check(b"/branding.css" in r.data and b"analyse</h1>" in r.data, "Login-Seite mit Branding")
+with A.app.test_request_context("/login", base_url="http://localhost"):
+    check(A.active_vid() == vid, "Startseite ohne Verein-Host: einziger Verein ist Standard")
 r = c.get(f"/dl/{_tok}/file")
 check(r.status_code == 302, "Datei ohne Passwort nicht abrufbar")
 r = c.post(f"/dl/{_tok}", data={"password": "falsch"})

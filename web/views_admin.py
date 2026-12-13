@@ -611,6 +611,8 @@ def admin_settings():
         raw = (request.form.get("base_domain") or "").lower()
         s["base_domain"] = ", ".join(dict.fromkeys(                      # mehrere, Reihenfolge erhalten
             d for d in (re.sub(r"[^a-z0-9.\-]", "", x).strip(".") for x in re.split(r"[,\s]+", raw)) if d))
+        dv = request.form.get("default_vid") or ""
+        s["default_vid"] = dv if dv in load_vereine() else ""
     elif sec == "retention":
         def _i(k, d, lo, hi):
             try:

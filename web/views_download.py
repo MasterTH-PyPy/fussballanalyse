@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from flask import Response, abort, redirect, render_template, request, session, url_for
+from flask import g as flask_g
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from auth import audit, can_manage, cur, is_admin, login_blocked, login_failed, login_ok, require, _client_ip
@@ -118,6 +119,7 @@ def dl_page(token):
     m, d = _load(token)
     if not m:
         return render_template("download.html", gone=True), 404
+    flask_g.brand_vid = m.get("verein")         # Branding des Vereins, dem das Spiel gehört
     err = None
     if request.method == "POST":
         ip = _client_ip()
@@ -132,7 +134,7 @@ def dl_page(token):
             login_failed("dl:" + token, ip)
             audit("dl_wrong_pw", m["id"], token[:8], user="extern")
             err = "Falsches Passwort."
-    return render_template("download.html", m=m, d=d, token=token, err=err,
+    return render_template("download.html", m=m, d=d, token=token, err=err, brand_vid=m.get("verein"),
                            size=Path(_source(m, d)).stat().st_size, name=_ext_name(m, d))
 
 

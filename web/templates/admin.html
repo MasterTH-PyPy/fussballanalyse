@@ -255,6 +255,11 @@
     <form class="box" method="post" action="/admin/settings">
       <label class="f">Basis-Domains (ohne http://, ohne Subdomain)</label>
       <div class="row" style="gap:.5rem"><input name="base_domain" value="{{ settings.base_domain }}" placeholder="fussballanalyse.de, spielanalyse.app" autocomplete="off" style="flex:1"><button type="submit">speichern</button></div>
+      <label class="f" style="margin-top:.6rem">Branding auf der Hauptdomain (Startseite/Login ohne Vereins-Subdomain)</label>
+      <select name="default_vid" style="width:auto">
+        <option value="">{{ 'einziger Verein' if vereine | length == 1 else 'neutral (kein Vereins-Branding)' }}</option>
+        {% for vid, v in vereine.items() %}<option value="{{ vid }}" {{ 'selected' if settings.default_vid == vid }}>{{ v.name }}</option>{% endfor %}
+      </select>
     </form></details>
 
     <details class="sec"><summary>Qualitätsstufen / YOLO-Modelle</summary>

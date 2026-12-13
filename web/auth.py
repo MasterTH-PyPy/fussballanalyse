@@ -7,7 +7,7 @@ import uuid
 
 from flask import abort, g as flask_g, redirect, request, session, url_for
 
-from core import DATA, DEFAULT_SPORT, ROLES, SPORTS, app, base_domain, base_domains, jobs, matches
+from core import DATA, DEFAULT_SPORT, ROLES, SPORTS, app, base_domain, base_domains, jobs, load_settings, matches
 import calib as calib_mod   # noqa: E402  (Projektroot, sys.path in core)
 import store   # noqa: E402  (Projektroot, sys.path in core)
 
@@ -132,12 +132,24 @@ def verein_url(vid):
 
 
 def active_vid():
-    """Verein fürs Branding: zuerst per Subdomain, sonst der des angemeldeten Nutzers.
-    Der Admin behält ohne Subdomain das Standard-Design (kein Vereins-Branding)."""
+    """Verein fürs Branding: per Host (eigene Domain/Subdomain), sonst explizit angefragt
+    (?v=… bzw. flask.g.brand_vid, z. B. Download-Seite eines Spiels), sonst der des
+    angemeldeten Nutzers, und ohne Anmeldung (Startseite auf der Hauptdomain) der
+    Standard-Verein aus den Einstellungen — oder der einzige Verein, wenn es nur einen gibt.
+    Der angemeldete Admin behält ohne Subdomain das Standard-Design."""
     sub = subdomain_vid()
     if sub:
         return sub
-    return verein_of(cur()) if (cur() and not is_admin()) else None
+    vereine = load_vereine()
+    g_vid = getattr(flask_g, "brand_vid", None) or request.args.get("v")
+    if g_vid in vereine:
+        return g_vid
+    if cur():
+        return verein_of(cur()) if not is_admin() else None
+    dv = load_settings().get("default_vid")
+    if dv in vereine:
+        return dv
+    return next(iter(vereine)) if len(vereine) == 1 else None
 
 
 def _hexval(s):
@@ -591,7 +603,8 @@ NO_GLOBAL_LOCK = {"match_upload_chunk", "match_upload", "match_import", "verein_
 @app.before_request
 def gate():
     ep = request.endpoint or ""
-    if ep in ("login", "first_run", "datenschutz", "dl_page", "dl_file") or ep.startswith("static"):
+    if ep in ("login", "first_run", "datenschutz", "dl_page", "dl_file", "branding_css", "branding_logo") \
+            or ep.startswith("static"):
         return
     if not load_users():
         return redirect(url_for("first_run"))

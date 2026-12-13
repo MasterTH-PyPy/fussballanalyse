@@ -5,10 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Video-Download — Spielanalyse</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/branding.css{% if brand_vid %}?v={{ brand_vid }}{% endif %}">
 </head>
 <body>
 <div class="center">
   <div class="card">
+    {% if brand_logo %}<p style="text-align:center;margin:0 0 .6rem"><img src="{{ brand_logo }}" alt="" style="max-height:64px;border-radius:6px"></p>{% endif %}
     <h1>Video-Download</h1>
     {% if gone %}
     <p class="err">Dieser Link ist abgelaufen oder wurde zurückgezogen.</p>

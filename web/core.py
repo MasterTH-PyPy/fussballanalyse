@@ -175,6 +175,7 @@ def save_presets(pr):
 
 DEFAULT_SETTINGS = {
     "base_domain": "",
+    "default_vid": "",              # Branding für Startseite/Login auf der Hauptdomain (leer = einziger Verein oder neutral)
     "retention_video_days": 0,      # 0 = Videos nie automatisch löschen
     "retention_clip_hours": 1,
     "audit_retention_days": 180,
