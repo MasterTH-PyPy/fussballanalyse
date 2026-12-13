@@ -367,6 +367,7 @@
     </div></details>
 
     <details class="sec" {{ 'open' if selftest_state.running or (selftest and not selftest.ok) }}><summary>GPU-Selbsttest (Referenzclip)</summary>
+      <p><a href="/admin/ki-testcenter">KI-Testcenter öffnen</a></p>
     <p class="hint">Ein ~{{ 20 }}-s-Ausschnitt aus einer eigenen Analyse wird auf jeder GPU nachgerechnet und mit dem gespeicherten
       Ergebnis verglichen (Frames, Spieler je Frame ±10 %, Ballquote ±15 Punkte). So fällt nach einem Rebuild sofort auf, wenn eine GPU
       ausfällt oder eine neue OpenVINO-/Ultralytics-Version anders erkennt.</p>

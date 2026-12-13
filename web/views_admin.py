@@ -1100,3 +1100,22 @@ def admin_preview_status():
     missing = sum(1 for v in matches.values() if v.get("video") and Path(v["video"]).exists() and not preview.has_preview(v)
                   and preview.STATE.get(v["id"], {}).get("status") != "skipped")
     return jsonify(running=running, missing=missing, workers=preview.WORKERS)
+
+
+@app.route('/admin/ki-testcenter', methods=['GET', 'POST'])
+def ki_testcenter():
+    require(is_admin())
+    if request.method == 'POST':
+        if any(j.get('status') in ('running', 'queued', 'paused') for j in jobs.values()):
+            abort(409, 'Bitte zuerst laufende Analysen abschließen.')
+        if not selftest.benchmark():
+            abort(409, 'Referenzclip fehlt, GPU nicht konfiguriert oder Test läuft.')
+        audit('ki_benchmark', '')
+        return redirect(url_for('ki_testcenter'))
+    reports = selftest.store.kv_get('ki_reports') or []
+    if request.args.get('download'):
+        response = jsonify(reports)
+        response.headers['Content-Disposition'] = 'attachment; filename=benchmark.json'
+        return response
+    return render_template('ki_testcenter.html', reports=reports, state=selftest.STATE,
+                           base=selftest.baseline(), gpu_count=selftest.NUM_GPUS)

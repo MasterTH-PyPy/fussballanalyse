@@ -1,0 +1,25 @@
+name: Analyse-Tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install flask numpy opencv-python-headless==4.11.0.86
+      - run: python -m compileall -q web tests *.py
+      - run: python -m unittest discover -s tests -p test_accuracy.py
+      - run: python tests/test_store.py
+      - run: DATA_DIR=$(mktemp -d)/data python tests/test_app.py
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t analyse-ci .

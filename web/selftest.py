@@ -76,6 +76,8 @@ def _tracker_cmd(params, gpu, out):
         cmd.append("--ball-crop")
     if params.get("ball_model"):
         cmd += ["--ball-model", str(params["ball_model"])]
+    if params.get('_bench_gmc') and params.get('tracker') == 'botsort':
+        cmd.append('--gmc')
     return cmd
 
 
@@ -191,3 +193,37 @@ def run_on_start():
     """Beim Start (nach Rebuild) automatisch, wenn eingestellt und eine Referenz existiert."""
     if load_settings().get("selftest_on_start") and baseline():
         run("Start")
+
+
+def benchmark():
+    base = baseline()
+    with _LOCK:
+        if STATE['running'] or not base or not REF_VIDEO.is_file() or NUM_GPUS < 1:
+            return False
+        STATE.update(running=True, step='KI-Testcenter', started=time.time())
+
+    def work():
+        rows = []
+        report = dict(start=time.strftime('%Y-%m-%d %H:%M:%S'), rows=rows,
+                      params=base['params'], reference=base.get('created'))
+        try:
+            for gpu in range(NUM_GPUS):
+                for tracker, gmc in [('bytetrack', False), ('botsort', False), ('botsort', True)]:
+                    label = tracker + (' + GMC' if gmc else '')
+                    STATE['step'] = f'GPU {gpu}: {label}'
+                    start = time.monotonic()
+                    try:
+                        result = _run_on_gpu(dict(base['params'], tracker=tracker, _bench_gmc=gmc), gpu)
+                        row = dict(result, gpu=gpu, variant=label)
+                        if not row.get('frames'):
+                            row['error'] = row.get('error') or 'Keine Frames'
+                    except Exception as exc:
+                        row = dict(gpu=gpu, variant=label, error=str(exc))
+                    row['elapsed'] = round(time.monotonic()-start, 2)
+                    rows.append(row)
+            store.kv_set('ki_reports', [report] + (store.kv_get('ki_reports') or [])[:19])
+        finally:
+            with _LOCK:
+                STATE.update(running=False, step='')
+    threading.Thread(target=work, daemon=True).start()
+    return True
