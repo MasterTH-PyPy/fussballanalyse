@@ -113,7 +113,7 @@ def classify(feat):
     if feat["has_ball"] and feat["near_goal"]:
         side = feat["side"]
         if feat["speed"] >= SPEED_REF * 0.6:
-            return f"Schuss-/Torchance ({side}es Tor)"
+            return f"Schuss-/Torchance ({'linkes' if side == 'links' else 'rechtes'} Tor)"
         return f"Ballnähe Tor ({side})"
     if feat["congested"]:
         return f"Druckphase ({feat['busy_side']})"
