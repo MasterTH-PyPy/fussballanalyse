@@ -49,5 +49,5 @@ EXPOSE 8000
 
 # 1 Worker (gemeinsamer Job-/Queue-/GPU-Scheduler-State) + Threads für parallele HTTP-Anfragen.
 # Langer Timeout wegen großer Uploads; Analysen laufen ohnehin in Subprozessen/Threads.
-CMD ["gunicorn", "--chdir", "/app/web", "-w", "1", "-k", "gthread", "--threads", "8", \
+CMD ["gunicorn", "--chdir", "/app/web", "-w", "1", "-k", "gthread", "--threads", "32", \
      "--timeout", "1800", "-b", "0.0.0.0:8000", "app:app"]

@@ -464,6 +464,27 @@ abgebrochener Upload derselben Datei wird beim nächsten Versuch fortgesetzt
 nach einem Tag gelöscht. Hinter Nginx Proxy Manager trotzdem sinnvoll
 (Proxy Host → Advanced): `client_max_body_size 0; proxy_read_timeout 600;`
 
+### Videos über nginx ausliefern (X-Accel-Redirect) — empfohlen
+
+Ohne diese Einstellung laufen Videos durch gunicorn-Threads. Pausiert ein Browser die
+Wiedergabe, bleibt der Thread in `sendall()` hängen, bis der TCP-Timeout greift (im Log:
+`Socket error processing request … Connection timed out`); ein paar pausierte Streams
+blockieren dann den ganzen Server. Mit `MEDIA_ACCEL` prüft die App nur die Berechtigung und
+nginx liefert die Datei selbst (sendfile, Range-Requests, Pausen):
+
+1. In `.env`: `MEDIA_ACCEL=/_media/`
+2. Das Datenverzeichnis **nur lesend** in den Proxy-Container mounten, z. B. in der
+   docker-compose des Nginx Proxy Managers: `- /pfad/zu/fussballanalyse/data:/fa-data:ro`
+3. Proxy Host → Advanced:
+   ```
+   location /_media/ { internal; alias /fa-data/; }
+   client_max_body_size 0; proxy_read_timeout 600;
+   ```
+   `internal` sorgt dafür, dass `/_media/…` von außen nicht direkt aufrufbar ist — nur
+   nach einer Berechtigungsprüfung der App.
+
+Ohne Reverse-Proxy (direkt auf Port 8000) `MEDIA_ACCEL` leer lassen.
+
 ### Datenhaltung (SQLite)
 
 Nutzer, Gruppen, Vereine, Spiele, Analysen-Metadaten, Einstellungen und das

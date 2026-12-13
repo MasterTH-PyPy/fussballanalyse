@@ -6,10 +6,10 @@ import signal
 import statistics
 import time
 
-from flask import abort, jsonify, redirect, render_template, request, send_file, url_for
+from flask import abort, jsonify, redirect, render_template, request, url_for
 from pathlib import Path
 
-from core import (TOTAL_SLOTS, _gpu_cap, app, enqueue, job_label, job_parts, jobs, matches, preset_label, queue_position, sport_cfg)
+from core import (send_video, TOTAL_SLOTS, _gpu_cap, app, enqueue, job_label, job_parts, jobs, matches, preset_label, queue_position, sport_cfg)
 from auth import (_rec_has, audit, can_analyze, can_manage, can_view, cur, has_consent, is_admin, is_manager, load_groups, load_users, require, same_verein, sport_of_match, verein_name)
 from engine import (_collect_results, _match_colors, _merge_post, _run_post, _signal_job, cancel_job, job_log_path, restart_job, save_job_meta)
 from persist import _analysis_files, _save_players, delete_prefix
@@ -131,12 +131,12 @@ def video(jid):
         except OSError:
             same = False
         if same:
-            return send_file(m["preview"], conditional=True)
+            return send_video(m["preview"])
     if not jv.exists():
         if m.get("video") and Path(m["video"]).exists():
-            return send_file(m["video"], conditional=True)
+            return send_video(m["video"])
         abort(404)
-    return send_file(job["video"], conditional=True)
+    return send_video(job["video"])
 
 
 @app.route("/pause/<jid>", methods=["POST"])

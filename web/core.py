@@ -7,7 +7,7 @@ import sys
 import threading
 import uuid
 
-from flask import Flask
+from flask import Flask, Response, send_file
 from pathlib import Path
 
 
@@ -330,3 +330,33 @@ ETA_RE = re.compile(r"ETA\s+(\d+:\d+(?::\d+)?)")
 
 # ── Trainer-Skizzen (Standbild + Zeichnung, wie Highlights gelistet) ─────────
 SKETCH_DIR = DATA / "sketches"
+
+
+# ── Videos ausliefern ─────────────────────────────────────────────────────────
+# Große Videos sollten nicht durch gunicorn-Threads laufen: pausiert ein Browser die
+# Wiedergabe, hängt der Thread in sendall(), bis der TCP-Timeout greift (Minuten) — mit 8
+# Threads steht der Server dann. Mit MEDIA_ACCEL (z. B. "/_media/") antwortet die App nur
+# mit X-Accel-Redirect, und nginx (Proxy Manager) liefert die Datei selbst per sendfile
+# (Range-Requests, Pausen, Abbrüche — alles bei nginx). Ohne MEDIA_ACCEL: Flask send_file.
+MEDIA_ACCEL = os.environ.get("MEDIA_ACCEL", "").strip()
+_MIME = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".mkv": "video/x-matroska",
+         ".avi": "video/x-msvideo"}
+
+
+def send_video(path):
+    p = Path(path)
+    if not p.exists():
+        from flask import abort
+        abort(404)
+    if MEDIA_ACCEL:
+        try:
+            rel = p.resolve().relative_to(DATA.resolve())
+        except ValueError:
+            rel = None
+        if rel is not None:
+            from urllib.parse import quote
+            resp = Response("", mimetype=_MIME.get(p.suffix.lower(), "application/octet-stream"))
+            resp.headers["X-Accel-Redirect"] = MEDIA_ACCEL.rstrip("/") + "/" + quote(str(rel))
+            resp.headers["X-Accel-Buffering"] = "no"
+            return resp
+    return send_file(str(p), conditional=True)

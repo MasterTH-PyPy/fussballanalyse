@@ -10,7 +10,7 @@ from flask import abort, jsonify, redirect, render_template, request, send_file,
 from pathlib import Path
 from werkzeug.utils import secure_filename
 
-from core import (DATA, DEFAULT_SPORT, NUM_GPUS, PRESETS, SLOTS_PER_GPU, SPORTS, TEAMS, TOTAL_SLOTS, app, enqueue, jobs, load_settings, matches, sport_cfg, visible_presets)
+from core import (send_video, DATA, DEFAULT_SPORT, NUM_GPUS, PRESETS, SLOTS_PER_GPU, SPORTS, TEAMS, TOTAL_SLOTS, app, enqueue, jobs, load_settings, matches, sport_cfg, visible_presets)
 from auth import (audit, can_analyze, can_manage, can_view, coaches_in_verein, cur, has_consent, is_admin, is_manager, is_staff_user, load_users, load_vereine, my_groups, pitch_dims, players_in_verein, players_of, require, same_verein, sport_of_match, sport_of_vid, verein_of)
 from engine import _cleanup_clips, save_job_meta
 from persist import delete_match, match_analyses, save_match_meta
@@ -210,7 +210,7 @@ def match_video(mid):
     require(can_view(m))
     audit("video_view", mid, f"{m.get('home')} vs {m.get('away')}", once_per=3600)
     src = preview.playback_source(m, want_orig=bool(request.args.get("orig")) and is_admin())
-    return send_file(src, conditional=True)
+    return send_video(src)
 
 
 @app.route("/match/<mid>/preview_status")

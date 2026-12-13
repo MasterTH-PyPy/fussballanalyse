@@ -481,6 +481,13 @@ r = c.get(f"/match/{mid}")
 check(b"Wiedergabe:" in r.data and b'id="pvorig"' in r.data, "Spielseite zeigt Fassung + Admin-Umschalter")
 r = c.get(f"/match/{mid}/preview_status")
 check(r.json["status"] == "done", "Status-API")
+A.core.MEDIA_ACCEL = "/_media/"
+r = c.get(f"/match/{mid}/video")
+check(r.status_code == 200 and r.headers["X-Accel-Redirect"] == "/_media/" + Path(m["preview"]).name
+      and r.headers["Content-Type"].startswith("video/mp4") and not r.data, "X-Accel-Redirect statt Datei (nginx liefert)")
+r = c.get(f"/video/{jid}")
+check(r.headers.get("X-Accel-Redirect", "").endswith("_preview.mp4"), "X-Accel auch für Analyse-Player")
+A.core.MEDIA_ACCEL = ""
 login("trainer1")
 r = c.get(f"/match/{mid}/video?orig=1")
 check(int(r.headers["Content-Length"]) == _pv_size, "Trainer bekommt trotz orig=1 die Fassung")
