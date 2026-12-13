@@ -59,7 +59,7 @@ vid = next(iter(A.load_vereine()))
 users = A.load_users()
 users["admin"]["verein"] = vid
 A.save_users(users)
-for u, roles in (("trainer1", ["trainer"]), ("spieler1", ["spieler"]), ("spieler2", ["spieler"]), ("gast", ["spieler"])):
+for u, roles in (("trainer1", ["trainer", "analyst"]), ("trainer3", ["trainer"]), ("spieler1", ["spieler"]), ("spieler2", ["spieler"]), ("gast", ["spieler"])):
     r = c.post("/admin/add", data={"username": u, "password": "geheim123", "roles": roles, "verein": vid,
                                    "email": f"{u}@example.org"})
     check(r.status_code == 302, f"add {u}")
@@ -578,6 +578,85 @@ r = c.get(f"/match/{mid}/video?orig=1")
 check(int(r.headers["Content-Length"]) == _pv_size, "Trainer bekommt trotz orig=1 die Fassung")
 r = c.get(f"/match/{mid}")
 check(b'id="pvorig"' not in r.data, "Trainer ohne Umschalter")
+
+# ── Eindeutige Mannschaftsnamen + Jugendwechsel (Benutzernamen mitziehen / Spieler löschen) ──
+login("trainer1")
+r = c.post("/group/new", data={"name": "d-jugend"})
+check(r.status_code == 302 and "err=" in r.headers["Location"] and len(A.load_groups()) == 1, "gleicher Mannschaftsname im Verein abgelehnt")
+r = c.get("/team?err=x")
+check(b'class="err"' in r.data, "Fehler wird angezeigt")
+c.post("/group/new", data={"name": "E-Jugend"})
+_gid_e = [k for k, v in A.load_groups().items() if v["name"] == "E-Jugend"][0]
+r = c.post("/group/rename", data={"gid": gid, "new": "e-jugend", "players": "keep"})
+check("err=" in r.headers["Location"] and A.load_groups()[gid]["name"] == "D-Jugend", "Umbenennen auf belegten Namen abgelehnt")
+c.post("/group/delete", data={"gid": _gid_e})
+r = c.get(f"/group/{gid}/rename_preview")
+check(r.status_code == 200 and r.json["n"] == 4 and "max-d-jugend" in r.json["names"] and r.json["total"] == len(A.load_groups()[gid]["players"]),
+      f"Vorschau: betroffene Spieler-Konten ({r.json})")
+# max-d-jugend hat Spuren: Szene, Freigabe, Zuordnung, Protokoll
+login("admin")
+c.post("/admin/consent", data={"username": "max-d-jugend", "status": "erteilt", "ajax": "1"})
+_mm = A.matches[mid]; _mm.setdefault("shared", []).append("max-d-jugend"); _mm.setdefault("user_highlights", {})["max-d-jugend"] = [{"t": 1, "type": "tor"}]
+A.save_match_meta(_mm)
+_jj = A.jobs[jid]; _jj.setdefault("players", {})["777"] = {"user": "max-d-jugend", "by": "trainer1", "ts": 1}; A.save_job_meta(_jj)
+login("trainer1")
+r = c.post("/group/rename", data={"gid": gid, "new": "C-Jugend", "players": "rename"})
+check(r.status_code == 200 and b"max-d-jugend" in r.data and b"max-c-jugend" in r.data, "Jugendwechsel: Liste alt -> neu")
+_users = A.load_users(); _grp = A.load_groups()[gid]
+check(_grp["name"] == "C-Jugend" and "max-c-jugend" in _users and "max-d-jugend" not in _users and "max2-c-jugend" in _users
+      and "leon-c-jugend" in _users and "oezguer-c-jugend" in _users, "Benutzernamen angepasst")
+check("max-c-jugend" in _grp["players"] and "max-d-jugend" not in _grp["players"] and "spieler1" in _grp["players"], "Gruppe aktualisiert, andere bleiben")
+check(_users["max-c-jugend"].get("consent", {}).get("status") == "erteilt", "Einwilligung zieht mit")
+check("max-c-jugend" in A.matches[mid]["shared"] and "max-c-jugend" in A.matches[mid]["user_highlights"]
+      and A.jobs[jid]["players"]["777"]["user"] == "max-c-jugend", "Freigabe, Szenen, Zuordnung umgezogen")
+check(A.read_audit(user="max-c-jugend") is not None, "Protokoll umgezogen")
+c.get("/logout")
+r = c.post("/login", data={"username": "leon-c-jugend", "password": "rasen-tor-42"})
+check(r.status_code == 302 and "login" not in r.headers["Location"], "Passwort nach Umzug unverändert")
+login("trainer1")
+r = c.post("/group/rename", data={"gid": gid, "new": "B-Jugend", "players": "delete"})
+_users = A.load_users(); _grp = A.load_groups()[gid]
+check(r.status_code == 200 and _grp["name"] == "B-Jugend" and "max-c-jugend" not in _users and "leon-c-jugend" not in _users
+      and "spieler1" in _users and "spieler1" in _grp["players"] and "max-c-jugend" not in A.matches[mid]["shared"], "Jugendwechsel: Spieler gelöscht, andere bleiben")
+r = c.post("/group/rename", data={"gid": gid, "new": "D-Jugend", "players": "keep"})
+check(r.status_code == 302 and A.load_groups()[gid]["name"] == "D-Jugend", "zurück umbenannt")
+r = c.post("/team/player/batch", data={"gid": gid, "lines": "Max"})
+check("max-d-jugend" in A.load_users(), "Name nach Löschung wieder frei")
+login("admin")
+r = c.get("/admin")
+check(b'id="ugroup"' in r.data and b'<option value="D-Jugend">' in r.data and b'id="uconsent"' in r.data and b'id="uverein"' in r.data, "Admin-Filter: Mannschaft, Einwilligung, Verein")
+login("trainer1")
+
+# ── Rolle Analyst: Trainer ohne Analyst darf nichts starten/kalibrieren ──
+login("admin")
+_mm = A.matches[mid]; _mm["shared"] = sorted(set(_mm.get("shared") or []) | {"trainer3"}); A.save_match_meta(_mm)
+A.jobs[jid]["shared"] = _mm["shared"]; A.save_job_meta(A.jobs[jid])
+login("trainer3")
+r = c.get(f"/match/{mid}")
+check(r.status_code == 200 and b"Analysen startet der Analyst" in r.data and b"/match/" + mid.encode() + b"/analyze" not in r.data
+      and b"Feld kalibrieren" not in r.data and b"Teamfarben bestimmen" not in r.data, "Trainer ohne Analyst: keine Analyse-/Kalibrier-Knöpfe")
+r = c.post(f"/match/{mid}/analyze", data={"quality": "schnell"})
+check(r.status_code == 403, "Trainer ohne Analyst: Analyse starten verboten")
+r = c.get(f"/match/{mid}/calibration")
+check(r.status_code == 403, "Trainer ohne Analyst: Kalibrierung verboten")
+r = c.post(f"/match/{mid}/teamcolors", data={})
+check(r.status_code == 403, "Trainer ohne Analyst: Teamfarben verboten")
+r = c.post(f"/job/{jid_bad}/restart")
+check(r.status_code == 403, "Trainer ohne Analyst: Neustart verboten")
+r = c.get(f"/job/{jid}")
+check(r.status_code == 200 and b'<button id="restart"' not in r.data, "Analyse-Seite ohne Neustart-Knopf")
+r = c.post(f"/match/{mid}/hl/add", data={"t": "5", "type": "Chance"})
+check(r.status_code in (200, 302), "Trainer ohne Analyst darf Szenen markieren")
+login("admin")
+r = c.post("/admin/role", data={"username": "trainer3", "roles": ["trainer", "analyst"]})
+login("trainer3")
+r = c.get(f"/match/{mid}")
+check(b"/match/" + mid.encode() + b"/analyze" in r.data and b"Feld kalibrieren" in r.data, "mit Analyst-Rolle wieder alles da")
+login("admin")
+c.post("/admin/role", data={"username": "trainer3", "roles": ["trainer"]})
+r = c.get("/admin")
+check(b'data-role="analyst"' in r.data and b"Analysen starten/neu starten" in r.data, "Admin: Analyst-Reiter und Rollenhinweise")
+login("trainer1")
 
 # ── Download-Link mit Passwort (trainer1 darf: Spiel ist ihm freigegeben) ──
 r = c.post(f"/match/{mid}/dl/create", data={"password": "kurz", "days": "7", "kind": "preview"})

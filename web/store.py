@@ -166,6 +166,12 @@ def audit_prune(cut_ts):
         return c.execute("DELETE FROM audit WHERE ts < ?", (cut_ts,)).rowcount
 
 
+def audit_rename(old, new):
+    with transaction() as c:
+        c.execute("UPDATE audit SET user=? WHERE user=?", (new, old))
+        c.execute("UPDATE audit SET target=? WHERE target=?", (new, old))
+
+
 def audit_anonymize(user, placeholder="[gelöscht]"):
     with transaction() as c:
         c.execute("UPDATE audit SET user=? WHERE user=?", (placeholder, user))

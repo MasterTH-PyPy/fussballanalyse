@@ -343,14 +343,30 @@ einer GPU), Live-Vorschau der erkannten Highlights während der Analyse,
 Fortschritt mit FPS+ETA je Thread, Pause/Fortsetzen, Tracking-Overlay (default
 aus) und anklickbare Highlight-/Marker-Zeitpunkte im Ergebnisvideo.
 
-**Login & Rollen:** Beim ersten Start wird das Admin-Konto angelegt. Rollen:
-`admin` (alles, alle Vereine), `manager` (verwaltet die Nutzer des eigenen Vereins über die
-Admin-Seite: Trainer und Spieler anlegen, Rollen, Passwörter, Einwilligung, löschen — keine
-Admins), `trainer`/`analyst` (analysieren, eigene + freigegebene Spiele; verwalten ihre
-Mannschaften auf der Team-Seite: Spieler-Konten anlegen — einzeln oder als Liste, ein Vorname
-je Zeile, Benutzername wird `vorname-mannschaft`, Passwörter werden erzeugt und einmalig als
-Liste zum Weitergeben angezeigt —, Passwort neu setzen, aus der Mannschaft nehmen — nur
-Spieler-Konten), `spieler`/`viewer` (nur freigegebene ansehen).
+**Login & Rollen:** Beim ersten Start wird das Admin-Konto angelegt. Rollen (mehrere je Konto
+möglich):
+- `admin` — alles, alle Vereine.
+- `manager` — verwaltet die Nutzer des eigenen Vereins über die Admin-Seite (Trainer, Analysten
+  und Spieler anlegen, Rollen, Passwörter, Einwilligung, löschen — keine Admins) und darf im
+  Verein alles, was Analysten dürfen.
+- `analyst` — **Analysen starten / neu starten, Feld kalibrieren, Teamfarben, Neuberechnung**
+  für Spiele, auf die er Zugriff hat. Das ist die GPU-Zeit; sie vergibt nicht jeder Trainer.
+- `trainer` — Spiele anlegen, Video hochladen, Szenen markieren, Freigaben, Download-Links,
+  Mannschaft verwalten: Spieler-Konten anlegen (einzeln oder als Liste, ein Vorname je Zeile;
+  Benutzername wird `vorname-mannschaft`, Passwörter werden erzeugt und einmalig als Liste
+  angezeigt), Passwort neu setzen, aus der Mannschaft nehmen — nur Spieler-Konten. Ohne
+  `analyst` dazu kann ein Trainer keine Analyse starten.
+- `spieler`/`viewer` — nur freigegebene Spiele ansehen.
+
+Beim Update auf diese Version bekommen bestehende Trainer die Rolle `analyst` automatisch dazu
+(damit sich nichts ändert); der Admin nimmt sie denen weg, die nur Trainer sein sollen.
+
+**Mannschaften:** Namen sind je Verein eindeutig, weil sie in den Benutzernamen der Spieler
+stecken. Beim Umbenennen (Jugendwechsel D-Jugend → C-Jugend) fragt die Team-Seite, was mit den
+Spieler-Konten `vorname-d-jugend` passieren soll: Benutzernamen mitziehen (→ `vorname-c-jugend`,
+Passwörter bleiben, Freigaben/Szenen/Zuordnungen/Protokoll ziehen mit), Spieler löschen
+(Löschkonzept) oder Namen lassen. Die Admin-Nutzerliste filtert nach Name, Rolle, Mannschaft,
+Einwilligung und Verein; auf der Team-Seite gibt es Suchfelder in großen Mannschaften.
 Spiele haben einen Besitzer und lassen sich für Trainer, Spieler und Mannschaften freigeben.
 
 **Parallelität / Spieltag:** Analysen laufen serverseitig (Browser kann zu) über

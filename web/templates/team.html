@@ -28,6 +28,7 @@
 
 <div class="wrap" style="max-width:720px">
   <h1>Mannschaften &amp; Gruppen</h1>
+  {% if err %}<div class="err" style="margin:.4rem 0 .8rem">{{ err }}</div>{% endif %}
   <p class="hint">Eine Gruppe ist eine Mannschaft/Jugend. Spieler <b>und</b> Trainer sind Mitglieder der Gruppe.
     Über die Gruppe werden Spiele freigegeben.</p>
 
@@ -49,16 +50,17 @@
   <details class="sec gvrow" id="g-{{ g.gid }}" data-name="{{ g.name|lower }} {{ g.verein_name|lower }}" data-gid="{{ g.gid }}">
     <summary>{{ g.name }} <span class="hint">· {{ g.verein_name }} · <span class="cnt-p">{{ g.players|length }}</span> Spieler · <span class="cnt-t">{{ g.trainers|length }}</span> Trainer</span></summary>
     {% if g.can_manage %}
-    <form method="post" action="/group/rename" class="row" style="gap:.4rem;margin:.4rem 0">
+    <form method="post" action="/group/rename" class="row rnform" style="gap:.4rem;margin:.4rem 0" data-gid="{{ g.gid }}" data-old="{{ g.name }}">
       <input type="hidden" name="gid" value="{{ g.gid }}">
+      <input type="hidden" name="players" value="keep">
       <input name="new" value="{{ g.name }}" style="flex:1" aria-label="Gruppenname"><button type="submit">umbenennen</button>
     </form>
     {% endif %}
     <div class="grp" data-gid="{{ g.gid }}">
-      <strong>Spieler</strong>
+      <strong>Spieler</strong> {% if g.players | length > 15 %}<input class="memfilter" data-kind="players" placeholder="suchen…" autocomplete="off" style="width:10rem;padding:.2rem .5rem;font-size:.85rem;margin-left:.5rem">{% endif %}
       <ul class="mem" data-kind="players"></ul>
       {% if g.can_manage %}
-      <div class="row" style="gap:.4rem"><select class="addsel" data-kind="players"></select>
+      <div class="row" style="gap:.4rem"><input class="addsel" data-kind="players" list="dl-players-{{ g.gid }}" placeholder="Spieler des Vereins suchen…" autocomplete="off" style="width:16rem"><datalist id="dl-players-{{ g.gid }}"></datalist>
         <button type="button" class="addbtn" data-kind="players">+ hinzufügen</button></div>
       <form method="post" action="/team/player/new" class="row" style="gap:.4rem;margin-top:.4rem;flex-wrap:wrap;align-items:flex-end">
         <input type="hidden" name="gid" value="{{ g.gid }}">
@@ -82,7 +84,7 @@
       <strong style="display:block;margin-top:.7rem">Trainer</strong>
       <ul class="mem" data-kind="trainers"></ul>
       {% if g.can_manage %}
-      <div class="row" style="gap:.4rem"><select class="addsel" data-kind="trainers"></select>
+      <div class="row" style="gap:.4rem"><input class="addsel" data-kind="trainers" list="dl-trainers-{{ g.gid }}" placeholder="Trainer suchen…" autocomplete="off" style="width:16rem"><datalist id="dl-trainers-{{ g.gid }}"></datalist>
         <button type="button" class="addbtn" data-kind="trainers">+ hinzufügen</button></div>
       {% endif %}
     </div>
@@ -116,10 +118,11 @@
         '<li>'+esc(n)+(d.manage&&kind==="players"&&(d.pw||[]).includes(n)?' <span class="x" data-pw="'+encodeURIComponent(n)+'" title="Passwort neu setzen" style="font-size:.8rem">🔑</span>':'')
           +(d.manage?' <span class="x" data-rm="'+encodeURIComponent(n)+'" data-kind="'+kind+'" title="aus der Mannschaft nehmen">×</span>':'')+'</li>'
       ).join("") : '<li class="hint" style="border:none;background:none;padding:0">—</li>';
-      const sel=box.querySelector('select.addsel[data-kind="'+kind+'"]');
-      if(sel){ const pool=(kind==="players"?d.vplayers:d.vtrainers).filter(n=>!list.includes(n));
-        sel.innerHTML = pool.length ? pool.map(n=>'<option value="'+encodeURIComponent(n)+'">'+esc(n)+'</option>').join("")
-          : '<option value="">(niemand verfügbar)</option>'; }
+      const dl=box.querySelector('datalist[id^="dl-'+kind+'-"]');
+      if(dl){ const pool=(kind==="players"?d.vplayers:d.vtrainers).filter(n=>!list.includes(n));
+        dl.innerHTML = pool.map(n=>'<option value="'+esc(n)+'">').join(""); }
+      const mf=box.querySelector('input.memfilter[data-kind="'+kind+'"]');
+      if(mf){ const q=(mf.value||"").toLowerCase(); ul.querySelectorAll("li").forEach(li=>{ li.style.display=(!q||li.textContent.toLowerCase().includes(q))?"":"none"; }); }
     });
     const det=document.querySelector('details[data-gid="'+gid+'"]');
     if(det){ const p=det.querySelector(".cnt-p"), t=det.querySelector(".cnt-t");
@@ -146,9 +149,33 @@
         if(p===null) return; const fd=new FormData(); fd.append("gid",gid); fd.append("who",who); fd.append("password",p);
         fetch("/team/player/password",{method:"POST",body:fd}).then(async r=>{ const j=await r.json().catch(()=>({})); alert(r.ok?"Passwort gesetzt.":(j.error||"Fehler")); }); return; }
       const add=e.target.closest(".addbtn");
-      if(add){ const sel=det.querySelector('select.addsel[data-kind="'+add.dataset.kind+'"]');
-        const who=sel && sel.value ? decodeURIComponent(sel.value) : ""; if(who) member(gid, who, add.dataset.kind, "add"); }
+      if(add){ const sel=det.querySelector('input.addsel[data-kind="'+add.dataset.kind+'"]');
+        const who=sel ? sel.value.trim() : ""; if(who){ member(gid, who, add.dataset.kind, "add"); sel.value=""; } }
     });
+    det.querySelectorAll("input.memfilter").forEach(mf=>mf.addEventListener("input",()=>renderGroup(gid)));
+    det.querySelectorAll("input.addsel").forEach(inp=>inp.addEventListener("keydown",(e)=>{ if(e.key==="Enter"){ e.preventDefault();
+      const who=inp.value.trim(); if(who){ member(gid, who, inp.dataset.kind, "add"); inp.value=""; } } }));
+  });
+
+  // Umbenennen = Jugendwechsel? Vorher fragen, was mit den Spieler-Konten passiert.
+  document.querySelectorAll("form.rnform").forEach(f=>{
+    f.addEventListener("submit", async (e)=>{
+      const nu=f.querySelector('input[name="new"]').value.trim(); const old=f.dataset.old;
+      if(!nu || nu.toLowerCase()===old.toLowerCase() || f.dataset.ok==="1") return;
+      e.preventDefault();
+      let info={n:0,total:0};
+      try{ info=await (await fetch("/group/"+f.dataset.gid+"/rename_preview")).json(); }catch(err){}
+      let mode="keep";
+      if(info.n>0){
+        const msg="„"+old+"“ wird zu „"+nu+"“.\n"+info.n+" von "+info.total+" Spieler-Konten heißen nach dem Muster vorname-"+old.toLowerCase().replace(/[^a-z0-9äöü]+/g,"-")+".\n\n"
+          +"Was soll damit passieren?\n  1 = Benutzernamen anpassen (vorname-"+nu.toLowerCase().replace(/[^a-z0-9äöü]+/g,"-")+"), Passwörter bleiben\n  2 = Spieler löschen (Konten entfernen, z. B. Jahrgang verlässt den Verein)\n  3 = Namen so lassen";
+        const a=prompt(msg,"1"); if(a===null) return;
+        mode = a.trim()==="1"?"rename":(a.trim()==="2"?"delete":"keep");
+        if(mode==="delete" && !confirm(info.n+" Spieler-Konten wirklich löschen? Das lässt sich nicht rückgängig machen.")) return;
+      }
+      f.querySelector('input[name="players"]').value=mode; f.dataset.ok="1"; f.submit();
+    });
+  });
   });
 
   // Filter

@@ -8,7 +8,7 @@ from core import app, matches
 from werkzeug.security import generate_password_hash
 
 from auth import (_slug, audit, can_analyze, coaches_in_verein, cur, edit_users, group_can_manage, has_role, is_admin, load_groups,
-                  load_vereine, my_groups, players_in_verein, require, save_groups, trainer_can_manage_player, verein_of)
+                  load_users, load_vereine, my_groups, players_in_verein, require, save_groups, trainer_can_manage_player, verein_of)
 from core import MIN_PW
 from persist import match_analyses, save_match_meta
 
@@ -37,8 +37,15 @@ def team():
     else:
         vv = verein_of(cur())
         create_vereine = [{"vid": vv, "name": vlabel(vv)}] if vv else []
-    return render_template("team.html", me=cur(), admin=is_admin(), min_pw=MIN_PW,
+    return render_template("team.html", me=cur(), admin=is_admin(), min_pw=MIN_PW, err=request.args.get("err"),
                            groups=groups, create_vereine=create_vereine)
+
+
+def _name_taken(g, vid, name, except_gid=None):
+    """Mannschaftsnamen sind je Verein eindeutig (ohne Groß/Klein) — sie stecken in den
+    Benutzernamen der Spieler (vorname-mannschaft)."""
+    n = _slug(name)
+    return any(k != except_gid and grp.get("verein") == vid and _slug(grp.get("name")) == n for k, grp in g.items())
 
 
 @app.route("/group/new", methods=["POST"])
@@ -48,6 +55,8 @@ def group_new():
     vid = request.form.get("verein", "") if is_admin() else verein_of(cur())
     if name and vid in load_vereine():
         g = load_groups()
+        if _name_taken(g, vid, name):
+            return redirect(url_for("team", err=f"Es gibt im Verein schon eine Mannschaft „{name}“."))
         # Trainer, der anlegt, ist automatisch Trainer-Mitglied
         trs = [cur()] if (has_role(cur(), "trainer") or has_role(cur(), "analyst")) else []
         g[uuid.uuid4().hex[:12]] = {"verein": vid, "name": name, "players": [], "trainers": trs}
@@ -55,15 +64,74 @@ def group_new():
     return redirect(url_for("team"))
 
 
+def pattern_players(grp, users):
+    """Spieler der Mannschaft, deren Benutzername nach dem Muster vorname-mannschaft gebildet ist
+    (nur reine Spieler-Konten) -> [(name, vorname-teil)]."""
+    suf = "-" + _slug(grp.get("name") or "")
+    out = []
+    for p in grp.get("players") or []:
+        rec = users.get(p) or {}
+        if p.endswith(suf) and len(p) > len(suf) and not (set(rec.get("roles") or [rec.get("role", "")]) - {"spieler", "viewer"}):
+            out.append((p, p[:-len(suf)]))
+    return out
+
+
 @app.route("/group/rename", methods=["POST"])
 def group_rename():
+    """Umbenennen — beim Jugendwechsel (D-Jugend -> C-Jugend) entscheidet der Trainer, was mit
+    den Spieler-Konten passiert: Benutzernamen mitziehen (max-d-jugend -> max-c-jugend),
+    Spieler löschen (Konten weg, Löschkonzept) oder Namen lassen."""
     require(can_analyze())
     gid, new = request.form.get("gid", ""), request.form.get("new", "").strip()[:80]
+    mode = request.form.get("players", "keep")
     g = load_groups()
-    if gid in g and group_can_manage(g[gid]) and new:
-        g[gid]["name"] = new
-        save_groups(g)
-    return redirect(url_for("team"))
+    grp = g.get(gid)
+    if not grp or not group_can_manage(grp) or not new:
+        return redirect(url_for("team"))
+    if _name_taken(g, grp.get("verein"), new, except_gid=gid):
+        return redirect(url_for("team", err=f"Es gibt im Verein schon eine Mannschaft „{new}“."))
+    old = grp.get("name") or ""
+    from views_admin import delete_user, rename_user
+    users = load_users()
+    affected = pattern_players(grp, users) if _slug(old) != _slug(new) else []
+    changes = []
+    if mode == "delete":
+        for p, _ in affected:
+            if delete_user(p):
+                changes.append((p, None))
+                audit("user_delete", p, f"Jugendwechsel {old} -> {new}")
+        g = load_groups()               # Gruppen wurden durch delete_user verändert
+        grp = g[gid]
+    elif mode == "rename":
+        newsuf = "-" + _slug(new)
+        for p, vor in affected:
+            target, n = vor + newsuf, 1
+            while target in users and target != p:
+                n += 1
+                target = f"{vor}{n}{newsuf}"
+            if rename_user(p, target):
+                users = load_users()
+                changes.append((p, target))
+        audit("user_rename", f"{len(changes)} Spieler", f"Jugendwechsel {old} -> {new}")
+        g = load_groups()
+        grp = g[gid]
+    grp["name"] = new
+    save_groups(g)
+    audit("group_rename", gid, f"{old} -> {new}")
+    if changes:
+        return render_template("team_rename.html", grp=grp, gid=gid, old=old, new=new, mode=mode, changes=changes)
+    return redirect(url_for("team") + f"#g-{gid}")
+
+
+@app.route("/group/<gid>/rename_preview")
+def group_rename_preview(gid):
+    """Für den Dialog: wie viele Spieler-Konten wären vom Jugendwechsel betroffen?"""
+    require(can_analyze())
+    grp = load_groups().get(gid)
+    if not grp or not group_can_manage(grp):
+        abort(403)
+    aff = pattern_players(grp, load_users())
+    return jsonify(n=len(aff), total=len(grp.get("players") or []), names=[p for p, _ in aff][:200])
 
 
 @app.route("/group/delete", methods=["POST"])

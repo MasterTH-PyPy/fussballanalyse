@@ -10,7 +10,7 @@ from flask import abort, jsonify, redirect, render_template, request, url_for
 from pathlib import Path
 
 from core import (send_video, TOTAL_SLOTS, _gpu_cap, app, enqueue, job_label, job_parts, jobs, matches, preset_label, queue_position, sport_cfg)
-from auth import (_rec_has, audit, can_analyze, can_manage, can_view, cur, has_consent, is_admin, is_manager, load_groups, load_users, require, same_verein, sport_of_match, verein_name)
+from auth import (can_run_analysis, _rec_has, audit, can_analyze, can_manage, can_view, cur, has_consent, is_admin, is_manager, load_groups, load_users, require, same_verein, sport_of_match, verein_name)
 from engine import (_collect_results, _match_colors, _merge_post, _run_post, _signal_job, cancel_job, job_log_path, restart_job, save_job_meta)
 from persist import _analysis_files, _save_players, delete_prefix
 from views_match import goal_team, job_quality
@@ -37,11 +37,11 @@ def job_page(jid):
         abort(404)
     require(can_open_job(job))
     mm = matches.get(job.get("match_id"))
-    can_rc = is_admin() or cur() == job.get("owner") or cur() == job.get("started_by")
+    can_rc = _can_rerun(job)
     audit("analyse_view", jid, f"{mm.get('home', '?')} vs {mm.get('away', '?')}" if mm else "", once_per=3600)
     assign_groups = assignable_groups(mm) if (mm and can_manage(mm)) else []
     assignable = [u for grp in assign_groups for u in grp["players"]]
-    return render_template("job.html", job=job, match=mm,
+    return render_template("job.html", job=job, match=mm, can_rerun=_can_rerun(job),
                            hl_types=sport_cfg(sport_of_match(mm))["hl"], can_recompute=can_rc,
                            can_manage=(can_manage(mm) if mm else False), assignable=assignable,
                            assign_groups=assign_groups,
@@ -190,7 +190,7 @@ def job_recompute(jid):
     job = jobs.get(jid)
     if not job:
         abort(404)
-    require(is_admin() or cur() == job.get("owner") or cur() == job.get("started_by"))
+    require(_can_rerun(job))
     if not _analysis_files(job)[1]:
         return jsonify(error="Keine Tracking-Daten mehr vorhanden — bitte neu analysieren."), 400
     try:
@@ -509,6 +509,12 @@ def _can_control(job):
         or (is_manager() and same_verein(matches.get(job.get("match_id")) or {}))
 
 
+def _can_rerun(job):
+    """Neu starten / neu berechnen = GPU-Zeit: nur mit Analyse-Recht am Spiel."""
+    mm = matches.get(job.get("match_id")) or {}
+    return _can_control(job) and can_run_analysis(mm)
+
+
 @app.route("/job/<jid>/cancel", methods=["POST"])
 def job_cancel(jid):
     job = jobs.get(jid)
@@ -525,7 +531,7 @@ def job_restart(jid):
     job = jobs.get(jid)
     if not job:
         abort(404)
-    require(_can_control(job))
+    require(_can_rerun(job))
     if job.get("status") not in ("interrupted", "error", "cancelled"):
         return jsonify(error="Nur unterbrochene, fehlgeschlagene oder abgebrochene Analysen."), 400
     if not Path(job["video"]).exists():

@@ -253,9 +253,10 @@ def trainers_of(player, users=None):
     return sorted(out)
 
 
-def groups_of_player(player):
-    """Gruppennamen, in denen der Spieler ist (für die Admin-Anzeige)."""
-    return sorted(grp.get("name", "") for grp in load_groups().values()
+def groups_of_player(player, groups=None):
+    """Gruppennamen, in denen der Spieler ist (für die Admin-Anzeige). groups übergeben, wenn
+    es für viele Spieler aufgerufen wird (sonst je Aufruf eine DB-Abfrage)."""
+    return sorted(grp.get("name", "") for grp in (groups if groups is not None else load_groups()).values()
                   if player in (grp.get("players") or []))
 
 
@@ -358,6 +359,13 @@ def can_view(obj):
             or cur() == obj.get("owner")
             or (cur() in (obj.get("shared") or []) and player_allowed(cur()))
             or _in_shared_group(obj, cur()))
+
+
+def can_run_analysis(m):
+    """Analysen starten/neu starten, Feld kalibrieren, Teamfarben, Neuberechnung: Admin, Manager
+    im Verein oder ein Analyst mit Zugriff auf das Spiel. Ein Trainer ohne Analyst-Rolle darf
+    das nicht, auch nicht als Besitzer — die GPU-Zeit vergibt der Analyst/Manager."""
+    return can_manage(m) and (is_admin() or (is_manager() and same_verein(m)) or has_role(cur(), "analyst"))
 
 
 def can_manage(m):
@@ -486,7 +494,7 @@ def can_edit_verein(vid):
 
 def assignable_roles():
     """Rollen, die der aktuelle Akteur vergeben darf (Manager kein Admin)."""
-    return ROLES if is_admin() else ("manager", "trainer", "spieler")
+    return ROLES if is_admin() else ("manager", "analyst", "trainer", "spieler")
 
 
 def manageable_users():

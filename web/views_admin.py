@@ -14,13 +14,14 @@ from pathlib import Path
 from werkzeug.security import generate_password_hash
 from werkzeug.utils import secure_filename
 
-from core import (DATA, DEFAULT_SPORT, MIN_PW, NUM_GPUS, PRESETS, PRESET_KEYS, PRESET_LABELS, ROLES, SKETCH_DIR, SLOTS_PER_GPU, SPORTS, TOTAL_SLOTS, TRACKERS, YOLO_MODELS, app, base_domain, base_domains, job_label, jobs, load_settings, matches, queue_position, save_presets, save_settings, sport_cfg, visible_presets)
+from core import (DATA, DEFAULT_SPORT, MIN_PW, NUM_GPUS, PRESETS, PRESET_KEYS, PRESET_LABELS, ROLE_HINTS, ROLES, SKETCH_DIR, SLOTS_PER_GPU, SPORTS, TOTAL_SLOTS, TRACKERS, YOLO_MODELS, app, base_domain, base_domains, job_label, jobs, load_settings, matches, queue_position, save_presets, save_settings, sport_cfg, visible_presets)
 from auth import (ACTIVITY, CONSENT_STATES, LOGO_DIR, LOGO_EXT, _hexval, _rec_has, _rec_roles, _slug, active_vid, anonymize_audit, assignable_roles, audit, can_analyze, can_edit_verein, can_manage_user, consent_of, cur, groups_of_player, is_admin, load_groups, load_users, load_vereine, manageable_users, read_audit, require, role_of, save_groups, save_users, save_vereine, trainers, trainers_in_verein, verein_domains, verein_name, verein_of, verein_subdomain)
 from engine import _cleanup_clips, send_mail
-from persist import _analysis_files, _save_players, match_analyses, save_match_meta
+from persist import _analysis_files, _save_players, match_analyses, save_job_meta, save_match_meta
 from views_auth import DEFAULT_PRIVACY
 import selftest                       # noqa: E402
 import preview                        # noqa: E402
+import store                          # noqa: E402
 import measure as measure_mod   # noqa: E402  (Projektroot, sys.path in core)
 import teams as teams_mod   # noqa: E402  (Projektroot, sys.path in core)
 
@@ -33,7 +34,9 @@ def admin():
     mu = manageable_users()
     user_roles = {u: _rec_roles(r) for u, r in mu.items()}
     role_counts = {r: sum(1 for rl in user_roles.values() if r in rl) for r in ROLES}
-    player_groups = {u: groups_of_player(u) for u, r in mu.items() if _rec_has(r, "spieler")}
+    _groups = load_groups()
+    player_groups = {u: groups_of_player(u, _groups) for u, r in mu.items() if _rec_has(r, "spieler")}
+    all_group_names = sorted({n for lst in player_groups.values() for n in lst}, key=str.lower)
     consent = {u: consent_of(u, mu) for u, r in mu.items() if _rec_has(r, "spieler")}
     st = load_settings()
     allu = load_users()
@@ -47,7 +50,7 @@ def admin():
                            selftest_state=selftest.STATE, selftest_jobs=[(j["id"], f"{(matches.get(j.get('match_id')) or {}).get('home', '?')} vs "
                                                                           f"{(matches.get(j.get('match_id')) or {}).get('away', '?')} — {job_label(j)}")
                                                                          for j in done_jobs],
-                           roles=assignable_roles(), trainers=trs, player_groups=player_groups,
+                           roles=assignable_roles(), role_hints=ROLE_HINTS, trainers=trs, player_groups=player_groups, all_group_names=all_group_names,
                            user_roles=user_roles, role_counts=role_counts, consent=consent,
                            consent_states=CONSENT_STATES,
                            vereine=(allv if is_admin() else {}),
@@ -806,23 +809,94 @@ def admin_delete():
     u = request.form.get("username", "")
     if not can_manage_user(u):
         abort(403)
-    users = load_users()
-    if u in users and len(users) > 1:
-        users.pop(u)
-        # Reste aufräumen, damit der Nutzer nirgends als „Geist" hängen bleibt:
-        for rec in users.values():
-            tr = rec.get("trainers")
-            if isinstance(tr, list) and u in tr:
-                rec["trainers"] = [t for t in tr if t != u]
-            elif rec.get("trainer") == u:
-                rec["trainer"] = ""
-        save_users(users)
-        purge_user_data(u)
+    if delete_user(u):
         audit("user_delete", u)
         if u == cur():
             session.pop("user", None)
             return redirect(url_for("login"))
     return redirect(url_for("admin"))
+
+
+def delete_user(u):
+    """Konto löschen inkl. Löschkonzept (Gruppen, Freigaben, Marker, Skizzen, Zuordnungen)."""
+    users = load_users()
+    if u not in users or len(users) <= 1:
+        return False
+    users.pop(u)
+    # Reste aufräumen, damit der Nutzer nirgends als „Geist" hängen bleibt:
+    for rec in users.values():
+        tr = rec.get("trainers")
+        if isinstance(tr, list) and u in tr:
+            rec["trainers"] = [t for t in tr if t != u]
+        elif rec.get("trainer") == u:
+            rec["trainer"] = ""
+    save_users(users)
+    purge_user_data(u)
+    return True
+
+
+def rename_user(old, new):
+    """Benutzername überall umziehen: Konto, Gruppen, Trainer-Listen, Spiele (Besitzer,
+    Freigaben, Szenen, Skizzen), Analysen (gestartet von, Spieler-Zuordnungen, Ablehnungen),
+    Download-Links, Protokoll. Passwort und alles Weitere bleiben."""
+    users = load_users()
+    if old not in users or new in users or not new:
+        return False
+    users[new] = users.pop(old)
+    for rec in users.values():
+        tr = rec.get("trainers")
+        if isinstance(tr, list) and old in tr:
+            rec["trainers"] = sorted(new if t == old else t for t in tr)
+        elif rec.get("trainer") == old:
+            rec["trainer"] = new
+    save_users(users)
+    g = load_groups()
+    gch = False
+    for grp in g.values():
+        for kind in ("players", "trainers"):
+            lst = grp.get(kind) or []
+            if old in lst:
+                grp[kind] = sorted(new if x == old else x for x in lst)
+                gch = True
+    if gch:
+        save_groups(g)
+    for mm in matches.values():
+        ch = False
+        if mm.get("owner") == old:
+            mm["owner"] = new
+            ch = True
+        if old in (mm.get("shared") or []):
+            mm["shared"] = sorted(new if x == old else x for x in mm["shared"])
+            ch = True
+        for key in ("user_highlights", "sketches"):
+            d = mm.get(key) or {}
+            if old in d:
+                d[new] = d.pop(old)
+                ch = True
+        if ch:
+            save_match_meta(mm)
+    for j in jobs.values():
+        ch = False
+        if j.get("started_by") == old:
+            j["started_by"] = new
+            ch = True
+        for rec in (j.get("players") or {}).values():
+            for k in ("user", "by"):
+                if rec.get(k) == old:
+                    rec[k] = new
+                    ch = True
+        for tid, us in list((j.get("rejected") or {}).items()):
+            if old in us:
+                j["rejected"][tid] = sorted(new if x == old else x for x in us)
+                ch = True
+        if ch:
+            save_job_meta(j)
+    for t, d in store.all_rows("shares").items():
+        if d.get("created_by") == old:
+            d["created_by"] = new
+            store.put_row("shares", t, d)
+    store.audit_rename(old, new)
+    return True
 
 
 def purge_user_data(u):

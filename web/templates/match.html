@@ -193,7 +193,10 @@
          {% else %}<p class="hint">Noch keine Analysen.</p>{% endif %}
        </div>
        {% endif %}
-       {% if can_manage %}
+       {% if can_manage and not can_run %}
+       <p class="hint">Analysen startet der Analyst oder Manager des Vereins — Spiel anlegen, Video hochladen, Szenen markieren und freigeben kannst du hier.</p>
+       {% endif %}
+       {% if can_run %}
        <div class="box">
          <strong>Neue Analyse</strong>
          <form action="/match/{{ m.id }}/analyze" method="post" style="margin-top:.5rem">
@@ -230,7 +233,7 @@
      </div>
     </div>
 
-    {% if can_manage %}
+    {% if can_run %}
     <div class="box">
       <div class="row" style="justify-content:space-between;align-items:center;gap:.8rem">
         <div>

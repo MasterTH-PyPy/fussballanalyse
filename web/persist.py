@@ -193,7 +193,7 @@ def rebuild_from_disk():
 
 
 # ── Schema-Migrationen (laufen einmal beim Start, mit Backup) ─────────────────
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 META_FILE = DATA / "meta.json"       # Alt: Schema-Version lag in meta.json, jetzt in kv
 
 
@@ -248,6 +248,18 @@ def _migrate_v2_users_trainers():
                 rec["trainers"] = [t] if t else []
 
 
+def _migrate_v4_analyst():
+    """Neue Rolle 'analyst' (Analysen starten, kalibrieren). Bestehende Trainer konnten das
+    bisher; sie bekommen die Rolle einmalig dazu, damit sich für sie nichts ändert — der
+    Admin nimmt sie denen weg, die nur Trainer sein sollen."""
+    with edit_users() as users:
+        for rec in users.values():
+            roles = rec.get("roles") if isinstance(rec.get("roles"), list) else ([rec["role"]] if rec.get("role") else [])
+            if "trainer" in roles and "analyst" not in roles:
+                rec["roles"] = roles + ["analyst"]
+                rec.pop("role", None)
+
+
 def _migrate_v3_vereine():
     """Mandantenfähigkeit: einen Default-Verein anlegen und alle bestehenden
     Nutzer + Spiele diesem zuordnen (Namen später änderbar)."""
@@ -280,6 +292,8 @@ def run_migrations():
         _migrate_v2_users_trainers()
     if cur < 3:
         _migrate_v3_vereine()
+    if cur < 4:
+        _migrate_v4_analyst()
     _set_schema(SCHEMA_VERSION)
     print(f"[Migration] Schema {cur} -> {SCHEMA_VERSION} (Backup: {backup})")
 

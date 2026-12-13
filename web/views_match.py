@@ -11,7 +11,7 @@ from pathlib import Path
 from werkzeug.utils import secure_filename
 
 from core import (send_video, DATA, DEFAULT_SPORT, NUM_GPUS, PRESETS, SLOTS_PER_GPU, SPORTS, TEAMS, TOTAL_SLOTS, app, enqueue, jobs, load_settings, matches, sport_cfg, visible_presets)
-from auth import (audit, can_analyze, can_manage, can_view, coaches_in_verein, cur, has_consent, is_admin, is_manager, is_staff_user, load_users, load_vereine, my_groups, pitch_dims, players_in_verein, players_of, require, same_verein, sport_of_match, sport_of_vid, verein_of)
+from auth import (can_run_analysis, audit, can_analyze, can_manage, can_view, coaches_in_verein, cur, has_consent, is_admin, is_manager, is_staff_user, load_users, load_vereine, my_groups, pitch_dims, players_in_verein, players_of, require, same_verein, sport_of_match, sport_of_vid, verein_of)
 from engine import _cleanup_clips, save_job_meta
 from persist import delete_match, match_analyses, save_match_meta
 import preview                        # noqa: E402
@@ -161,7 +161,7 @@ def match_page(mid):
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
                            no_consent=no_consent, preview_status=preview.status(m),
                            server_videos=(_importable_videos() if is_admin() else []),
-                           can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m),
+                           can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m), can_run=can_run_analysis(m),
                            see_analyses=see_analyses, see_report=see_report, is_admin=is_admin(),
                            msport=sport_of_match(m),
                            sports_forms={k: {"name": s["name"], "forms": list(s["forms"]),
@@ -289,7 +289,7 @@ def match_calibration(mid):
     m = matches.get(mid)
     if not m:
         abort(404)
-    require(can_manage(m))
+    require(can_run_analysis(m))
     if not m.get("video"):
         abort(400, "Erst ein Video hochladen.")
     L, W = pitch_dims(m)
@@ -304,7 +304,7 @@ def match_calibrate(mid):
     m = matches.get(mid)
     if not m:
         abort(404)
-    require(can_manage(m))
+    require(can_run_analysis(m))
     data = request.get_json(silent=True) or {}
     ip, pp = data.get("image_points") or [], data.get("pitch_points") or []
     pitch = data.get("pitch") or [100, 64]
@@ -339,7 +339,7 @@ def match_colors(mid):
     m = matches.get(mid)
     if not m:
         abort(404)
-    require(can_manage(m))
+    require(can_run_analysis(m))
     if not m.get("video"):
         abort(400, "Erst ein Video hochladen.")
     return render_template("colors.html", m=m)
@@ -351,7 +351,7 @@ def match_teamcolors(mid):
     m = matches.get(mid)
     if not m:
         abort(404)
-    require(can_manage(m))
+    require(can_run_analysis(m))
 
     def parse(name):
         v = request.form.get(name, "").strip()
@@ -543,7 +543,7 @@ def match_analyze(mid):
     m = matches.get(mid)
     if not m:
         abort(404)
-    require(can_manage(m))
+    require(can_run_analysis(m))
     if not m.get("video"):
         abort(400, "Erst ein Video hochladen.")
     quality = request.form.get("quality", "normal")

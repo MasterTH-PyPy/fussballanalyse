@@ -58,7 +58,11 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = os.environ.get("COOKIE_SECURE", "0") in ("1", "true", "yes")
 MIN_PW = 8                        # Mindestlänge neuer Passwörter (Bestandskonten bleiben gültig)
 
-ROLES = ("admin", "manager", "trainer", "spieler")
+ROLES = ("admin", "manager", "analyst", "trainer", "spieler")
+ROLE_HINTS = {"admin": "alles, alle Vereine", "manager": "Nutzer des eigenen Vereins verwalten; darf alles im Verein",
+              "analyst": "Analysen starten/neu starten, Feld kalibrieren, Teamfarben, Neuberechnung — für freigegebene Spiele",
+              "trainer": "Spiele anlegen, Video hochladen, Szenen markieren, Freigaben, Mannschaft verwalten — Analysen startet der Analyst",
+              "spieler": "nur freigegebene Spiele ansehen"}
 HIGHLIGHT_TYPES = ("linkes Tor", "rechtes Tor", "Chance", "Ecke", "Freistoß", "Elfmeter", "Foul",
                    "Gelbe Karte", "Rote Karte", "Abseits", "Parade", "Sonstiges")
 
