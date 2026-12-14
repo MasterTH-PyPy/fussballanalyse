@@ -68,73 +68,54 @@
     {% endif %}
   </div>
 
-  <!-- Position des Geschehens: Ball-Heatmap je Halbzeit -->
   <div class="box">
-    <strong>Wo gespielt wurde — Ball-Heatmap</strong>
-    {% if r.heat.mode == 'none' %}
-    <p class="hint">Erscheint, sobald der Kamera-Ausgleich durchgelaufen ist (passiert automatisch nach der Analyse).
-      Mit Feldkalibrierung wird daraus eine echte Draufsicht von oben.</p>
+    <strong>Wo wurde gespielt?</strong>
+    {% if not r.maps %}
+    <p class="hint">Für die Karten werden Positionsdaten und der Kamera-Ausgleich benötigt.</p>
     {% else %}
-    <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:.5rem">
-      {% for hz in r.heat.halves %}
-      {% set v = hz.vb.split(' ') %}
-      <div style="flex:1 1 320px;min-width:260px">
-        <div class="hzlabel" style="margin-bottom:.2rem">{{ hz.label }}</div>
-        <svg viewBox="{{ hz.vb }}" preserveAspectRatio="xMidYMid meet" class="zoomable"
-             style="width:100%;height:auto;border-radius:8px;display:block">
-          <rect x="{{ v[0] }}" y="{{ v[1] }}" width="{{ v[2] }}" height="{{ v[3] }}"
-                fill="{{ '#1f6f3a' if r.heat.mode == 'pitch' else '#0e140e' }}"/>
-          {% for c in hz.cells %}
-          <rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.w }}" height="{{ c.h }}"
-                fill="#ff5a36" opacity="{{ c.v }}"/>
+    {% set maps = r.maps %}
+    {% set x,y,w,h = maps.vb %}
+    <p class="legend">{{ 'Kalibrierte Draufsicht' if maps.pitch else 'Stabilisiertes Kamerabild ohne Feldgrenzen' }} ·
+    Häufigkeit je Karte, separat skaliert. Zum Vergrößern anklicken.</p>
+    <div style="display:flex;align-items:center;gap:.6rem;font-size:.85rem">
+      selten <span style="width:12rem;height:9px;border-radius:5px;background:linear-gradient(90deg,#112134,#0f5977,#1cc9ac,#fde75f,#f74d28)"></span> häufig
+    </div>
+    {% for key, title in [('ball','Ball · nur direkt erkannt'), ('home','Heim · ' ~ r.home_name), ('away','Gast · ' ~ r.away_name)] %}
+    <h4 style="margin:1rem 0 .4rem">{{ title }}</h4>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:1rem">
+      {% for hz in maps.halves %}
+      {% set layer = hz.maps[key] %}
+      <div>
+        <div class="hzlabel">{{ hz.label }}</div>
+        {% if layer.image %}
+        <svg viewBox="{{ maps.vb|join(' ') }}" class="zoomable" style="width:100%;display:block;border-radius:6px" role="img" aria-label="{{ title }} · {{ hz.label }}">
+          <image href="{{ layer.image }}" x="{{ x }}" y="{{ y }}" width="{{ w }}" height="{{ h }}" preserveAspectRatio="none"/>
+          <g stroke="white" stroke-opacity=".8" fill="none">
+          {% for x1,y1,x2,y2 in maps.segments %}
+            <line x1="{{ x1 }}" y1="{{ y1 }}" x2="{{ x2 }}" y2="{{ y2 }}" vector-effect="non-scaling-stroke"/>
           {% endfor %}
-          {% for s in hz.segs %}
-          <line x1="{{ s.x1 }}" y1="{{ s.y1 }}" x2="{{ s.x2 }}" y2="{{ s.y2 }}"
-                stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
-          {% endfor %}
-          {% if hz.circle and r.show_circle %}<polyline points="{{ hz.circle }}" fill="none"
-                stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>{% endif %}
+          {% if maps.circle and r.show_circle %}<polyline points="{{ maps.circle }}" vector-effect="non-scaling-stroke"/>{% endif %}
+          </g>
         </svg>
+        {% else %}<p class="hint">Keine verwertbaren Positionen</p>{% endif %}
+        <div class="legend">{{ layer.used }} von {{ layer.total }} Positionen im {{ 'Feld' if maps.pitch else 'Ausschnitt' }}{% if key == 'ball' %} · {{ hz.interpolated }} interpolierte ausgelassen{% endif %}</div>
       </div>
       {% endfor %}
     </div>
-    <p class="legend">
-      {% if r.heat.mode == 'pitch' %}Draufsicht von oben (aus der Kalibrierung).{% else %}Kameraperspektive, stabilisiert — kalibriere das Spiel für die echte Draufsicht von oben.{% endif %}
-      Je kräftiger rot, desto öfter war der Ball dort. Pro Halbzeit getrennt, weil die Teams die Seiten tauschen. Grobe Orientierung.</p>
-    {% endif %}
-  </div>
-
-  <!-- Spieler-Heatmap je Halbzeit und Team -->
-  <div class="box">
-    <strong>Spielerpositionen — Formation &amp; Raum</strong>
-    {% if r.pheat.mode == 'none' %}
-    <p class="hint">Erscheint, sobald der Kamera-Ausgleich durchgelaufen ist (automatisch nach der Analyse).</p>
-    {% elif r.pheat.mode == 'no_teams' %}
-    <p class="hint">Dafür brauchst du die Teamfarben: auf der Spielseite „Teamfarben bestimmen", dann „Neu auswerten".</p>
-    {% else %}
-    <div style="display:flex;gap:1rem;flex-wrap:wrap;margin-top:.5rem">
-      {% for hz in r.pheat.halves %}
-      {% set v = hz.vb.split(' ') %}
-      <div style="flex:1 1 320px;min-width:260px">
-        <div class="hzlabel" style="margin-bottom:.2rem">{{ hz.label }}</div>
-        <svg viewBox="{{ hz.vb }}" preserveAspectRatio="xMidYMid meet" class="zoomable"
-             style="width:100%;height:auto;border-radius:8px;display:block">
-          <rect x="{{ v[0] }}" y="{{ v[1] }}" width="{{ v[2] }}" height="{{ v[3] }}"
-                fill="{{ '#1f6f3a' if r.pheat.mode == 'pitch' else '#0e140e' }}"/>
-          {% for c in hz.home %}<rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.w }}" height="{{ c.h }}" fill="{{ r.home_col }}" opacity="{{ (c.v * 0.75)|round(3) }}"/>{% endfor %}
-          {% for c in hz.away %}<rect x="{{ c.x }}" y="{{ c.y }}" width="{{ c.w }}" height="{{ c.h }}" fill="{{ r.away_col }}" opacity="{{ (c.v * 0.75)|round(3) }}"/>{% endfor %}
-          {% for s in hz.segs %}<line x1="{{ s.x1 }}" y1="{{ s.y1 }}" x2="{{ s.x2 }}" y2="{{ s.y2 }}"
-                stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>{% endfor %}
-          {% if hz.circle and r.show_circle %}<polyline points="{{ hz.circle }}" fill="none" stroke="#ffffff" stroke-opacity="0.65" stroke-width="0.4" vector-effect="non-scaling-stroke"/>{% endif %}
-        </svg>
-      </div>
-      {% endfor %}
-    </div>
-    <p class="legend">
-      <span style="color:{{ r.home_col }}">■</span> {{ r.home_name }} ·
-      <span style="color:{{ r.away_col }}">■</span> {{ r.away_name }} — wo sich die Teams aufgehalten haben.
-      {% if r.pheat.mode == 'pitch' %}Draufsicht von oben.{% else %}Kameraperspektive, stabilisiert — kalibriere für die Draufsicht.{% endif %}
-      Pro Halbzeit getrennt (Seitenwechsel). Grobe Orientierung.</p>
+    {% endfor %}
+    <hr style="border:0;border-top:1px solid #ffffff20;margin:1rem 0">
+    <strong>Kontrolle der Schiri-Zuordnung</strong>
+    {% if maps.pitch %}
+    {% for hz in maps.halves %}
+    <p class="legend"><b>{{ hz.label }}</b> ·
+    {% if hz.refs and hz.refs.total %}
+      {{ hz.refs.outside }} von {{ hz.refs.total }} Schiri-Tracks lagen überwiegend mehr als 1 m außerhalb.
+      {% if hz.refs.frames %}In {{ hz.refs.multiple }} von {{ hz.refs.frames }} Bildern mit Schiri auf dem Feld gab es dort mehrere Schiri-IDs.{% endif %}
+    {% else %}Keine auswertbaren Schiri-Tracks.{% endif %}
+    {{ hz.skipped }} Bilder wegen fehlgeschlagenem Kamera-Ausgleich ausgelassen.</p>
+    {% endfor %}
+    <p class="legend">Gezählt werden Fußpunkte je Halbzeit. Auch eine verschobene Kalibrierung kann Personen außerhalb platzieren. Die ursprüngliche Zuordnung bleibt erhalten.</p>
+    {% else %}<p class="hint">Kalibriere das Feld, um die Schiri-Positionen zu prüfen.</p>{% endif %}
     {% endif %}
   </div>
 
