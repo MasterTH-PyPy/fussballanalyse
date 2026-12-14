@@ -126,3 +126,113 @@ def track_metrics(pts):
             v = d / dt
             if v >= HI_MS:
                 hi_dist += d
+
+            # Nur die tatsächlich ins Fenster fallende Zeit jedes Schritts zählt.
+            window.append((a[0], b[0], v))
+            cutoff = b[0] - SPEED_WIN_SEC
+            while window[0][1] <= cutoff:
+                window.popleft()
+            elapsed = b[0] - max(cutoff, window[0][0])
+            path = sum((end - max(start, cutoff)) * speed for start, end, speed in window)
+            speed = path / elapsed
+            speeds.append(speed)
+            if speed >= SPRINT_MS:
+                if sprint_time + 1e-9 < SPRINT_MIN_SEC <= sprint_time + dt + 1e-9:
+                    sprints += 1
+                sprint_time += dt
+            else:
+                sprint_time = 0.0
+    if not speeds:
+        return None
+    top = float(np.percentile(speeds, 95))
+    return {
+        "t0": round(pts[0][0], 1), "t1": round(pts[-1][0], 1),
+        "duration_s": round(dur, 1), "distance_m": round(dist, 1),
+        "avg_kmh": round(dist / dur * 3.6, 1) if dur > 0 else 0.0,
+        "top_kmh": round(top * 3.6, 1), "sprints": sprints,
+        "hi_distance_m": round(hi_dist, 1),
+    }
+
+
+def compute(frames, M_of, H0, L, W, teams=None, min_track_sec=MIN_TRACK_SEC):
+    """Alle Metriken: je Track (nur ausreichend lange) + Team-Summen."""
+    teams = teams or {}
+    tr = pitch_tracks(frames, M_of, H0, L, W)
+    per = {}
+    for tid, pts in tr.items():
+        m = track_metrics(pts)
+        if not m or m["duration_s"] < min_track_sec:
+            continue
+        m["team"] = teams.get(str(tid), "unknown")
+        per[str(tid)] = m
+    team_sum = {}
+    for tid, m in per.items():
+        tm = m["team"]
+        if tm not in ("home", "away"):
+            continue
+        s = team_sum.setdefault(tm, {"tracks": 0, "distance_m": 0.0, "hi_distance_m": 0.0,
+                                     "sprints": 0, "top_kmh": 0.0, "minutes": 0.0})
+        s["tracks"] += 1
+        s["distance_m"] += m["distance_m"]
+        s["hi_distance_m"] += m["hi_distance_m"]
+        s["sprints"] += m["sprints"]
+        s["top_kmh"] = max(s["top_kmh"], m["top_kmh"])
+        s["minutes"] += m["duration_s"] / 60.0
+    for s in team_sum.values():
+        # Erst nach der Berechnung auf ganze Meter und Minuten runden.
+        s["km_per_hour"] = round(s["distance_m"] * 0.06 / s["minutes"], 1) if s["minutes"] else 0
+        s["distance_m"] = round(s["distance_m"])
+        s["hi_distance_m"] = round(s["hi_distance_m"])
+        s["minutes"] = round(s["minutes"])
+    top = sorted(per.items(), key=lambda kv: -kv[1]["distance_m"])[:15]
+    fastest = sorted(per.items(), key=lambda kv: -kv[1]["top_kmh"])[:10]
+    return {"pitch": [L, W], "tracks": per, "teams": team_sum,
+            "top_distance": [{"id": k, **v} for k, v in top],
+            "fastest": [{"id": k, **v} for k, v in fastest],
+            "n_tracks_used": len(per), "n_tracks_total": len(tr)}
+
+
+# ── CLI (Dateien statt App-Objekte) ─────────────────────────────────────────
+def _load_jsonl(path):
+    frames = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            d = json.loads(line)
+            if d.get("type") != "meta":
+                frames.append(d)
+    frames.sort(key=lambda x: x.get("t", 0))
+    return frames
+
+
+if __name__ == "__main__":
+    import sys
+    import bisect
+    import calib
+    analysis, motion_path, match_path = sys.argv[1:4]
+    frames = _load_jsonl(analysis)
+    motion = json.loads(Path(motion_path).read_text(encoding="utf-8"))
+    match = json.loads(Path(match_path).read_text(encoding="utf-8"))
+    cal = match["calibration"]
+    fps = motion.get("fps") or match.get("fps") or 25.0
+    keys = sorted(int(k) for k in motion["frames"])
+
+    def M_of(f):
+        i = bisect.bisect_left(keys, f)
+        k = keys[min(i, len(keys) - 1)]
+        if i and abs(keys[i - 1] - f) < abs(k - f):
+            k = keys[i - 1]
+        return motion["frames"][str(k)]
+
+    H0 = calib.anchor_img2pitch(cal["H_img2pitch"], M_of(int(round(cal["ref_t"] * fps))))
+    L, W = cal["pitch"]
+    teams = {}
+    tp = Path(str(Path(analysis).with_suffix("")) + "_teams.json")
+    if tp.exists():
+        teams = json.loads(tp.read_text(encoding="utf-8")).get("tracks", {})
+    res = compute(frames, M_of, H0, float(L), float(W), teams)
+    out = Path(str(Path(analysis).with_suffix("")) + "_metrics.json")
+    out.write_text(json.dumps(res, indent=2), encoding="utf-8")
+    for tm, s in res["teams"].items():
+        print(f"{tm}: {s['distance_m']} m in {s['minutes']} getrackten Minuten, "
+              f"{s['sprints']} Sprints, max {s['top_kmh']} km/h")
+    print(f"[Output] {out}")
