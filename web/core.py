@@ -183,6 +183,7 @@ DEFAULT_SETTINGS = {
     "privacy_text": "",
     "streams": "auto",              # parallele GPU-Streams je Analyse: auto | 1..TOTAL_SLOTS (nur Admin)
     "watchdog_min": 20,
+    "motion_overlay": "alle",       # Standard-Einblendungsmaske für den Kamera-Ausgleich (je Spiel änderbar)
     "selftest_on_start": True,
     "preview_enabled": True,        # Wiedergabe-Fassung (1080p H.264) je Spielvideo erzeugen
     "preview_height": 1080,

@@ -183,11 +183,33 @@ def _frame_halves(job, m, pick):
     return [("Spiel", xs)] if xs else []
 
 
+_MAPS_CACHE = {}        # jid -> (signature, result); Karten sind teuer (ganze JSONL + Glättung)
+
+
 def _report_maps(job, m):
     import heatmaps
     motion = _load_motion(m)
     if not motion or not motion.get("_keys"):
         return None
+    try:
+        _, files = _analysis_files(job)
+        sig = (tuple((f, Path(f).stat().st_mtime) for f in files), Path(_motion_path(_motion_job(m))).stat().st_mtime,
+               json.dumps(m.get("calibration") or {}, sort_keys=True), json.dumps(m.get("marks") or {}, sort_keys=True),
+               json.dumps(sorted((job.get("teams") or {}).items())))
+    except OSError:
+        sig = None
+    cached = _MAPS_CACHE.get(job["id"])
+    if sig and cached and cached[0] == sig:
+        return cached[1]
+    res = _report_maps_build(job, m, motion, heatmaps)
+    if sig:
+        if len(_MAPS_CACHE) >= 8:                 # PNGs als Base64: Cache klein halten
+            _MAPS_CACHE.pop(next(iter(_MAPS_CACHE)))
+        _MAPS_CACHE[job["id"]] = (sig, res)
+    return res
+
+
+def _report_maps_build(job, m, motion, heatmaps):
     halves = _frame_halves(job, m, lambda fr: (
         int(fr.get("f", 0)), fr.get("b"), fr.get("bi"), fr.get("p") or []
     ) if fr.get("p") or fr.get("b") else None)

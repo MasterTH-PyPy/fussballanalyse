@@ -317,6 +317,8 @@
       <p class="hint" style="margin:.3rem 0 0">Gibt ein Tracker-Prozess so lange keine Ausgabe (Fortschritt, Modell-Export …), wird er beendet und der betroffene
         Stream <b>einmal</b> neu gestartet; hängt er erneut, endet die Analyse mit Fehler. Pausierte Analysen zählen nicht. 0 = aus.
         Beim ersten Lauf einer neuen Auflösung dauert der OpenVINO-Export mehrere Minuten — Wert nicht zu knapp wählen.</p>
+      <label class="f" style="margin-top:.6rem">Kamera-Ausgleich: feste Einblendungen ausblenden (Standard, je Spiel in der Kalibrierung änderbar)
+        <select name="motion_overlay" style="width:auto">{% for k, lbl in overlays.items() %}<option value="{{ k }}" {{ 'selected' if settings.motion_overlay == k }}>{{ lbl }}</option>{% endfor %}</select></label>
       <label class="f" style="margin-top:.6rem"><input type="checkbox" name="selftest_on_start" {{ 'checked' if settings.selftest_on_start }}>
         GPU-Selbsttest nach jedem Start (Rebuild) automatisch ausführen, wenn eine Referenz gesetzt ist</label>
       <button type="submit" style="margin-top:.7rem">Speichern</button>

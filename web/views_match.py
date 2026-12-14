@@ -13,7 +13,8 @@ from werkzeug.utils import secure_filename
 from core import (send_video, DATA, DEFAULT_SPORT, NUM_GPUS, PRESETS, SLOTS_PER_GPU, SPORTS, TEAMS, TOTAL_SLOTS, app, enqueue, jobs, load_settings, matches, sport_cfg, visible_presets)
 from auth import (can_run_analysis, audit, can_analyze, can_manage, can_view, coaches_in_verein, cur, has_consent, is_admin, is_manager, is_staff_user, load_users, load_vereine, my_groups, pitch_dims, players_in_verein, players_of, require, same_verein, sport_of_match, sport_of_vid, verein_of)
 from engine import _cleanup_clips, save_job_meta
-from persist import delete_match, match_analyses, save_match_meta
+from persist import delete_match, match_analyses, match_overlay, save_match_meta
+import motion as motion_mod           # noqa: E402
 import preview                        # noqa: E402
 import views_download                 # noqa: E402
 import calib as calib_mod   # noqa: E402  (Projektroot, sys.path in core)
@@ -294,7 +295,7 @@ def match_calibration(mid):
         abort(400, "Erst ein Video hochladen.")
     L, W = pitch_dims(m)
     cal = m.get("calibration") or {}
-    return render_template("calibration.html", m=m, def_L=cal.get("pitch", [L, W])[0],
+    return render_template("calibration.html", m=m, overlays=motion_mod.OVERLAY_LABELS, overlay=match_overlay(m), def_L=cal.get("pitch", [L, W])[0],
                            def_W=cal.get("pitch", [L, W])[1], cal=cal)
 
 

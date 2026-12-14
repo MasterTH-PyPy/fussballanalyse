@@ -76,6 +76,12 @@
           Mit „Kamera folgen“ und „Frame laden“ prüfst du die gespeicherte Projektion.
           „Direktvergleich“ vergleicht das Bild einmalig mit dem Referenzbild, ohne Spielermasken.
           Der Test ändert keine Daten. Prüfe die Mittellinie und die Seitenlinien bei mehreren Schwenks.</p>
+        <label class="f">Feste Einblendungen der Kamera ausblenden</label>
+        <select id="movl" style="width:auto;margin-bottom:.5rem">
+          {% for k, lbl in overlays.items() %}<option value="{{ k }}" {{ 'selected' if k == overlay }}>{{ lbl }}</option>{% endfor %}
+        </select>
+        <p class="hint" style="margin:0 0 .5rem">Spielstand, Uhr und Logo bewegen sich beim Schwenk nicht mit und stören den Abgleich. Nur ausblenden,
+          was die Kamera wirklich einblendet — jeder ausgeblendete Bereich fehlt als Bildinformation. Gilt auch für den Direktvergleich.</p>
         <button type="button" id="mbtn" onclick="runMotion()">🎥 Kamera-Ausgleich berechnen</button>
         <p class="hint" id="mstat" style="margin-top:.5rem">
           {% if m.motion %}{{ m.motion.method or "Älterer Kamera-Ausgleich" }}{% else %}Noch nicht berechnet.{% endif %}
@@ -207,7 +213,7 @@ async function followAt(t,direct){
   }
   hintK(direct ? "Vergleiche Originalbilder …" : "Kamera-Ausgleich …");
   try{
-    var r=await fetch("/match/"+MIDk+"/motion_at?pitch=1&t="+t.toFixed(2)+(direct?"&direct=1":""),{cache:"no-store"});
+    var r=await fetch("/match/"+MIDk+"/motion_at?pitch=1&t="+t.toFixed(2)+(direct?"&direct=1&overlay="+encodeURIComponent(document.getElementById("movl").value):""),{cache:"no-store"});
     var d=await r.json();
     if(id!==requestId || !following || t!==shownT) return;
     if(!r.ok){ hintK(d.error||"Kein Ausgleich verfügbar."); return; }
@@ -253,7 +259,7 @@ async function runMotion(){
   var btn=document.getElementById("mbtn");
   btn.disabled=true;
   document.getElementById("mstat").innerHTML="Wird berechnet … "+motionBar(0);
-  try{ var response=await fetch("/match/"+MIDk+"/motion",{method:"POST"}); if(!response.ok) throw Error(); }
+  try{ var response=await fetch("/match/"+MIDk+"/motion",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({overlay:document.getElementById("movl").value})}); if(!response.ok) throw Error(); }
   catch(e){ document.getElementById("mstat").textContent="Fehler beim Starten."; btn.disabled=false; return; }
   pollMotion();
 }

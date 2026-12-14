@@ -79,7 +79,23 @@ def _step_homography(kpA, desA, kpB, desB, min_inliers=18):
 
 # ── Masken (Spieler + Logo ausblenden) ──────────────────────────────────────
 
-def _frame_mask(h, w, feet, logo_frac=0.17):
+# Feste Einblendungen je Kamerasystem, als Bildanteile (x0, y0, x1, y1). Sie bewegen sich
+# beim Schwenk nicht mit und würden den Abgleich verfälschen. "alle" = bisheriges Verhalten.
+_VEO = [(0.83, 0.83, 1.0, 1.0)]                              # Logo unten rechts
+_XBOTGO = [(0.0, 0.0, 0.44, 0.17), (0.0, 0.88, 0.22, 1.0)]   # Spielstand/Uhr oben links, Logo unten links
+OVERLAYS = {"alle": _VEO + _XBOTGO, "xbotgo": _XBOTGO, "veo": _VEO, "keine": []}
+OVERLAY_LABELS = {"alle": "alle bekannten (Veo + XbotGo)", "xbotgo": "XbotGo (Spielstand oben links, Logo unten links)",
+                  "veo": "Veo (Logo unten rechts)", "keine": "keine Einblendungen"}
+
+
+def overlay_rects(overlay):
+    """Name einer Voreinstellung oder eigene Liste von Rechtecken -> Liste (x0, y0, x1, y1) in 0..1."""
+    if isinstance(overlay, str) or overlay is None:
+        return OVERLAYS.get(overlay or "alle", OVERLAYS["alle"])
+    return [tuple(min(1.0, max(0.0, float(v))) for v in r[:4]) for r in overlay if len(r) >= 4]
+
+
+def _frame_mask(h, w, feet, overlay="alle"):
     """255 = benutzbar. Spieler und feste Einblendungen werden 0."""
     mask = np.full((h, w), 255, np.uint8)
     for cx, fy in feet:
@@ -89,12 +105,8 @@ def _frame_mask(h, w, feet, logo_frac=0.17):
         x0, x1 = max(0, cx - pw), min(w, cx + pw)
         y0, y1 = max(0, fy - ph), min(h, fy + ph // 6)
         mask[y0:y1, x0:x1] = 0
-    # Veo-Logo unten rechts
-    lw, lh = int(w * logo_frac), int(h * logo_frac)
-    mask[h - lh:h, w - lw:w] = 0
-    # Feste XbotGo-Einblendungen bewegen sich beim Schwenken nicht mit.
-    mask[:int(h*0.17), :int(w*0.44)] = 0
-    mask[int(h*0.88):, :int(w*0.22)] = 0
+    for x0, y0, x1, y1 in overlay_rects(overlay):
+        mask[int(h * y0):int(round(h * y1)), int(w * x0):int(round(w * x1))] = 0
     return mask
 
 
@@ -108,9 +120,9 @@ def _feet_for_frame(rec):
 METHOD = "Direktabgleich v2"
 
 
-def _features(frame, width, feet=()):
+def _features(frame, width, feet=(), overlay="alle"):
     h, w = frame.shape[:2]
-    return _prep(frame, min(1., width / w), _frame_mask(h, w, feet))
+    return _prep(frame, min(1., width / w), _frame_mask(h, w, feet, overlay))
 
 
 def _read_at(cap, index):
@@ -143,7 +155,7 @@ def _align(current, target, w, h, width, minimum=40):
     return (H if _plausible(H, w, h) else None), n
 
 
-def direct_at(video_path, ref_t, t, work_width=960):
+def direct_at(video_path, ref_t, t, work_width=960, overlay="alle"):
     """Schnelltest ohne gespeicherten Verlauf oder Spielermasken."""
     cap = cv2.VideoCapture(str(video_path))
     try:
@@ -163,7 +175,7 @@ def direct_at(video_path, ref_t, t, work_width=960):
         if a.shape != b.shape:
             raise ValueError("Unterschiedliche Bildgrößen.")
         h, w = a.shape[:2]
-        M, n = _align(_features(b, work_width), _features(a, work_width), w, h, work_width)
+        M, n = _align(_features(b, work_width, (), overlay), _features(a, work_width, (), overlay), w, h, work_width)
         if M is None:
             raise ValueError("Kein zuverlässiger Direktvergleich. Bild mit mehr gemeinsamem Hintergrund wählen.")
         return M, n, f
@@ -172,7 +184,7 @@ def direct_at(video_path, ref_t, t, work_width=960):
 
 
 def estimate(video_path, records=None, work_width=960, progress=None,
-             correct_to_ref_every=1, ref_min_inliers=40, reference_t=None):
+             correct_to_ref_every=1, ref_min_inliers=40, reference_t=None, overlay="alle"):
     """M_t in Originalpixeln. Direktvergleich vor Verkettung, Fehler als quality <= 0."""
     cap = cv2.VideoCapture(str(video_path))
     try:
@@ -189,7 +201,7 @@ def estimate(video_path, records=None, work_width=960, progress=None,
             raise ValueError("Referenzbild liegt außerhalb des Videos.")
         anchor = _read_at(cap, ref_f)
         h, w = anchor.shape[:2]
-        reference = _features(anchor, work_width, targets.get(ref_f, ()))
+        reference = _features(anchor, work_width, targets.get(ref_f, ()), overlay)
         if reference[1] is None or len(reference[0]) < ref_min_inliers:
             raise ValueError("Zu wenige Bildmerkmale. Bitte ein anderes Referenzbild wählen.")
         # Nach einem Seek für die Referenz von vorne sequentiell lesen.
@@ -217,7 +229,7 @@ def estimate(video_path, records=None, work_width=960, progress=None,
             if not ok or pos != f:
                 raise RuntimeError(f"Video bei Frame {f} abgebrochen. Bisheriger Ausgleich bleibt erhalten.")
             pos += 1
-            current = _features(frame, work_width, targets.get(f, ()))
+            current = _features(frame, work_width, targets.get(f, ()), overlay)
             candidate = None
             check_ref = previous is None or idx % max(1, correct_to_ref_every) == 0
             if check_ref:
@@ -243,6 +255,7 @@ def estimate(video_path, records=None, work_width=960, progress=None,
             out[f] = M.ravel().tolist()
         return {"ref_f": ref_f, "frames": out, "work_width": work_width,
                 "fps": float(fps), "quality": quality, "method": METHOD,
+                "overlay": overlay if isinstance(overlay, str) else "eigene",
                 "direct_frames": direct, "fallback_frames": fallback,
                 "lost_frames": len(out)-1-direct-fallback}
     finally:

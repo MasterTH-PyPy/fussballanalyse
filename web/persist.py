@@ -10,7 +10,7 @@ import uuid
 
 from pathlib import Path
 
-from core import DATA, NUM_GPUS, job_parts, jobs, matches
+from core import DATA, NUM_GPUS, job_parts, jobs, load_settings, matches
 from auth import GROUP_SHARES_FILE, _is_new_groups, edit_users, load_groups, load_users, load_vereine, save_vereine
 from engine import _half_of, _merge_post, _refresh_actions, job_log, save_job_meta, video_meta
 import motion as motion_mod   # noqa: E402  (Projektroot, sys.path in core)
@@ -32,7 +32,7 @@ def save_match_meta(m):
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
             "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
             "calibration", "motion", "sketches", "verein",
-            "show_analyses", "show_report", "sport", "video_deleted",
+            "show_analyses", "show_report", "sport", "video_deleted", "overlay",
             "preview", "preview_info", "orig_deleted")
     store.put_row("matches", m["id"], {k: m.get(k) for k in keys})
 
@@ -344,6 +344,12 @@ def _motion_records(job):
     return recs
 
 
+def match_overlay(m):
+    """Einblendungsmaske des Spiels (Kamerasystem), sonst der Standard aus den Einstellungen."""
+    ov = m.get("overlay") or load_settings().get("motion_overlay") or "alle"
+    return ov if ov in motion_mod.OVERLAYS else "alle"
+
+
 def _run_motion(m, work_width=960, step=1, progress=None):
     """Kamerabewegung schätzen und als <stem>_motion.json ablegen (CPU, keine GPU)."""
     job = _motion_job(m)
@@ -356,7 +362,7 @@ def _run_motion(m, work_width=960, step=1, progress=None):
     if step > 1:
         recs = recs[::step]
     res = motion_mod.estimate(job["video"], recs, work_width=work_width, progress=progress,
-                              reference_t=(m.get("calibration") or {}).get("ref_t"))
+                              reference_t=(m.get("calibration") or {}).get("ref_t"), overlay=match_overlay(m))
     path = Path(_motion_path(job))
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(res), encoding="utf-8")
@@ -366,7 +372,7 @@ def _run_motion(m, work_width=960, step=1, progress=None):
     med = q[len(q) // 2] if q else 0
     m["motion"] = {"ref_f": res["ref_f"], "frames": len(res["frames"]),
                    "median_inliers": int(med),
-                   "method": res.get("method"),
+                   "method": res.get("method"), "overlay": res.get("overlay"),
                    "direct_frames": res.get("direct_frames", 0),
                    "fallback_frames": res.get("fallback_frames", 0),
                    "lost_frames": res.get("lost_frames", 0),

@@ -6,7 +6,7 @@ from flask import abort, jsonify, request
 
 from core import app, matches
 from auth import can_manage, require
-from persist import _MOTION_PROGRESS, _load_motion, _nearest_frame, _start_motion
+from persist import _MOTION_PROGRESS, _load_motion, _nearest_frame, _start_motion, match_overlay, save_match_meta
 
 @app.route("/match/<mid>/motion", methods=["POST"])
 def match_motion(mid):
@@ -16,6 +16,10 @@ def match_motion(mid):
     if not m or not m.get("video"):
         abort(404)
     require(can_manage(m))
+    ov = request.form.get("overlay") or (request.get_json(silent=True) or {}).get("overlay")
+    if ov in motion_mod.OVERLAYS and ov != m.get("overlay"):
+        m["overlay"] = ov
+        save_match_meta(m)
     _start_motion(mid)
     return jsonify(ok=True, running=True)
 
@@ -48,7 +52,9 @@ def match_motion_at(mid):
             return jsonify(error="Zuerst das Feld kalibrieren."), 400
         try:
             t = float(request.args.get("t", "0"))
-            matrix, n, f = motion_mod.direct_at(m["video"], float(cal["ref_t"]), t)
+            ov = request.args.get("overlay")
+            matrix, n, f = motion_mod.direct_at(m["video"], float(cal["ref_t"]), t,
+                                                overlay=ov if ov in motion_mod.OVERLAYS else match_overlay(m))
             overlay = calib.pitch2img_at(cal["H_img2pitch"], matrix)
             if not np.isfinite(overlay).all():
                 raise ValueError("Ungültige Feldprojektion.")

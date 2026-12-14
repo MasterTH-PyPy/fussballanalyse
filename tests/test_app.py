@@ -456,6 +456,17 @@ A.save_match_meta(m)
 login("trainer1")
 metr = A.job_metrics(job, m)
 check(metr and metr["teams"].get("home", {}).get("distance_m", 0) > 1000, f"Metrik: {metr and metr['teams']}")
+# Einblendungsmaske: Standard aus Einstellungen, je Spiel über die Kalibrierung
+r = c.get(f"/match/{mid}/calibration")
+check(r.status_code == 200 and b'id="movl"' in r.data and b'<option value="alle" selected' in r.data, "Kalibrierung: Auswahl der Einblendungsmaske")
+check(A.match_overlay(m) == "alle", "Standard-Maske")
+_st = A.load_settings(); _st["motion_overlay"] = "veo"; A.save_settings(_st)
+check(A.match_overlay(m) == "veo", "Maske aus den Einstellungen")
+m["overlay"] = "xbotgo"
+check(A.match_overlay(m) == "xbotgo", "Maske je Spiel hat Vorrang")
+m["overlay"] = "quatsch"
+check(A.match_overlay(m) == "alle", "unbekannte Maske fällt auf Standard zurück")
+m.pop("overlay"); _st["motion_overlay"] = "alle"; A.save_settings(_st)
 r = c.get(f"/match/{mid}/report")
 check(r.status_code == 200, f"Bericht {r.status_code}")
 d = r.data.decode()

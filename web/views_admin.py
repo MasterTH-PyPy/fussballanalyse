@@ -20,6 +20,7 @@ from engine import _cleanup_clips, send_mail
 from persist import _analysis_files, _save_players, match_analyses, save_job_meta, save_match_meta
 from views_auth import DEFAULT_PRIVACY
 import selftest                       # noqa: E402
+import motion as motion_mod           # noqa: E402
 import preview                        # noqa: E402
 import store                          # noqa: E402
 import measure as measure_mod   # noqa: E402  (Projektroot, sys.path in core)
@@ -43,7 +44,7 @@ def admin():
     done_jobs = sorted((j for j in jobs.values() if j.get("status") == "done" and Path(j["video"]).exists()),
                        key=lambda j: j.get("created", 0), reverse=True)[:40] if is_admin() else []
     return render_template("admin.html", users=mu, me=cur(), my_email=(allu.get(cur()) or {}).get("email", ""),
-                           preview_state=preview.STATE, preview_workers=preview.WORKERS, preview_devices=preview.VAAPI_DEVICES, preview_matches={k: f"{v.get('home', '?')} vs {v.get('away', '?')}" for k, v in matches.items()},
+                           overlays=motion_mod.OVERLAY_LABELS, preview_state=preview.STATE, preview_workers=preview.WORKERS, preview_devices=preview.VAAPI_DEVICES, preview_matches={k: f"{v.get('home', '?')} vs {v.get('away', '?')}" for k, v in matches.items()},
                            preview_missing=sum(1 for v in matches.values() if v.get("video") and Path(v["video"]).exists() and not preview.has_preview(v)
                                                and preview.STATE.get(v["id"], {}).get("status") != "skipped"),
                            selftest=selftest.last_result() or {}, selftest_base=selftest.baseline(),
@@ -673,6 +674,8 @@ def admin_settings():
         except ValueError:
             s["watchdog_min"] = 20
         s["selftest_on_start"] = request.form.get("selftest_on_start") is not None
+        ov = request.form.get("motion_overlay") or "alle"
+        s["motion_overlay"] = ov if ov in motion_mod.OVERLAYS else "alle"
     elif sec == "preview":
         s["preview_enabled"] = request.form.get("preview_enabled") is not None
         try:

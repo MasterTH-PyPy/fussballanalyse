@@ -80,3 +80,21 @@ class Alignment(unittest.TestCase):
             self.assertEqual(data["fallback_frames"], 1)
             self.assertEqual(data["quality"][5], 51)
             np.testing.assert_allclose(data["frames"][4], data["frames"][5])
+
+
+class OverlayMaskTests(unittest.TestCase):
+    def test_presets(self):
+        import motion
+        h, w = 100, 200
+        alle = motion._frame_mask(h, w, [], "alle")
+        self.assertEqual(alle[5, 5], 0)         # XbotGo oben links
+        self.assertEqual(alle[95, 195], 0)      # Veo unten rechts
+        self.assertEqual(alle[50, 100], 255)
+        veo = motion._frame_mask(h, w, [], "veo")
+        self.assertEqual((veo[5, 5], veo[95, 195]), (255, 0))
+        xb = motion._frame_mask(h, w, [], "xbotgo")
+        self.assertEqual((xb[5, 5], xb[95, 5], xb[95, 195]), (0, 0, 255))
+        self.assertTrue((motion._frame_mask(h, w, [], "keine") == 255).all())
+        self.assertEqual(motion._frame_mask(h, w, [], "unbekannt").tolist(), alle.tolist())
+        own = motion._frame_mask(h, w, [], [(0.5, 0.5, 1, 1)])
+        self.assertEqual((own[75, 150], own[25, 50]), (0, 255))
