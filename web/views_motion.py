@@ -1,4 +1,7 @@
 """Kamerabewegung: Start/Fortschritt/Abfrage."""
+import calib
+import motion as motion_mod
+import numpy as np
 from flask import abort, jsonify, request
 
 from core import app, matches
@@ -39,6 +42,21 @@ def match_motion_at(mid):
     if not m or not m.get("video"):
         abort(404)
     require(can_manage(m))
+    if request.args.get("direct") == "1":
+        cal = m.get("calibration") or {}
+        if not cal.get("H_img2pitch") or cal.get("ref_t") is None:
+            return jsonify(error="Zuerst das Feld kalibrieren."), 400
+        try:
+            t = float(request.args.get("t", "0"))
+            matrix, n, f = motion_mod.direct_at(m["video"], float(cal["ref_t"]), t)
+            overlay = calib.pitch2img_at(cal["H_img2pitch"], matrix)
+            if not np.isfinite(overlay).all():
+                raise ValueError("Ungültige Feldprojektion.")
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 422
+        except (ArithmeticError, np.linalg.LinAlgError, motion_mod.cv2.error):
+            return jsonify(error="Direktvergleich nicht berechenbar."), 422
+        return jsonify(ok=True, f=f, ref_t=cal["ref_t"], H=overlay.tolist(), inliers=n, direct=True)
     data = _load_motion(m)
     if not data:
         return jsonify(error="Noch kein Kamera-Ausgleich berechnet."), 404
@@ -49,4 +67,25 @@ def match_motion_at(mid):
         t = float(request.args.get("t", "0"))
         f = int(round(t * data.get("fps", 25.0)))
     k = _nearest_frame(data, f)
-    return jsonify(ok=True, f=k, M=data["frames"][str(k)])
+    matrix = data["frames"][str(k)]
+    if request.args.get("pitch") != "1":
+        return jsonify(ok=True, f=k, M=matrix)
+    # Gleiche Verankerung wie in Aktionen, Heatmaps und Laufleistung.
+    cal = m.get("calibration") or {}
+    if not cal.get("H_img2pitch") or cal.get("ref_t") is None:
+        return jsonify(error="Zuerst das Feld kalibrieren."), 400
+    fps = data.get("fps") or m.get("fps") or 25
+    ref = round(cal["ref_t"] * fps)
+    key = _nearest_frame(data, ref)
+    quality = data.get("quality") or {}
+    for target, actual in ((ref, key), (f, k)):
+        if abs(actual-target) > max(2, 0.25*fps) or quality.get(str(actual), 1) <= 0:
+            return jsonify(error="Kein verlässlicher Kamera-Ausgleich für dieses Bild oder das Referenzbild."), 422
+    try:
+        H0 = calib.anchor_img2pitch(cal["H_img2pitch"], data["frames"][str(key)])
+        overlay = calib.pitch2img_at(H0, matrix)
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+        return jsonify(error="Feldprojektion nicht berechenbar."), 422
+    if not np.isfinite(overlay).all():
+        return jsonify(error="Ungültige Feldprojektion."), 422
+    return jsonify(ok=True, f=k, ref_t=cal["ref_t"], H=overlay.tolist())

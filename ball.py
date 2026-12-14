@@ -124,13 +124,56 @@ def real_ball_pct(frames):
     return round(100 * sum(1 for fr in frames if fr.get("b") and not fr.get("bi")) / n)
 
 
-def run(path, out_path=None, max_speed=MAX_SPEED, max_gap_sec=MAX_GAP_SEC):
+def select_on_pitch(frames, calibration, motion):
+    """Nur bei mehreren Kandidaten und gültigem Kameraausgleich neu wählen."""
+    from actions import _projector, _xy
+    import math
+    project = _projector(calibration, motion)
+    if project is None:
+        return 0
+    length, width = map(float, calibration["pitch"])
+    previous = None
+    changed = 0
+    for fr in frames:
+        if not fr.get("b") or fr.get("bi"):
+            continue
+        matrix = project(fr["f"])
+        if matrix is None:
+            previous = None
+            continue
+        t = fr["t"]
+        best = None
+        for x, y, confidence in fr.get("ball_candidates", []):
+            X, Y = _xy(matrix, x, y)
+            if not (-3 <= X <= length+3 and -3 <= Y <= width+3):
+                continue
+            score = confidence
+            if previous and 0 < t-previous[0] <= 0.25:
+                distance = math.hypot(X-previous[1], Y-previous[2])
+                score += 0.35*max(0, 1-distance/(1+42*(t-previous[0])))
+            if best is None or score > best[0]:
+                best = (score, [x, y])
+        # Keine Alternative im Feld: ursprünglichen Messwert behalten.
+        if best and best[1] != fr["b"]:
+            fr["b"] = best[1]
+            changed += 1
+        X, Y = _xy(matrix, *fr["b"][:2])
+        if -3 <= X <= length+3 and -3 <= Y <= width+3:
+            previous = (t, X, Y)
+    return changed
+
+
+def run(path, out_path=None, max_speed=MAX_SPEED, max_gap_sec=MAX_GAP_SEC, context=None):
     meta, frames = load(path)
+    changed = 0
+    if context and any(fr.get("ball_candidates") for fr in frames):
+        motion = json.loads(Path(context["motion_path"]).read_text(encoding="utf-8"))
+        changed = select_on_pitch(frames, context["calibration"], motion)
     width = (meta or {}).get("width") or 1920
     before = sum(1 for fr in frames if fr.get("b") and not fr.get("bi"))
     removed = remove_outliers(frames, width, max_speed)
     filled = interpolate(frames, width, max_gap_sec, max_speed)
-    res = {"frames": len(frames), "detected_before": before,
+    res = {"candidate_changes": changed, "frames": len(frames), "detected_before": before,
            "detected": before - removed, "outliers_removed": removed, "interpolated": filled,
            "ball_pct_real": real_ball_pct(frames),
            "ball_pct_with_interp": round(100 * sum(1 for fr in frames if fr.get("b")) / len(frames))

@@ -418,6 +418,23 @@ def pick_marks_interactive(video: str, marks_path: str) -> dict:
 # ─────────────────────────────────────────────────────────────────────────────
 # PREVIEW (Sichtkontrolle; Farbe pro Track-ID, Team-Farben kommen später)
 # ─────────────────────────────────────────────────────────────────────────────
+def _pick_ball(candidates, previous, frame_no, fps, width):
+    """Bei ähnlicher Konfidenz die kurz zuvor beobachtete Spur bevorzugen."""
+    if not candidates:
+        return None
+    def score(box):
+        x1, y1, x2, y2, confidence = box
+        if previous is None:
+            return confidence
+        x, y, f = previous
+        dt = (frame_no-f)/fps
+        if not 0 < dt <= 0.25:
+            return confidence
+        distance = ((x-(x1+x2)/2)**2 + (y-(y1+y2)/2)**2)**0.5
+        return confidence + 0.20 * max(0, 1-distance/(width*(0.02+dt)))
+    return max(candidates, key=score)
+
+
 def _id_color(track_id: int) -> Tuple[int, int, int]:
     # deterministische, gut unterscheidbare Farbe pro ID
     rng = (track_id * 0x9E3779B1) & 0xFFFFFF
@@ -623,7 +640,7 @@ def run(video: str, model_pt: str, cfg: Config,
             t_wall0 = time.perf_counter()
 
         # Ergebnisse aufsplitten: Personen (mit Track-ID) vs. Ball
-        persons, ball = [], None
+        persons, candidates = [], []
         if res.boxes is not None and len(res.boxes) > 0:
             xyxy = res.boxes.xyxy.cpu().numpy().astype(int)
             clss = res.boxes.cls.cpu().numpy().astype(int)
@@ -633,19 +650,18 @@ def run(video: str, model_pt: str, cfg: Config,
             for (x1, y1, x2, y2), cl, cf, tid in zip(xyxy, clss, confs, ids):
                 if cl == cfg.person_class:
                     persons.append((x1, y1, x2, y2, int(tid), float(cf)))
-                elif cl == cfg.ball_class and cf >= cfg.ball_main_conf and (ball is None or cf > ball[4]):
-                    ball = (x1, y1, x2, y2, float(cf))
+                elif cl == cfg.ball_class and cf >= cfg.ball_main_conf:
+                    candidates.append((x1, y1, x2, y2, float(cf)))
 
-        # Ball vom Spezialmodell holen: überschreibt den Ball des Hauptmodells, wenn es
-        # einen findet; findet es nichts, bleibt der Ball des Hauptmodells als Fallback.
+        # Auch Kandidaten des Hauptmodells für die spätere Feldprüfung erhalten.
         if ball_model is not None:
             bres = ball_model.predict(frame, **ball_kwargs)[0]
             if bres.boxes is not None and len(bres.boxes) > 0:
                 bx = bres.boxes.xyxy.cpu().numpy().astype(int)
                 bcf = bres.boxes.conf.cpu().numpy()
-                j = int(bcf.argmax())
-                x1b, y1b, x2b, y2b = bx[j]
-                ball = (int(x1b), int(y1b), int(x2b), int(y2b), float(bcf[j]))
+                for box, score in zip(bx, bcf):
+                    candidates.append((*map(int, box), float(score)))
+        ball = _pick_ball(candidates, last_ball, frame_no, src_fps, width)
 
         # Zoom-Pass: Ball fehlt, aber vor kurzem war er da -> Ausschnitt hochskaliert nachsehen
         if ball is None and crop_model is not None and last_ball is not None:
@@ -662,9 +678,10 @@ def run(video: str, model_pt: str, cfg: Config,
                 if cres.boxes is not None and len(cres.boxes) > 0:
                     bx = cres.boxes.xyxy.cpu().numpy().astype(int)
                     bcf = cres.boxes.conf.cpu().numpy()
-                    j = int(bcf.argmax())
-                    x1b, y1b, x2b, y2b = bx[j]
-                    ball = (int(x1b) + x0, int(y1b) + y0, int(x2b) + x0, int(y2b) + y0, float(bcf[j]))
+                    for (left, top, right, bottom), score in zip(bx, bcf):
+                        candidates.append((int(left)+x0, int(top)+y0, int(right)+x0,
+                                           int(bottom)+y0, float(score)))
+                    ball = _pick_ball(candidates, last_ball, frame_no, src_fps, width)
                     n_crop_hit += 1
         if ball is not None:
             last_ball = ((ball[0] + ball[2]) // 2, (ball[1] + ball[3]) // 2, frame_no)
@@ -679,8 +696,11 @@ def run(video: str, model_pt: str, cfg: Config,
                 rgb = _torso_rgb(frame, x1, y1, x2, y2)
                 if rgb is not None:
                     cols.append([tid, rgb[0], rgb[1], rgb[2]])
-            out_f.write(json.dumps({"f": frame_no, "t": round(frame_no / src_fps, 3),
-                                    "b": bc, "p": pl, "c": cols}) + "\n")
+            row = {"f": frame_no, "t": round(frame_no / src_fps, 3), "b": bc, "p": pl, "c": cols}
+            if len(candidates) > 1:
+                row["ball_candidates"] = [[int((l+r)/2), int((top+bottom)/2), round(score, 4)]
+                                          for l, top, r, bottom, score in candidates]
+            out_f.write(json.dumps(row) + "\n")
 
         # Live-FPS (gleitend über die letzte Sekunde)
         now = time.perf_counter()

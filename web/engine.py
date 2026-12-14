@@ -170,8 +170,14 @@ def _run_post(job, stem):
            "--gap-sec", str(po.get("gap_sec", 2.5)), "--max-speed", str(po.get("max_speed", 0.12)),
            "--color-max", str(po.get("color_max", 30.0)),
            "--ball-speed", str(po.get("ball_speed", 1.0)), "--ball-gap", str(po.get("ball_gap", 1.2))]
+    cal = (matches.get(job.get("match_id")) or {}).get("calibration")
+    motion = Path(job["video"]).with_name(Path(job["video"]).stem + "_motion.json")
+    context = None
+    if cal and motion.is_file():
+        context = json.dumps({"calibration": cal, "motion_path": str(motion)})
+        cmd.append("--context")
     try:
-        r = subprocess.run(cmd, cwd=str(DATA), text=True, capture_output=True)
+        r = subprocess.run(cmd, input=context, cwd=str(DATA), text=True, capture_output=True)
         job_log(job, "[post] " + (r.stdout or "").strip().replace("\n", " | "))
         if r.returncode != 0:
             job_log(job, "[post] FEHLER " + (r.stderr or "")[-800:])

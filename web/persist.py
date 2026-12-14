@@ -355,13 +355,21 @@ def _run_motion(m, work_width=960, step=1, progress=None):
         raise RuntimeError("Keine Tracking-Daten für die Bewegungsschätzung vorhanden.")
     if step > 1:
         recs = recs[::step]
-    res = motion_mod.estimate(job["video"], recs, work_width=work_width, progress=progress)
-    Path(_motion_path(job)).write_text(json.dumps(res), encoding="utf-8")
+    res = motion_mod.estimate(job["video"], recs, work_width=work_width, progress=progress,
+                              reference_t=(m.get("calibration") or {}).get("ref_t"))
+    path = Path(_motion_path(job))
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(res), encoding="utf-8")
+    tmp.replace(path)
     _MOTION_CACHE.pop(_motion_path(job), None)
     q = sorted(v for v in res["quality"].values() if v >= 0)
     med = q[len(q) // 2] if q else 0
     m["motion"] = {"ref_f": res["ref_f"], "frames": len(res["frames"]),
                    "median_inliers": int(med),
+                   "method": res.get("method"),
+                   "direct_frames": res.get("direct_frames", 0),
+                   "fallback_frames": res.get("fallback_frames", 0),
+                   "lost_frames": res.get("lost_frames", 0),
                    "fps": res["fps"], "work_width": work_width,
                    "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
     save_match_meta(m)

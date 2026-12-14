@@ -57,6 +57,7 @@
       <img id="fimg" alt="Standbild" draggable="false">
       <div class="dot" id="dot"></div>
     </div>
+    {% include "_lupe.html" %}
     <p class="hint">Ball anklicken (Punkt lässt sich neu setzen), dann „Ball — weiter".</p>
     <div class="lbtns">
       <button class="big" id="bBall" disabled>✓ Ball — weiter</button>
@@ -81,6 +82,8 @@
   function start(j){ jid=j; pick.style.display="none"; lab.style.display="block"; next(); }
 
   async function next(){
+    frameLoupe.hide();
+    frameLoupe.setTarget("Ballmitte markieren");
     pt=null; dot.style.display="none"; bBall.disabled=true; lmsg.textContent="";
     img.removeAttribute("src");
     try{
@@ -96,10 +99,11 @@
 
   fbox.addEventListener("click",(e)=>{
     if(!img.src) return;
-    const r=img.getBoundingClientRect();
-    const x=(e.clientX-r.left)/r.width, y=(e.clientY-r.top)/r.height;
-    if(x<0||x>1||y<0||y>1) return;
+    if (!img.complete || !img.naturalWidth) return;
+    const point=frameLoupe.pixel(e);
+    const x=(point.x+.5)/img.naturalWidth, y=(point.y+.5)/img.naturalHeight;
     pt={x,y};
+    frameLoupe.setTarget("Ballmitte korrigieren");
     dot.style.left=(x*100)+"%"; dot.style.top=(y*100)+"%"; dot.style.display="block";
     bBall.disabled=false;
   });

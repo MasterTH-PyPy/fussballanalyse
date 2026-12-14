@@ -123,30 +123,26 @@ def _xy(matrix, x, y):
 Sample = namedtuple("Sample", "t x y owner part")
 
 
-def _samples(frames, width, height, teams, project, pause):
-    radius = 1.8 if project else POSS_RADIUS * width
-    limit = 42 if project else 2.4 * width
-    part, prev = 0, None
+def _observations(frames, width, height, teams, project, pause):
+    radius = 2.2 if project else POSS_RADIUS * width
+    part = outside = 0
     for fr in frames:
         t = fr["t"]
         if not fr.get("b") or fr.get("bi") or (pause and pause[0] <= t < pause[1]):
             continue
         matrix = project(fr["f"]) if project else None
         if project and matrix is None:
-            prev = None
             part += 1
             continue
         x, y = _xy(matrix, *fr["b"][:2])
         margin = 1 if project else 0
         if not (-margin <= x <= width+margin and -margin <= y <= height+margin):
-            prev = None
-            part += 1
-            continue
-        if prev is not None:
-            dt = t - prev.t
-            if (not 0 < dt <= 0.30 or math.hypot(x-prev.x, y-prev.y) > limit*dt
-                    or (pause and prev.t < pause[0] and t >= pause[1])):
+            # Maximal drei einzelne Außenmessungen bis zur Rückkehr zulassen.
+            outside += 1
+            if outside == 4:
                 part += 1
+            continue
+        outside = 0
         owner, nearest = None, radius
         for pid, px, py in fr.get("p") or []:
             if pid < 0 or teams.get(str(pid)) == "ref":
@@ -157,8 +153,40 @@ def _samples(frames, width, height, teams, project, pause):
             distance = math.hypot(px-x, py-y)
             if distance <= nearest:
                 owner, nearest = pid, distance
-        prev = Sample(t, x, y, owner, part)
-        yield prev
+        yield Sample(t, x, y, owner, part)
+
+
+def _samples(frames, width, height, teams, project, pause):
+    """Kurze Ausreißer nur bei belegter Rückkehr zur vorherigen Spur verwerfen."""
+    obs = list(_observations(frames, width, height, teams, project, pause))
+    limit = 42 if project else 2.4 * width
+
+    def connected(a, b):
+        dt = b.t-a.t
+        return (a.part == b.part and 0 < dt <= 0.30 + 1e-9
+                and not (pause and a.t < pause[0] and b.t >= pause[1])
+                and math.hypot(b.x-a.x, b.y-a.y) <= limit*dt)
+
+    i = part = 0
+    prev = None
+    while i < len(obs):
+        p = obs[i]
+        if prev is not None and not connected(prev, p):
+            # Maximal drei Fehldetektionen. Ein einzelner Rücksprung reicht
+            # nicht: Auch der folgende Messpunkt muss die Rückkehr bestätigen.
+            for j in range(i+1, min(i+4, len(obs)-1)):
+                q = obs[j]
+                if q.t-prev.t > 0.20 + 1e-9 or q.t <= prev.t:
+                    break
+                if (connected(prev, q) and connected(q, obs[j+1])
+                        and math.hypot(q.x-prev.x, q.y-prev.y) <= limit*0.67*(q.t-prev.t)):
+                    i, p = j, q
+                    break
+            if not connected(prev, p):
+                part += 1
+        yield p._replace(part=part)
+        prev = p
+        i += 1
 
 
 def _segments(points):
@@ -235,6 +263,24 @@ def _shot(path, width, height, pitch, defended):
     return best
 
 
+def _controlled(segs, pts, pitch):
+    # Kurze Unterbrechungen ohne fremden Kontakt beim selben Spieler bündeln.
+    grouped = []
+    for s in segs:
+        if s["owner"] is None:
+            continue
+        if grouped:
+            prev = grouped[-1]
+            a, b = pts[prev["end"]], pts[s["start"]]
+            if (a.owner == b.owner and a.part == b.part and b.t-a.t <= 0.16
+                    and (not pitch or math.hypot(b.x-a.x, b.y-a.y) <= 2.5)):
+                prev.update(t1=b.t, end=s["end"], n=prev["n"]+s["n"])
+                continue
+        grouped.append(s.copy())
+    hold = 0.12 if pitch else HOLD_MIN_SEC
+    return [s for s in grouped if s["n"] >= 3 and s["t1"]-s["t0"] >= hold-1e-9]
+
+
 def detect(meta, frames, teams=None, calibration=None, motion=None, pause=None, side_home=None):
     teams = teams or {}
     project = _projector(calibration or {}, motion or {})
@@ -244,8 +290,7 @@ def detect(meta, frames, teams=None, calibration=None, motion=None, pause=None, 
         w, h = float(meta.get("width") or 1920), float(meta.get("height") or 1080)
     pts = list(_samples(frames, w, h, teams, project, pause))
     segs = _segments(pts)
-    controlled = [s for s in segs if s["owner"] is not None and s["n"] >= 3
-                  and s["t1"]-s["t0"] >= HOLD_MIN_SEC-1e-9]
+    controlled = _controlled(segs, pts, bool(project))
     passes, shots = [], []
     for i, seg in enumerate(controlled):
         start = seg["end"]
@@ -289,6 +334,8 @@ def detect(meta, frames, teams=None, calibration=None, motion=None, pause=None, 
     }
     return {
         "actions": actions, "counts": counts,
+        "tracking": {"samples": len(pts), "stable_contacts": len(controlled),
+                     "breaks": pts[-1].part if pts else 0},
         "coordinates": "pitch" if project else "image", "team_check": bool(teams),
         "ball_pct": round(100 * ball_frames / len(frames)) if frames else 0,
         "owned_pct": round(100 * owned / ball_frames) if ball_frames else 0,
