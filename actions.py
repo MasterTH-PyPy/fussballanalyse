@@ -6,6 +6,10 @@ Baut auf derselben <video>_analysis.jsonl wie events.py auf (Ball- und
 Spielerpositionen pro Frame, Zeit in absoluten Videosekunden) und erzeugt
 daraus diskrete Aktionen:
 
+  Mit Spielkontext werden die Fußpunkte und der Ball über den Kameraausgleich
+  ins kalibrierte Feld projiziert. Ohne Kalibrierung gelten Bildschwellen.
+  Interpolierte Punkte gelten nicht als eigenständige Beobachtungen.
+
   Stufe 1 — Balltrajektorie: Ballweg über die Frames (Richtung, Tempo).
   Stufe 2 — Ballbesitz: nächster Spieler am Ball je Frame -> Besitzsegmente.
             * Pass   = Ballbesitz wechselt von Spieler A zu Spieler B
@@ -29,22 +33,25 @@ Nutzung:
 """
 
 import argparse
+import math
+import sys
+from bisect import bisect_left
+from collections import namedtuple
 import json
 from pathlib import Path
 
 # ── Schwellen (normiert auf Bildbreite, Zeiten in Sekunden) ───────────────────
-POSS_RADIUS   = 0.055   # Spieler gilt als ballführend, wenn so nah am Ball
+POSS_RADIUS   = 0.035   # Spieler gilt als ballführend, wenn so nah am Ball
 HOLD_MIN_SEC  = 0.24    # Mindestdauer eines Besitzsegments (entprellt Flackern)
-PASS_MAX_SEC  = 5.0     # max. Zeit zwischen Ballverlust und -gewinn für einen Pass
+PASS_MAX_SEC  = 2.8     # max. Zeit zwischen Ballverlust und -gewinn für einen Pass
 PASS_MIN_LEN  = 0.05    # Mindest-Balllaufweg für einen Pass
 PASS_SHORT    = 0.16    # < kurzer Pass
 PASS_LONG     = 0.38    # >= langer Pass / Flanke
 SHOT_SPEED    = 0.60    # Balltempo (Bildbreiten/s), ab dem ein schneller Ball zählt
 GOAL_ZONE     = 0.12    # äußere 12 % der Breite = Tornähe
 GOAL_LINE     = 0.05    # äußere 5 % = an der Torlinie (Torschuss/Chance)
-GOAL_Y        = (0.15, 0.85)   # vertikales Band, in dem das Tor ungefähr liegt
 SHOT_COOLDOWN = 1.5     # Mindestabstand zwischen zwei Schuss-Markern
-SHOT_MAX_GAP  = 2.5     # Schuss muss kurz nach einem Ballkontakt passieren
+SHOT_MAX_GAP  = 1.4     # Schuss muss kurz nach einem Ballkontakt passieren
 
 
 def load(path):
@@ -70,98 +77,207 @@ def fmt_ts(sec):
     return f"{m:02d}:{s:02d}"
 
 
-def _nearest_player(ball, players, w):
-    """ID und Distanz (normiert) des nächsten Spielers zum Ball; (None, inf) wenn keiner."""
-    bx, by = ball
-    best_id, best_d = None, float("inf")
-    for pid, px, py in players:
-        d = (((bx - px) ** 2 + (by - py) ** 2) ** 0.5) / w
-        if d < best_d:
-            best_id, best_d = pid, d
-    return best_id, best_d
+def _projector(cal, motion):
+    """Bild -> stabilisiertes Feld in Metern, oder None für die Bildheuristik."""
+    if not (cal.get("H_img2pitch") and cal.get("pitch") and cal.get("ref_t") is not None
+            and motion.get("frames")):
+        return None
+    import calib
+    import numpy as np
+    keys = sorted(map(int, motion["frames"]))
+    quality = motion.get("quality") or {}
+
+    def matrix(f):
+        i = bisect_left(keys, f)
+        key = min(keys[max(0, i-1):i+1], key=lambda k: abs(k-f))
+        if quality.get(str(key), quality.get(key, 1)) <= 0:
+            return None
+        return np.asarray(motion["frames"][str(key)], float).reshape(3, 3)
+
+    ref = matrix(round(cal["ref_t"] * (motion.get("fps") or 25)))
+    if ref is None:
+        return None
+    try:
+        anchor = calib.anchor_img2pitch(cal["H_img2pitch"], ref)
+    except (ValueError, np.linalg.LinAlgError):
+        return None
+
+    def at(f):
+        mat = matrix(f)
+        return None if mat is None else (anchor @ mat).ravel().tolist()
+
+    return at
 
 
-def possession_segments(frames, w):
-    """Besitz je Ballframe -> zusammenhängende Segmente eines Spielers."""
-    raw = []
+def _xy(matrix, x, y):
+    if matrix is None:
+        return x, y
+    d = matrix[6]*x + matrix[7]*y + matrix[8]
+    if abs(d) < 1e-9:
+        return math.inf, math.inf
+    return ((matrix[0]*x + matrix[1]*y + matrix[2])/d,
+            (matrix[3]*x + matrix[4]*y + matrix[5])/d)
+
+
+# Für Feldkoordinaten in Metern, im Bild in Pixeln.
+Sample = namedtuple("Sample", "t x y owner part")
+
+
+def _samples(frames, width, height, teams, project, pause):
+    radius = 1.8 if project else POSS_RADIUS * width
+    limit = 42 if project else 2.4 * width
+    part, prev = 0, None
     for fr in frames:
-        ball = fr.get("b")
-        if not ball:
+        t = fr["t"]
+        if not fr.get("b") or fr.get("bi") or (pause and pause[0] <= t < pause[1]):
             continue
-        pid, d = _nearest_player(ball, fr.get("p") or [], w)
-        owner = pid if (pid is not None and d <= POSS_RADIUS) else None
-        raw.append((fr["t"], owner, ball[0] / w, ball[1]))
+        matrix = project(fr["f"]) if project else None
+        if project and matrix is None:
+            prev = None
+            part += 1
+            continue
+        x, y = _xy(matrix, *fr["b"][:2])
+        margin = 1 if project else 0
+        if not (-margin <= x <= width+margin and -margin <= y <= height+margin):
+            prev = None
+            part += 1
+            continue
+        if prev is not None:
+            dt = t - prev.t
+            if (not 0 < dt <= 0.30 or math.hypot(x-prev.x, y-prev.y) > limit*dt
+                    or (pause and prev.t < pause[0] and t >= pause[1])):
+                part += 1
+        owner, nearest = None, radius
+        for pid, px, py in fr.get("p") or []:
+            if pid < 0 or teams.get(str(pid)) == "ref":
+                continue
+            px, py = _xy(matrix, px, py)
+            if project and not (-0.5 <= px <= width+0.5 and -0.5 <= py <= height+0.5):
+                continue
+            distance = math.hypot(px-x, py-y)
+            if distance <= nearest:
+                owner, nearest = pid, distance
+        prev = Sample(t, x, y, owner, part)
+        yield prev
+
+
+def _segments(points):
     segs = []
-    for t, owner, bxn, by in raw:
-        if segs and segs[-1]["owner"] == owner:
-            s = segs[-1]
-            s["t1"], s["x1"], s["y1"], s["n"] = t, bxn, by, s["n"] + 1
+    for i, p in enumerate(points):
+        if i and p.part == points[i-1].part and p.owner == points[i-1].owner:
+            segs[-1].update(t1=p.t, end=i, n=i-segs[-1]["start"]+1)
         else:
-            segs.append({"owner": owner, "t0": t, "t1": t,
-                         "x0": bxn, "y0": by, "x1": bxn, "y1": by, "n": 1})
+            segs.append(dict(owner=p.owner, t0=p.t, t1=p.t, start=i, end=i, n=1))
     return segs
 
 
-def detect_passes(segs):
-    """Pässe aus aufeinanderfolgenden Besitzsegmenten verschiedener Spieler."""
-    owned = [s for s in segs if s["owner"] is not None
-             and (s["t1"] - s["t0"] >= HOLD_MIN_SEC or s["n"] >= 2)]
-    out = []
-    for a, b in zip(owned, owned[1:]):
-        if a["owner"] == b["owner"]:
-            continue
-        gap = b["t0"] - a["t1"]
-        if gap < 0 or gap > PASS_MAX_SEC:
-            continue
-        length = ((a["x1"] - b["x0"]) ** 2) ** 0.5  # x-Weg genügt als grobe Länge
-        if length < PASS_MIN_LEN:
-            continue
-        kind = ("kurzer Pass" if length < PASS_SHORT
-                else "langer Pass" if length >= PASS_LONG else "Pass")
-        out.append({"t": round((a["t1"] + b["t0"]) / 2, 2), "type": kind,
-                    "from": a["owner"], "to": b["owner"]})
-    return out
+def possession_segments(frames, w):
+    """Ballkontakte für die Spielerszenen im Webinterface."""
+    return _segments(list(_samples(frames, w, math.inf, {}, None, None)))
 
 
-def detect_shots(frames, w, h):
-    """Schüsse: Ball schnell Richtung Tor, im Tor-Höhenband, kurz nach Kontakt."""
-    pts = [(fr["t"], fr["b"][0] / w, fr["b"][1] / h) for fr in frames if fr.get("b")]
-    # Zeitpunkte, zu denen der Ball an einem Spieler war (für "kurz nach Kontakt")
-    contact_t = [fr["t"] for fr in frames if fr.get("b")
-                 and _nearest_player(fr["b"], fr.get("p") or [], w)[1] <= POSS_RADIUS]
-    out, last_t = [], -1e9
-    for (t0, x0, y0), (t1, x1, y1) in zip(pts, pts[1:]):
-        dt = t1 - t0
-        if dt <= 0:
-            continue
-        if abs(x1 - x0) / dt < SHOT_SPEED:
-            continue
-        if not (GOAL_Y[0] <= y1 <= GOAL_Y[1]):          # nur im Tor-Höhenband
-            continue
-        toward_left = x1 < x0 and x1 <= GOAL_ZONE
-        toward_right = x1 > x0 and x1 >= 1 - GOAL_ZONE
-        if not (toward_left or toward_right):
-            continue
-        if t1 - last_t < SHOT_COOLDOWN:
-            continue
-        if contact_t and not any(0 <= t1 - c <= SHOT_MAX_GAP for c in contact_t):
-            continue
-        side = "links" if toward_left else "rechts"
-        goal = "linke Tor" if toward_left else "rechte Tor"   # nach "aufs" gebeugt
-        at_line = x1 <= GOAL_LINE or x1 >= 1 - GOAL_LINE
-        typ = (f"Torschuss/Chance aufs {goal}" if at_line else f"Schuss aufs {goal}")
-        out.append({"t": round(t1, 2), "type": typ, "side": side})
-        last_t = t1
-    return out
+def _pass(path, width, pitch):
+    a, b = path[0], path[-1]
+    dt = b.t-a.t
+    if len(path) < 3 or not 0.12 <= dt <= PASS_MAX_SEC:
+        return None
+    length = math.hypot(b.x-a.x, b.y-a.y)
+    minimum = 2.5 if pitch else PASS_MIN_LEN*width
+    if length < minimum or length/dt < (1.8 if pitch else 0.065*width):
+        return None
+    travel = sum(math.hypot(q.x-p.x, q.y-p.y) for p, q in zip(path, path[1:]))
+    if length < 0.68*travel:
+        return None
+    short, long = (10, 25) if pitch else (PASS_SHORT*width, PASS_LONG*width)
+    kind = "kurzer Pass" if length < short else "langer Pass" if length >= long else "Pass"
+    return {"t": round((a.t+b.t)/2, 2), "type": kind, "from": a.owner, "to": b.owner}
 
 
-def detect(meta, frames):
-    w = float(meta.get("width") or 1920.0)
-    h = float(meta.get("height") or 1080.0)
-    segs = possession_segments(frames, w)
-    passes = detect_passes(segs)
-    shots = detect_shots(frames, w, h)
-    ball_frames = sum(1 for fr in frames if fr.get("b"))
+def _shot(path, width, height, pitch, defended):
+    """Mindestens drei Schritte in Richtung Tormitte nach kontrolliertem Kontakt."""
+    a = path[0]
+    best = None
+    left = right = 0
+    travel = 0.0
+    for i, b in enumerate(path[1:], 1):
+        dt = b.t-a.t
+        if dt > SHOT_MAX_GAP or a.part != b.part or b.owner == a.owner:
+            break
+        travel += math.hypot(b.x-path[i-1].x, b.y-path[i-1].y)
+        step = b.x - path[i-1].x
+        threshold = 0.08 if pitch else 0.002*width
+        left += step < -threshold
+        right += step > threshold
+        if i < 3 or dt < 0.12:
+            continue
+        dx = b.x-a.x
+        if abs(dx) < max(3.0 if pitch else 0.10*width, dt*(9 if pitch else SHOT_SPEED*width)):
+            continue
+        if (left if dx < 0 else right) < 3:
+            continue
+        side = "links" if dx < 0 else "rechts"
+        remaining = b.x if dx < 0 else width-b.x
+        if side == defended or remaining > (7 if pitch else GOAL_ZONE*width):
+            continue
+        if abs(dx) < 0.72*travel:
+            continue
+        # Geradlinige Verlängerung bis zur Torlinie, mit Toleranz für die Projektion.
+        offset = abs(b.y + (b.y-a.y)*remaining/abs(dx) - height/2)
+        if offset > (6 if pitch else 0.23*height):
+            continue
+        target = remaining <= (1.5 if pitch else GOAL_LINE*width) and offset <= (
+            (2.5 if width < 85 else 3.66) if pitch else 0.12*height)
+        goal = "linke Tor" if dx < 0 else "rechte Tor"
+        kind = "Torschuss/Chance" if target else "Schuss"
+        best = {"t": round(b.t, 2), "type": f"{kind} aufs {goal}", "side": side, "from": a.owner}
+        if target:
+            break
+    return best
+
+
+def detect(meta, frames, teams=None, calibration=None, motion=None, pause=None, side_home=None):
+    teams = teams or {}
+    project = _projector(calibration or {}, motion or {})
+    if project:
+        w, h = map(float, calibration["pitch"])
+    else:
+        w, h = float(meta.get("width") or 1920), float(meta.get("height") or 1080)
+    pts = list(_samples(frames, w, h, teams, project, pause))
+    segs = _segments(pts)
+    controlled = [s for s in segs if s["owner"] is not None and s["n"] >= 3
+                  and s["t1"]-s["t0"] >= HOLD_MIN_SEC-1e-9]
+    passes, shots = [], []
+    for i, seg in enumerate(controlled):
+        start = seg["end"]
+        a = pts[start]
+        team = teams.get(str(a.owner))
+        nxt = controlled[i+1] if i+1 < len(controlled) else None
+        end = nxt["start"] if nxt else len(pts)-1
+        b = pts[end]
+        # Kein Pass über eine Beobachtungslücke, einen Gegner oder ein unklar
+        # zugeordnetes Ziel hinweg. Ohne Teamdaten nur geometrische Kandidaten.
+        if nxt and a.part == b.part and a.owner != b.owner and b.t-a.t <= PASS_MAX_SEC:
+            same = team in ("home", "away") and team == teams.get(str(b.owner))
+            if same or not teams:
+                path = pts[start:end+1]
+                if not any(p.owner not in (None, a.owner, b.owner) for p in path):
+                    event = _pass(path, w, bool(project))
+                    if event:
+                        passes.append(event)
+                        continue
+        if teams and team not in ("home", "away"):
+            continue
+        defended = None
+        if project and team and pause and side_home in ("links", "rechts"):
+            flip = (team == "away") != (a.t >= pause[1])
+            defended = ("rechts" if side_home == "links" else "links") if flip else side_home
+        stop = start+1
+        while stop <= end and pts[stop].part == a.part and pts[stop].t-a.t <= SHOT_MAX_GAP:
+            stop += 1
+        shot = _shot(pts[start:stop], w, h, bool(project), defended)
+        if shot and (not shots or shot["t"]-shots[-1]["t"] >= SHOT_COOLDOWN):
+            shots.append(shot)
+    ball_frames = sum(1 for fr in frames if fr.get("b") and not fr.get("bi"))
     owned = sum(s["n"] for s in segs if s["owner"] is not None)
     actions = sorted(passes + shots, key=lambda a: a["t"])
     counts = {
@@ -173,6 +289,7 @@ def detect(meta, frames):
     }
     return {
         "actions": actions, "counts": counts,
+        "coordinates": "pitch" if project else "image", "team_check": bool(teams),
         "ball_pct": round(100 * ball_frames / len(frames)) if frames else 0,
         "owned_pct": round(100 * owned / ball_frames) if ball_frames else 0,
     }
@@ -183,6 +300,7 @@ def main():
     ap.add_argument("analysis", help="<video>_analysis.jsonl von tracker_core.py")
     ap.add_argument("--poss-radius", type=float, help="Ballbesitz-Radius (Bildbreiten-Anteil)")
     ap.add_argument("--shot-speed", type=float, help="Mindest-Balltempo für Schuss (Bildbreiten/s)")
+    ap.add_argument("--context", action="store_true", help="Spielkontext der Web-App als JSON auf stdin")
     args = ap.parse_args()
 
     global POSS_RADIUS, SHOT_SPEED
@@ -192,9 +310,13 @@ def main():
         SHOT_SPEED = args.shot_speed
 
     meta, frames = load(args.analysis)
-    if len(frames) < 3:
-        raise SystemExit("Zu wenige Frames in der Analyse.")
-    res = detect(meta, frames)
+    context = json.load(sys.stdin) if args.context else {}
+    for key in ("teams", "motion"):
+        source = context.pop(key + "_path", None)
+        if source:
+            data = json.loads(Path(source).read_text(encoding="utf-8"))
+            context[key] = data.get("tracks", {}) if key == "teams" else data
+    res = detect(meta, frames, **context)
 
     base = Path(args.analysis).with_suffix("")
     json_path = Path(str(base) + "_actions.json")
@@ -204,12 +326,13 @@ def main():
     lines = ["Fußballanalyse — Aktionen (Pässe/Schüsse)",
              f"Video: {meta.get('video')}  |  Ball erkannt: {res['ball_pct']}%  |  "
              f"davon am Spieler: {res['owned_pct']}%", "=" * 60]
+    lines.append("Koordinaten: " + res["coordinates"] + " | Teamprüfung: " + str(res["team_check"]))
     for k, v in res["counts"].items():
         lines.append(f"  {k:<22} {v}")
     lines.append("-" * 60)
     lines.append(f"{'ZEIT':<8} TYP")
     for a in res["actions"]:
-        extra = (f"  (#{a['from']}->#{a['to']})" if "from" in a else "")
+        extra = (f"  (#{a['from']}->#{a['to']})" if "to" in a else "")
         lines.append(f"{fmt_ts(a['t']):<8} {a['type']}{extra}")
     text = "\n".join(lines)
     Path(str(base) + "_actions.txt").write_text(text + "\n", encoding="utf-8")
