@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Analyse — {{ (match.home ~ ' vs ' ~ match.away) if match else job.filename }}</title>
 <link rel="stylesheet" href="/static/style.css">
+<meta name="theme-color" content="{{ brand_accent }}">
 <link rel="stylesheet" href="/branding.css">
 <style>
 #skList li, #umarks li, #scenes li{cursor:pointer}
@@ -20,7 +21,7 @@
 .sug{display:flex;gap:.6rem;align-items:center;border:1px solid var(--border);border-radius:9px;padding:.4rem;margin:.35rem 0;background:var(--surface)}
 .sug .th{position:relative;width:150px;flex:0 0 150px;cursor:pointer}
 .sug .th img{width:100%;display:block;border-radius:6px;background:#000}
-.sug .th i{position:absolute;width:18px;height:18px;border:3px solid #22c55e;border-radius:50%;transform:translate(-50%,-100%);box-shadow:0 0 0 2px #000}
+.sug .th i{position:absolute;width:18px;height:18px;border:3px solid var(--accent);border-radius:50%;transform:translate(-50%,-100%);box-shadow:0 0 0 2px #000}
 .sug .tx{flex:1;font-size:.9rem}
 .sug button{padding:.35rem .6rem}
 </style>

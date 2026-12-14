@@ -101,7 +101,10 @@ def vid_for_host(host, vereine=None):
                 sub = rest.split(".")[-1] if rest else ""
                 break
         else:
-            return None
+            # Host unter keiner eingetragenen Basis-Domain (Einstellung fehlt/veraltet, z. B.
+            # neue Domain): trotzdem das erste Label als Vereins-Subdomain versuchen.
+            parts = host.split(".")
+            sub = parts[0] if len(parts) >= 3 else ""
     else:
         parts = host.split(".")
         sub = parts[0] if len(parts) >= 3 else ""

@@ -1,13 +1,42 @@
-<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KI-Testcenter — {{ (brand_name ~ " · ") if brand_name }}{{ sport_name }}analyse</title>
+<link rel="stylesheet" href="/static/style.css">
+<meta name="theme-color" content="{{ brand_accent }}">
+<link rel="stylesheet" href="/branding.css">
 {% if state.running %}<meta http-equiv="refresh" content="8">{% endif %}
-<title>KI-Testcenter</title><style>body{font:16px system-ui;background:#101d2c;color:#edf5ff;max-width:980px;margin:5vh auto;padding:1rem}a{color:#78e6cd}button,section{background:#20354b;color:white;padding:1rem;border:0;border-radius:12px;margin:1rem 0;overflow:auto}button{background:#19735d;cursor:pointer}button:disabled{opacity:.5}td,th{text-align:left;padding:.6rem;border-bottom:1px solid #46617b}</style>
-<a href="{{ url_for('admin') }}">← Administration</a><h1>KI-Testcenter</h1>
-<p>{{ gpu_count }} konfigurierte GPUs · drei Varianten je GPU, nacheinander. Währenddessen keine Analysen starten.</p>
-{% if base %}Referenz: {{ base.created }} · {{ base.params.model }} · {{ base.params.imgsz }} px{% else %}Zuerst unter GPU-Selbsttest einen Referenzclip anlegen.{% endif %}
-<form method="post"><button {{ 'disabled' if state.running or not base }}>Vergleich starten</button></form>
-{% if state.running %}Läuft: {{ state.step }}{% endif %}
-<p>Ballquote = Frames mit Ball. Track-Anzahl ist keine ID-Wechselrate. Laufzeiten enthalten Modellstart. Keine Aussage zur Trefferpräzision ohne Referenzmarkierungen.</p>
-<a href="?download=1">Letzte 20 Berichte als JSON</a>
-{% for report in reports %}<section><b>{{ report.start }} · {{ report.params.model }} · Referenz {{ report.reference }}</b>
-<table><tr><th>GPU<th>Variante<th>Frames<th>Spieler/Bild<th>Ball %<th>Tracks<th>Sekunden<th>Fehler</tr>
-{% for r in report.rows %}<tr><td>{{ r.gpu }}<td>{{ r.variant }}<td>{{ r.frames }}<td>{{ r.players }}<td>{{ r.ball_pct }}<td>{{ r.tracks }}<td>{{ r.elapsed }}<td>{{ r.error or '' }}</tr>{% endfor %}</table></section>{% endfor %}</html>
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}{{ sport_icon }} {{ sport_name }}<b>analyse</b></div>
+  <div class="right">{% if nav %}{% include "_nav.html" %}{% endif %}</div>
+</div>
+<div class="wrap">
+  <p><a class="back" href="{{ url_for('admin') }}">← Administration</a></p>
+  <h1>KI-Testcenter</h1>
+  <p class="hint">{{ gpu_count }} konfigurierte GPUs · drei Varianten je GPU (ByteTrack, BoT-SORT, BoT-SORT + GMC), nacheinander. Währenddessen keine Analysen starten.</p>
+  <div class="box">
+    <p>{% if base %}Referenz: {{ base.created }} · {{ base.params.model }} · {{ base.params.imgsz }} px{% else %}Zuerst unter GPU-Selbsttest einen Referenzclip anlegen.{% endif %}</p>
+    <form method="post" class="row" style="gap:.8rem;align-items:center">
+      <button {{ 'disabled' if state.running or not base }}>Vergleich starten</button>
+      {% if state.running %}<span class="hint"><b>Läuft:</b> {{ state.step }}</span>{% endif %}
+      <a href="?download=1">Letzte 20 Berichte als JSON</a>
+    </form>
+    <p class="hint">Ballquote = Frames mit Ball. Track-Anzahl ist keine ID-Wechselrate. Laufzeiten enthalten Modellstart. Keine Aussage zur Trefferpräzision ohne Referenzmarkierungen.</p>
+  </div>
+  {% for report in reports %}
+  <div class="box" style="overflow:auto">
+    <b>{{ report.start }} · {{ report.params.model }} · Referenz {{ report.reference }}</b>
+    <table>
+      <tr><th>GPU</th><th>Variante</th><th>Frames</th><th>Spieler/Bild</th><th>Ball %</th><th>Tracks</th><th>Sekunden</th><th>fps</th><th>Fehler</th></tr>
+      {% for r in report.rows %}<tr><td>{{ r.gpu }}</td><td>{{ r.variant }}</td><td>{{ r.frames }}</td><td>{{ r.players }}</td><td>{{ r.ball_pct }}</td><td>{{ r.tracks }}</td><td>{{ r.elapsed }}</td>
+        <td>{{ (r.frames / r.elapsed) | round(1) if r.frames and r.elapsed else '' }}</td><td class="err">{{ r.error or '' }}</td></tr>{% endfor %}
+    </table>
+  </div>
+  {% endfor %}
+</div>
+</body>
+</html>

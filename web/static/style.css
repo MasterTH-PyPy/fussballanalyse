@@ -41,7 +41,7 @@ label.f,.editgrid label,.grid label{display:block;color:var(--muted);font-size:.
 label.ck{color:#cdd4dc}
 input,select,textarea{width:100%;padding:.62rem .72rem;font:inherit;background:var(--surface2);
   color:var(--text);border:1px solid var(--border);border-radius:9px}
-input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px rgba(34,197,94,.15)}
+input:focus,select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent)}
 input[type=checkbox]{width:auto;accent-color:var(--accent)}
 input[type=number]{width:5rem}
 .grid,.editgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1rem;margin:.6rem 0}
@@ -124,7 +124,7 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 .rchart{position:relative;height:170px;margin:.6rem 0 .2rem}
 .rchart.noanalyse{height:54px}
 .rcurve{width:100%;height:100%;display:block}
-.rcurve .area{fill:rgba(34,197,94,.16)}
+.rcurve .area{fill:color-mix(in srgb, var(--accent) 16%, transparent)}
 .rcurve .line{fill:none;stroke:var(--accent);stroke-width:2}
 .flags{position:absolute;inset:0;pointer-events:none}
 .flag{position:absolute;bottom:0;transform:translateX(-50%);pointer-events:auto;cursor:help}

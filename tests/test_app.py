@@ -170,7 +170,12 @@ r = c.post("/match/new", data={"home": "SKV", "away": "TSV", "date": "2026-11-01
 mid = r.headers["Location"].rsplit("/", 1)[-1]
 m = A.matches[mid]
 # Video: synthetisches mini.mp4 muss existieren (tests/make_video.py)
-src = Path("/tmp/fa/mini.mp4")
+src = Path(os.environ.get("MINI_VIDEO", "/tmp/fa/mini.mp4"))
+if not src.exists():                   # z. B. in der CI: kleines Testvideo selbst erzeugen
+    import subprocess
+    src.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
+                    "-t", "1.6", "-c:v", "mpeg4", "-q:v", "5", str(src)], check=True)
 check(src.exists(), "mini.mp4 vorhanden")
 with open(src, "rb") as f:
     r = c.post(f"/match/{mid}/upload", data={"video": (f, "mini.mp4")}, content_type="multipart/form-data")
@@ -728,7 +733,25 @@ with A.app.test_request_context("/", base_url="http://analyse.skv-test.de"):
 with A.app.test_request_context("/", base_url="http://fussballanalyse.de"):
     check(A.subdomain_vid() is None, "Hauptdomain ohne Verein")
 with A.app.test_request_context("/", base_url="http://skv.fremd.de"):
-    check(A.subdomain_vid() is None, "fremder Host ohne Verein")
+    check(A.subdomain_vid() == vid, "Host unter nicht eingetragener Basis-Domain: Subdomain-Label greift trotzdem")
+with A.app.test_request_context("/", base_url="http://gibtsnicht.fremd.de"):
+    check(A.subdomain_vid() is None, "unbekanntes Label ohne Verein")
+# Design zieht sich durch: jede Seite bindet branding.css ein, auch Fehlerseiten
+c.post("/verein/style", data={"id": vid, "css": "", "subdomain": "skv", "sport": "fussball", "domains": "analyse.skv-test.de",
+                              "accent": "#ff8800", "accent2": "#cc6600"})
+_host = {"base_url": "http://skv.fussballanalyse.de"}
+c.post("/login", data={"username": "admin", "password": "geheim123"}, **_host)     # Sitzung gilt je Host
+r = c.get("/login", **_host)
+r = c.get("/branding.css", **_host)
+check(b"--accent:#ff8800" in r.data and r.headers.get("Cache-Control") == "no-cache", "branding.css: Vereinsfarben per Host, nicht gecacht")
+for _url in ("/", "/admin", "/team", f"/match/{mid}", f"/job/{jid}", f"/match/{mid}/report", "/datenschutz", "/analyse", f"/match/{mid}/draw",
+             "/admin/ki-testcenter", "/gibt-es-nicht", f"/match/{mid}/upload_window"):
+    r = c.get(_url, **_host)
+    check(b"/branding.css" in r.data, f"Vereinsdesign auf {_url} ({r.status_code})")
+r = c.get("/gibt-es-nicht", **_host)
+check(r.status_code == 404 and b"Nicht gefunden" in r.data and b'theme-color" content="#ff8800"' in r.data, "404 im Vereinsdesign")
+r = c.get("/api/job/gibtsnicht", headers={"Accept": "application/json"})
+check(r.status_code == 404 and r.is_json, "API-Fehler bleiben JSON")
 check(A.verein_url(vid) == "https://analyse.skv-test.de", "Vereins-URL = eigene Domain")
 c.post("/verein/style", data={"id": vid, "css": "", "subdomain": "skv", "sport": "fussball", "domains": ""})
 check(A.verein_url(vid) == "https://skv.fussballanalyse.de", "Vereins-URL = Subdomain unter Hauptdomain")

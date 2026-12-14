@@ -508,7 +508,11 @@ def branding_css():
         out.append(":root{ " + "; ".join(decl) + "; }")
     if v.get("css"):
         out.append(v["css"])
-    return app.response_class("\n".join(out), mimetype="text/css")
+    resp = app.response_class("\n".join(out), mimetype="text/css")
+    # je Host/Anmeldung verschieden: nicht zwischen Vereinen aus dem Cache bedienen
+    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Vary"] = "Cookie, Host"
+    return resp
 
 
 @app.route("/branding/logo/<vid>")
@@ -530,7 +534,24 @@ def _branding_ctx():
     u = cur()
     nav = {"user": u, "analyze": can_analyze(), "admin": is_admin()} if u else None
     return {"brand_logo": (url_for("branding_logo", vid=vid) if v.get("logo") else None),
+            "brand_name": v.get("name") or "", "brand_accent": v.get("accent") or "#22c55e",
             "sport_name": sp["name"], "sport_icon": sp["icon"], "nav": nav}
+
+
+@app.errorhandler(400)
+@app.errorhandler(403)
+@app.errorhandler(404)
+@app.errorhandler(409)
+def _error_page(e):
+    """Fehlerseiten im Vereinsdesign (statt der nackten Werkzeug-Seite). API/AJAX bleibt JSON."""
+    code = getattr(e, "code", 500)
+    msg = getattr(e, "description", "") or ""
+    if request.path.startswith("/api/") or request.is_json \
+            or request.accept_mimetypes.best == "application/json" \
+            or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        return jsonify(error=msg, code=code), code
+    titles = {400: "Ungültige Anfrage", 403: "Kein Zugriff", 404: "Nicht gefunden", 409: "Gerade nicht möglich"}
+    return render_template("error.html", code=code, title=titles.get(code, "Fehler"), msg=msg), code
 
 
 @app.route("/admin/presets", methods=["POST"])
@@ -1112,7 +1133,7 @@ def ki_testcenter():
             abort(409, 'Referenzclip fehlt, GPU nicht konfiguriert oder Test läuft.')
         audit('ki_benchmark', '')
         return redirect(url_for('ki_testcenter'))
-    reports = selftest.store.kv_get('ki_reports') or []
+    reports = store.kv_get('ki_reports') or []
     if request.args.get('download'):
         response = jsonify(reports)
         response.headers['Content-Disposition'] = 'attachment; filename=benchmark.json'

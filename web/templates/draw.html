@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Skizze — {{ m.home }} vs {{ m.away }}</title>
+<link rel="stylesheet" href="/branding.css">
+<meta name="theme-color" content="{{ brand_accent }}">
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:#0a0f0a;color:#e5e7eb;font-family:system-ui,sans-serif;
@@ -17,7 +19,7 @@
   button,a.btn{padding:.45rem .8rem;border-radius:8px;border:1px solid #2b3b2b;
        background:#1c262c;color:#e5e7eb;cursor:pointer;text-decoration:none;font-size:1rem}
   button:hover,a.btn:hover{border-color:#3b5bdb}
-  #save{background:#15803d;border-color:#15803d}
+  #save{background:var(--accent2,#15803d);border-color:var(--accent2,#15803d)}
   .hint{opacity:.7;font-size:.9rem}
   .stage{flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center;padding:8px}
   canvas{max-width:100%;max-height:100%;background:#0a0f0a;border-radius:8px;

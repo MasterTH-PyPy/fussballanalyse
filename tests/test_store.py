@@ -65,10 +65,10 @@ d2 = Path(tempfile.mkdtemp(prefix="fa_meta_"))
 (d2 / "users.json").write_text(json.dumps({"admin": {"hash": "x", "role": "admin"}}))
 (d2 / "groups.json").write_text(json.dumps({"g1": {"verein": "v1", "name": "D1", "players": [], "trainers": []}}))
 env = dict(os.environ, DATA_DIR=str(d2))
-r = subprocess.run([sys.executable, "-c", "import app, store; print(store.kv_get('schema'))"],
+r = subprocess.run([sys.executable, "-c", "import app, store, persist; print(store.kv_get('schema') == persist.SCHEMA_VERSION)"],
                    cwd=str(Path(__file__).resolve().parent.parent / "web"), env=env, text=True, capture_output=True, timeout=120)
 assert r.returncode == 0, r.stderr[-800:]
-assert r.stdout.strip().endswith("3"), r.stdout
+assert r.stdout.strip().endswith("True"), r.stdout     # meta.json (v3) übernommen und auf aktuellen Stand migriert
 assert (d2 / "meta.json.imported").exists() and (d2 / "group_shares.json.imported").exists() \
     and not (d2 / "meta.json").exists() and not (d2 / "group_shares.json").exists(), sorted(p.name for p in d2.iterdir())
 shutil.rmtree(d2)

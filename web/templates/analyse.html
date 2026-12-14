@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Analyseabend</title>
+<link rel="stylesheet" href="/branding.css">
+<meta name="theme-color" content="{{ brand_accent }}">
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:#0a0f0a;color:#e5e7eb;font-family:system-ui,-apple-system,sans-serif}
@@ -12,7 +14,7 @@
   .bar{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:1rem}
   select,button,a.btn{padding:.5rem .8rem;border-radius:8px;border:1px solid #2b3b2b;
        background:#1c262c;color:#e5e7eb;cursor:pointer;text-decoration:none;font-size:1rem}
-  button.primary{background:#15803d;border-color:#15803d}
+  button.primary{background:var(--accent2,#15803d);border-color:var(--accent2,#15803d)}
   button:disabled{opacity:.5;cursor:default}
   .hint{opacity:.7;font-size:.9rem}
   .mlist{display:flex;flex-direction:column;gap:.3rem;max-height:52vh;overflow:auto;

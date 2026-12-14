@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} — {{ (brand_name ~ " · ") if brand_name }}{{ sport_name }}analyse</title>
+<link rel="stylesheet" href="/static/style.css">
+<meta name="theme-color" content="{{ brand_accent }}">
+<link rel="stylesheet" href="/branding.css">
+</head>
+<body>
+<div class="topbar">
+  <div class="brand">{% if brand_logo %}<img src="{{ brand_logo }}" alt="" style="height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px">{% endif %}{{ sport_icon }} {{ sport_name }}<b>analyse</b></div>
+  <div class="right">{% if nav %}{% include "_nav.html" %}{% endif %}</div>
+</div>
+<div class="center" style="min-height:60vh">
+  <div class="card" style="text-align:center">
+    <h1 style="font-size:2.4rem;color:var(--accent)">{{ code }}</h1>
+    <p><b>{{ title }}</b></p>
+    {% if msg %}<p class="hint">{{ msg }}</p>{% endif %}
+    <p style="margin-top:1rem"><a href="/">← zur Startseite</a></p>
+  </div>
+</div>
+</body>
+</html>

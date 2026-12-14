@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ 'Konto anlegen' if first else 'Anmelden' }} — Spielanalyse</title>
+<title>{{ 'Konto anlegen' if first else 'Anmelden' }} — {{ (brand_name ~ ' · ') if brand_name }}{{ sport_name }}analyse</title>
 <link rel="stylesheet" href="/static/style.css">
+<meta name="theme-color" content="{{ brand_accent }}">
 <link rel="stylesheet" href="/branding.css">
 </head>
 <body>

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Technischer Bericht — {{ m.home }} vs {{ m.away }}</title>
 <link rel="stylesheet" href="/static/style.css">
+<meta name="theme-color" content="{{ brand_accent }}">
 <link rel="stylesheet" href="/branding.css">
 <style>
 .zoomable{cursor:zoom-in;transition:outline .1s}
@@ -32,7 +33,7 @@
 
   <!-- Kennzahl-Kacheln -->
   <div class="tiles">
-    <div class="tile"><div class="n" style="color:#22c55e">{{ r.tore }}</div><div>Tore</div></div>
+    <div class="tile"><div class="n" style="color:var(--accent)">{{ r.tore }}</div><div>Tore</div></div>
     <div class="tile"><div class="n" style="color:#3b82f6">{{ r.shots }}</div><div>Schüsse (erkannt)</div></div>
     <div class="tile"><div class="n" style="color:#14b8a6">{{ r.chancen }}</div><div>Chancen</div></div>
     <div class="tile"><div class="n" style="color:#a78bfa">{{ r.passes }}</div><div>Pässe (erkannt)</div></div>
@@ -129,8 +130,8 @@
           <linearGradient id="momentum" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stop-color="#ef4444" stop-opacity="0.85"/>
             <stop offset="35%" stop-color="#f59e0b" stop-opacity="0.65"/>
-            <stop offset="70%" stop-color="#22c55e" stop-opacity="0.35"/>
-            <stop offset="100%" stop-color="#22c55e" stop-opacity="0.08"/>
+            <stop offset="70%" stop-color="var(--accent)" stop-opacity="0.35"/>
+            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.08"/>
           </linearGradient>
         </defs>
         <path d="{{ r.area_path }}" class="area" style="fill:url(#momentum)"/>
@@ -222,7 +223,7 @@
   <div class="box">
     <strong>Wie gut lag die Automatik?</strong>
     <div class="tiles" style="margin-top:.5rem">
-      <div class="tile"><div class="n" style="color:#22c55e">{{ r.quality.recall if r.quality.recall is not none else '—' }} %</div><div>markierte Szenen gefunden<br><span class="hint">{{ r.quality.scenes_hit }} von {{ r.quality.n_scenes }}</span></div></div>
+      <div class="tile"><div class="n" style="color:var(--accent)">{{ r.quality.recall if r.quality.recall is not none else '—' }} %</div><div>markierte Szenen gefunden<br><span class="hint">{{ r.quality.scenes_hit }} von {{ r.quality.n_scenes }}</span></div></div>
       <div class="tile"><div class="n" style="color:#3b82f6">{{ r.quality.precision if r.quality.precision is not none else '—' }} %</div><div>Kandidaten treffend<br><span class="hint">{{ r.quality.highlights_hit }} von {{ r.quality.n_highlights }}</span></div></div>
       {% if r.quality.goals.n %}<div class="tile"><div class="n" style="color:#f59e0b">{{ r.quality.goals.hit }}/{{ r.quality.goals.n }}</div><div>Tore gefunden</div></div>{% endif %}
       {% if r.quality.shots.n_scenes %}<div class="tile"><div class="n" style="color:#a78bfa">{{ r.quality.shots.recall if r.quality.shots.recall is not none else '—' }} %</div><div>Schüsse erkannt<br><span class="hint">{{ r.quality.shots.n_auto }} erkannt / {{ r.quality.shots.n_scenes }} markiert</span></div></div>{% endif %}

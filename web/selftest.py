@@ -197,10 +197,9 @@ def run_on_start():
 
 def benchmark():
     base = baseline()
-    with _LOCK:
-        if STATE['running'] or not base or not REF_VIDEO.is_file() or NUM_GPUS < 1:
-            return False
-        STATE.update(running=True, step='KI-Testcenter', started=time.time())
+    if not base or not REF_VIDEO.is_file() or NUM_GPUS < 1 or not _LOCK.acquire(blocking=False):
+        return False
+    STATE.update(running=True, step='KI-Testcenter', started=time.time())
 
     def work():
         rows = []
@@ -223,7 +222,7 @@ def benchmark():
                     rows.append(row)
             store.kv_set('ki_reports', [report] + (store.kv_get('ki_reports') or [])[:19])
         finally:
-            with _LOCK:
-                STATE.update(running=False, step='')
+            STATE.update(running=False, step='')
+            _LOCK.release()
     threading.Thread(target=work, daemon=True).start()
     return True

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Feldkalibrierung — {{ m.home }} vs {{ m.away }}</title>
 <link rel="stylesheet" href="/static/style.css">
+<meta name="theme-color" content="{{ brand_accent }}">
 <link rel="stylesheet" href="/branding.css">
 </head>
 <body>
@@ -145,7 +146,7 @@ function redraw(){
   var s="";
   if(drawPicks){
     LM.forEach(function(it){ var p=picks[it[0]]; if(!p) return;
-      s+='<circle cx="'+p[0]+'" cy="'+p[1]+'" r="10" fill="#22c55e" stroke="#06240f" stroke-width="3"/>';
+      s+='<circle cx="'+p[0]+'" cy="'+p[1]+'" r="10" fill="var(--accent)" stroke="#06240f" stroke-width="3"/>';
       s+='<text x="'+(p[0]+14)+'" y="'+(p[1]-10)+'" fill="#fff" font-size="22">'+it[0]+'</text>';
     });
   }
@@ -247,7 +248,7 @@ async function saveCalib(){
 }
 function motionBar(pct){
   return '<span style="display:inline-block;width:160px;height:10px;background:#1e2a1e;border-radius:5px;vertical-align:middle;overflow:hidden">'
-    +'<span style="display:block;height:100%;background:#22c55e;width:'+pct+'%"></span></span> '+pct+'%'; }
+    +'<span style="display:block;height:100%;background:var(--accent);width:'+pct+'%"></span></span> '+pct+'%'; }
 async function runMotion(){
   var btn=document.getElementById("mbtn");
   btn.disabled=true;
