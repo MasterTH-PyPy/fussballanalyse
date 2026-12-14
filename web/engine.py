@@ -223,16 +223,27 @@ def _run_events(stem, top):
     return json.loads(Path(stem + "_analysis_highlights.json").read_text(encoding="utf-8"))
 
 
-def _run_actions(stem):
-    """Pässe/Schüsse ableiten (CPU-Nachlauf). Fehler brechen die Analyse nicht ab."""
-    try:
-        ev = subprocess.run(["python", str(ROOT / "actions.py"), stem + "_analysis.jsonl"],
-                            cwd=str(DATA), text=True, capture_output=True)
-        if ev.returncode != 0:
-            return {}
-        return json.loads(Path(stem + "_analysis_actions.json").read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+def _run_actions(stem, job, base, use_teams=True):
+    """Spielkontext für die CPU-Auswertung, auch bei segmentierten Analysen."""
+    match = matches.get(job.get("match_id")) or {}
+    context = {"side_home": match.get("side_home")}
+    if use_teams and Path(stem + "_analysis_teams.json").is_file():
+        context["teams_path"] = stem + "_analysis_teams.json"
+    motion = Path(base + "_motion.json")
+    if motion.is_file() and match.get("calibration"):
+        context.update(calibration=match["calibration"], motion_path=str(motion))
+    marks = match.get("marks") or job.get("marks") or {}
+    fps = match.get("fps") or job.get("fps") or 25
+    if marks.get("ht_start") is not None and marks.get("ht_end") is not None:
+        context["pause"] = [marks["ht_start"]/fps, marks["ht_end"]/fps]
+    ev = subprocess.run(["python", str(ROOT / "actions.py"), stem + "_analysis.jsonl", "--context"],
+                        input=json.dumps(context), cwd=str(DATA), text=True, capture_output=True)
+    if ev.returncode:
+        raise RuntimeError((ev.stderr or ev.stdout or "actions.py fehlgeschlagen")[-1000:])
+    result = json.loads(Path(stem + "_analysis_actions.json").read_text(encoding="utf-8"))
+    job_log(job, "[Aktionen] Koordinaten: " + result["coordinates"]
+            + " | Teamprüfung: " + str(result["team_check"]))
+    return result
 
 
 def _run_teams(stem, team_colors):
@@ -329,9 +340,27 @@ def _half_of(job, t):
     return 1 if t * fps < hs else 2
 
 
+def _refresh_actions(job, stem, parts, missing_teams=()):
+    """Erstlauf und erneute Auswertung nach dem Kamera-Ausgleich."""
+    acts, counts = [], {}
+    for pt in parts:
+        ps = stem + pt["suf"]
+        a = _run_actions(ps, job, stem, ps not in missing_teams)
+        for it in a.get("actions", []):
+            h = pt.get("half") or _half_of(job, it.get("t", 0))
+            if h:
+                it["half"] = h
+            acts.append(it)
+        for k, v in a.get("counts", {}).items():
+            counts[k] = counts.get(k, 0) + v
+    acts.sort(key=lambda x: x.get("t", 0))
+    job["actions"], job["action_counts"] = acts, counts
+
+
 def _collect_results(job, stem, parts):
     """Events/Aktionen/Teams je Teil rechnen und zusammenführen."""
-    hls, acts, counts = [], [], {}
+    hls = []
+    missing_teams = set()
     tmap, tcounts, tmode = {}, {}, "leer"
     ball_pcts = []
     for pt in parts:
@@ -344,15 +373,10 @@ def _collect_results(job, stem, parts):
             if h:
                 it["half"] = h
             hls.append(it)
-        a = _run_actions(ps)
-        for it in a.get("actions", []):
-            h = pt.get("half") or _half_of(job, it.get("t", 0))
-            if h:
-                it["half"] = h
-            acts.append(it)
-        for k, v in a.get("counts", {}).items():
-            counts[k] = counts.get(k, 0) + v
         tr = _run_teams(ps, _match_colors(job))
+        if not tr:
+            missing_teams.add(ps)
+            job_log(job, "[Aktionen] Keine Teamdaten für " + Path(ps).name)
         tmap.update(tr.get("tracks", {}))
         for k, v in tr.get("counts", {}).items():
             tcounts[k] = tcounts.get(k, 0) + v
@@ -360,10 +384,15 @@ def _collect_results(job, stem, parts):
     hls.sort(key=lambda x: -x.get("score", 0))
     for i, it in enumerate(hls, 1):
         it["rank"] = i
-    acts.sort(key=lambda x: x.get("t", 0))
+    try:
+        _refresh_actions(job, stem, parts, missing_teams)
+    except Exception as exc:
+        if job.get("status") == "done":
+            raise
+        job_log(job, f"[Aktionen] Fehler bei der Erkennung: {exc}")
+        job["actions"], job["action_counts"] = [], {}
     job["highlights"] = hls
     job["ball_pct"] = round(sum(ball_pcts) / len(ball_pcts)) if ball_pcts else None
-    job["actions"], job["action_counts"] = acts, counts
     job["teams"], job["team_counts"], job["team_mode"] = tmap, tcounts, tmode
 
 
