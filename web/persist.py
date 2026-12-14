@@ -12,7 +12,7 @@ from pathlib import Path
 
 from core import DATA, NUM_GPUS, job_parts, jobs, matches
 from auth import GROUP_SHARES_FILE, _is_new_groups, edit_users, load_groups, load_users, load_vereine, save_vereine
-from engine import _half_of, _merge_post, save_job_meta, video_meta
+from engine import _half_of, _merge_post, _refresh_actions, job_log, save_job_meta, video_meta
 import motion as motion_mod   # noqa: E402  (Projektroot, sys.path in core)
 import store   # noqa: E402  (Projektroot, sys.path in core)
 
@@ -365,6 +365,12 @@ def _run_motion(m, work_width=960, step=1, progress=None):
                    "fps": res["fps"], "work_width": work_width,
                    "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M")}
     save_match_meta(m)
+    if (m.get("calibration") or {}).get("H_img2pitch") and job.get("status") == "done":
+        try:
+            stem, _ = _analysis_files(job)
+            _refresh_actions(job, stem, job_parts(job))
+        except Exception as exc:
+            job_log(job, f"[Aktionen] Aktualisierung nach Kamera-Ausgleich fehlgeschlagen: {exc}")
     return m["motion"]
 
 
