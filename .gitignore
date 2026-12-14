@@ -45,3 +45,5 @@ app.db-wal
 app.db-shm
 *.json.imported
 data/reference/
+*.swp
+*.swo

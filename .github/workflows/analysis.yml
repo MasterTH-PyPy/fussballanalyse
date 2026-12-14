@@ -14,7 +14,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: pip install flask numpy opencv-python-headless==4.11.0.86
       - run: python -m compileall -q web tests *.py
-      - run: PYTHONPATH=.:web python -m unittest tests/test_accuracy.py tests/test_actions.py tests/test_metrics.py tests/test_heatmaps.py
+      - run: PYTHONPATH=.:web python -m unittest tests/test_accuracy.py tests/test_actions.py tests/test_metrics.py tests/test_heatmaps.py tests/test_ballspur.py tests/test_camera_alignment.py
       - run: python tests/test_store.py
       - run: DATA_DIR=$(mktemp -d)/data python tests/test_app.py
   image:
