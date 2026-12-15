@@ -98,3 +98,21 @@ class OverlayMaskTests(unittest.TestCase):
         self.assertEqual(motion._frame_mask(h, w, [], "unbekannt").tolist(), alle.tolist())
         own = motion._frame_mask(h, w, [], [(0.5, 0.5, 1, 1)])
         self.assertEqual((own[75, 150], own[25, 50]), (0, 255))
+
+
+class CircleLandmarkTests(unittest.TestCase):
+    def test_circle_points_improve_depth(self):
+        import calib
+        L, W, r = 75.0, 55.0, 7.0
+        lm = calib.landmarks(L, W)
+        self.assertEqual(lm["Mittelkreis oben"], [L / 2, W / 2 - calib.default_circle_radius(L, W)])
+        self.assertEqual(len(calib.pitch_model(L, W, r)["circle"]), 48)
+        self.assertAlmostEqual(max(y for _, y in calib.pitch_model(L, W, r)["circle"]), W / 2 + r, places=2)
+        # Kamera sieht nur die hintere Feldhälfte: mit Mittelpunkt + Kreispunkten bleibt die Projektion exakt
+        true = np.array([[9.0, 1.5, 300.0], [0.4, 3.0, 420.0], [0.0, 0.004, 1.0]])
+        pts = [[0, 0], [L, 0], [L / 2, 0], [L / 2, W / 2], [L / 2, W / 2 - r], [L / 2, W / 2 + r], [11, W / 2 - 9], [L - 11, W / 2 - 9]]
+        img = calib.apply_h(true, pts).tolist()
+        res = calib.build(img, pts, L, W)
+        self.assertLess(res["error_m"], 0.01)
+        near = calib.apply_h(np.array(res["H_img2pitch"]), calib.apply_h(true, [[L / 2, W]]))
+        self.assertLess(float(np.linalg.norm(near - [[L / 2, W]])), 0.05)

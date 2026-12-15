@@ -20,9 +20,7 @@ def _intensity_series(job, n=140):
     """Geglättete Intensitätskurve aus der Analyse-JSONL (wie events.py), auf 0..1 normiert."""
     if not job:
         return []
-    stem = str(Path(job["video"]).with_suffix(""))
-    files = ([stem + "_h1_analysis.jsonl", stem + "_h2_analysis.jsonl"]
-             if job.get("split") and job.get("has_ht") else [stem + "_analysis.jsonl"])
+    _, files = _analysis_files(job)        # auch parallele Segmente (_s1 … _sN), nicht nur Halbzeiten
     series = []
     for fp in files:
         if not Path(fp).exists():

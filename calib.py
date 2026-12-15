@@ -54,14 +54,19 @@ def pitch_size(players_per_team):
         int(players_per_team or 0), (100.0, 64.0))
 
 
-def pitch_model(L, W):
+def default_circle_radius(L, W):
+    """Mittelkreis-Radius, wenn keiner eingetragen ist: 9,15 m auf dem Großfeld, sonst kleiner."""
+    return min(9.15, W / 3)
+
+
+def pitch_model(L, W, circle_radius=None):
     """Linien des Feldmodells als Segmente [[x1,y1,x2,y2],...] + Mittelkreis-Polygon.
     Ursprung in einer Ecke, x entlang Länge (0..L), y entlang Breite (0..W)."""
     segs = [
         [0, 0, L, 0], [L, 0, L, W], [L, W, 0, W], [0, W, 0, 0],   # Außenlinie
         [L / 2, 0, L / 2, W],                                      # Mittellinie
     ]
-    r = min(9.15, W / 3)
+    r = float(circle_radius) if circle_radius else default_circle_radius(L, W)
     circle = [[L / 2 + r * np.cos(a), W / 2 + r * np.sin(a)]
               for a in np.linspace(0, 2 * np.pi, 48)]
     return {"segments": segs, "circle": circle}
@@ -74,6 +79,9 @@ def landmarks(L, W):
         "Ecke unten-rechts": [L, W], "Ecke unten-links": [0, W],
         "Mittellinie oben": [L / 2, 0], "Mittellinie unten": [L / 2, W],
         "Mittelpunkt": [L / 2, W / 2],
+        # Schnittpunkte Mittelkreis x Mittellinie: im Bild gut zu treffen und mitten im Feld
+        "Mittelkreis oben": [L / 2, W / 2 - default_circle_radius(L, W)],
+        "Mittelkreis unten": [L / 2, W / 2 + default_circle_radius(L, W)],
     }
 
 

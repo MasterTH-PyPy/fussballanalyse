@@ -329,7 +329,8 @@ def match_calibrate(mid):
                         "H_img2pitch": res["H_img2pitch"], "H_pitch2img": res["H_pitch2img"],
                         "error_m": res["error_m"], "ref_t": round(ref_t, 3),
                         "box_depth": _num("box_depth", 16.5), "box_width": _num("box_width", 40.32),
-                        "pen_dist": _num("pen_dist", 11.0)}
+                        "pen_dist": _num("pen_dist", 11.0),
+                        "circle_radius": _num("circle_radius", calib_mod.default_circle_radius(float(pitch[0]), float(pitch[1])))}
     save_match_meta(m)
     return jsonify(ok=True, error_m=res["error_m"], H_pitch2img=res["H_pitch2img"])
 

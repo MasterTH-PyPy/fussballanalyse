@@ -458,6 +458,7 @@ metr = A.job_metrics(job, m)
 check(metr and metr["teams"].get("home", {}).get("distance_m", 0) > 1000, f"Metrik: {metr and metr['teams']}")
 # Einblendungsmaske: Standard aus Einstellungen, je Spiel über die Kalibrierung
 r = c.get(f"/match/{mid}/calibration")
+check(b"Mittelkreis oben (auf der Mittellinie)" in r.data and b'id="pR"' in r.data, "Kalibrierung: Mittelkreis-Punkte und Radius")
 check(r.status_code == 200 and b'id="movl"' in r.data and b'<option value="alle" selected' in r.data, "Kalibrierung: Auswahl der Einblendungsmaske")
 check(A.match_overlay(m) == "alle", "Standard-Maske")
 _st = A.load_settings(); _st["motion_overlay"] = "veo"; A.save_settings(_st)
