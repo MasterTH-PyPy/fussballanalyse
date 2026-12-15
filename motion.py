@@ -82,9 +82,10 @@ def _step_homography(kpA, desA, kpB, desB, min_inliers=18):
 # Feste Einblendungen je Kamerasystem, als Bildanteile (x0, y0, x1, y1). Sie bewegen sich
 # beim Schwenk nicht mit und würden den Abgleich verfälschen. "alle" = bisheriges Verhalten.
 _VEO = [(0.83, 0.83, 1.0, 1.0)]                              # Logo unten rechts
-_XBOTGO = [(0.0, 0.0, 0.44, 0.17), (0.0, 0.88, 0.22, 1.0)]   # Spielstand/Uhr oben links, Logo unten links
+# XbotGo (Falcon): Spielstand oben links, Uhrzeit unten links, Logo unten rechts
+_XBOTGO = [(0.0, 0.0, 0.44, 0.17), (0.0, 0.88, 0.22, 1.0), (0.80, 0.90, 1.0, 1.0)]
 OVERLAYS = {"alle": _VEO + _XBOTGO, "xbotgo": _XBOTGO, "veo": _VEO, "keine": []}
-OVERLAY_LABELS = {"alle": "alle bekannten (Veo + XbotGo)", "xbotgo": "XbotGo (Spielstand oben links, Logo unten links)",
+OVERLAY_LABELS = {"alle": "alle bekannten (Veo + XbotGo)", "xbotgo": "XbotGo (Spielstand oben links, Uhrzeit unten links, Logo unten rechts)",
                   "veo": "Veo (Logo unten rechts)", "keine": "keine Einblendungen"}
 
 

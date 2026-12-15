@@ -93,7 +93,7 @@ class OverlayMaskTests(unittest.TestCase):
         veo = motion._frame_mask(h, w, [], "veo")
         self.assertEqual((veo[5, 5], veo[95, 195]), (255, 0))
         xb = motion._frame_mask(h, w, [], "xbotgo")
-        self.assertEqual((xb[5, 5], xb[95, 5], xb[95, 195]), (0, 0, 255))
+        self.assertEqual((xb[5, 5], xb[95, 5], xb[95, 195], xb[80, 195]), (0, 0, 0, 255))   # Logo unten rechts, kleiner als die Veo-Ecke
         self.assertTrue((motion._frame_mask(h, w, [], "keine") == 255).all())
         self.assertEqual(motion._frame_mask(h, w, [], "unbekannt").tolist(), alle.tolist())
         own = motion._frame_mask(h, w, [], [(0.5, 0.5, 1, 1)])

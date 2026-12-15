@@ -29,7 +29,10 @@ def scene():
     for name, p in CONES.items():
         x, y = calib.apply_h(H_TRUE, [p])[0]
         x, y = int(round(x)), int(round(y))
-        cv2.fillPoly(img, [np.array([[x - 9, y], [x + 9, y], [x, y - 18]])], (0, 120, 255))   # orange Pylone, Fuß bei (x, y)
+        if p[1] == 0:        # hintere Reihe: flache Scheibe, klein (wie Hütchen in der Ferne)
+            cv2.ellipse(img, (x, y - 2), (7, 2), 0, 0, 360, (0, 120, 255), -1)
+        else:                # orange Pylone, Fuß bei (x, y)
+            cv2.fillPoly(img, [np.array([[x - 9, y], [x + 9, y], [x, y - 18]])], (0, 120, 255))
         pos[name] = (x, y)
     return img, pos
 

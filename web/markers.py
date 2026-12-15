@@ -8,6 +8,7 @@ erwarteten Position) bzw. der Nutzer."""
 import cv2
 import numpy as np
 
+SAT, VAL = 95, 95        # Mindest-Sättigung/-Helligkeit eines Markers (ferne Hütchen sind blasser)
 COLORS = (("rot", 0, 8), ("orange", 8, 22), ("gelb", 22, 34), ("blau", 95, 130), ("pink", 140, 170), ("rot", 170, 181))
 
 
@@ -20,19 +21,25 @@ def detect(img, max_markers=120):
     grass = ((H >= 35) & (H <= 90) & (S >= 40) & (V >= 40)).astype(np.uint8)
     cand = np.zeros((h, w), np.uint8)
     for _, lo, hi in COLORS:
-        cand |= ((H >= lo) & (H < hi) & (S >= 110) & (V >= 110)).astype(np.uint8)
-    cand = cv2.morphologyEx(cand, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+        cand |= ((H >= lo) & (H < hi) & (S >= SAT) & (V >= VAL)).astype(np.uint8)
+    # Neongelb liegt im Farbton am Rasen, ist aber viel heller
+    cand |= ((H >= 34) & (H < 45) & (S >= 120) & (V >= 190)).astype(np.uint8)
+    grass[cand > 0] = 0
+    # flache Scheiben in der Ferne sind nur 2-3 Pixel hoch: waagrecht schließen statt öffnen
+    cand = cv2.morphologyEx(cand, cv2.MORPH_CLOSE, np.ones((1, 3), np.uint8))
     n, _, stats, _ = cv2.connectedComponentsWithStats(cand, 8)
     # Rasenanteil in der Umgebung über ein Integralbild (schnell für viele Kandidaten)
     integ = cv2.integral(grass)
-    amin, amax = max(6, 10 * scale * scale), 2600 * scale * scale
+    amin, amax = max(5, 4 * scale * scale), 2600 * scale * scale
     maxdim = 0.035 * w
     out = []
     for i in range(1, n):
         x, y, bw, bh, area = stats[i]
         if not (amin <= area <= amax) or max(bw, bh) > maxdim:
             continue
-        if bw > 4 * bh or bh > 4 * bw or area < 0.3 * bw * bh:       # Linienstücke, dünne Kanten
+        # Hütchen sind oft flache Scheiben (breit, niedrig); hohe schmale Flecken und lange
+        # Linienstücke sind keine
+        if bw > 8 * bh or bh > 2.5 * bw or area < 0.3 * bw * bh:
             continue
         pad = int(max(bw, bh) * 1.5) + 4
         x0, y0, x1, y1 = max(0, x - pad), max(0, y - pad), min(w, x + bw + pad), min(h, y + bh + pad)
@@ -41,11 +48,11 @@ def detect(img, max_markers=120):
         if ring <= 0 or g / ring < 0.55:                              # nicht auf dem Rasen
             continue
         patch = hsv[y:y + bh, x:x + bw].reshape(-1, 3)
-        sel = patch[(patch[:, 1] >= 110) & (patch[:, 2] >= 110)]
+        sel = patch[(patch[:, 1] >= SAT) & (patch[:, 2] >= VAL)]
         if not len(sel):
             continue
         hue = int(np.median(sel[:, 0]))
-        color = next((c for c, lo, hi in COLORS if lo <= hue < hi), "?")
+        color = next((c for c, lo, hi in COLORS if lo <= hue < hi), "gelb" if 34 <= hue < 45 else "?")
         out.append({"x": round(x + bw / 2, 1), "y": round(float(y + bh), 1), "color": color,
                     "w": int(bw), "h": int(bh), "_s": float(sel[:, 1].mean()) * area ** 0.5})
     out.sort(key=lambda m: -m["_s"])
