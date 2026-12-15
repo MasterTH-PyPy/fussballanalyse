@@ -20,8 +20,8 @@ strong{font-weight:700}
 .topbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;
   gap:1rem;padding:.85rem 1.4rem;background:rgba(18,23,30,.82);backdrop-filter:blur(10px);
   border-bottom:1px solid var(--border)}
-.topbar .brand{font-weight:800;font-size:1.05rem;letter-spacing:.01em;color:var(--text)}
-.topbar .brand b{color:var(--accent)}
+.topbar .brand{font-weight:800;font-size:1.05rem;letter-spacing:.01em;color:var(--text);white-space:nowrap;flex:0 0 auto}
+.topbar .brand b{color:var(--accent-text,var(--accent))}
 .topbar .right{font-size:.86rem;color:var(--muted);display:flex;gap:.3rem .9rem;
   align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .topbar .right a{padding:.2rem .15rem;border-bottom:2px solid transparent}
@@ -114,7 +114,7 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 .hl li.manual{border-left:3px solid var(--accent)}
 .hl li.shot{border-left:3px solid #f59e0b}
 .clip{margin-left:.5rem;text-decoration:none;color:var(--muted);cursor:pointer}
-.clip:hover{color:var(--accent)}
+.clip:hover{color:var(--accent-text,var(--accent))}
 
 /* Technischer Bericht */
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:.7rem;margin:.8rem 0}
@@ -148,7 +148,7 @@ canvas{position:absolute;top:0;left:0;pointer-events:none}
 .chip.in{background:var(--surface2);border-color:var(--accent2)}
 .chip.in .x{border:none;background:none;color:var(--muted);font-size:1.05rem;line-height:1;cursor:pointer;padding:0}
 .chip.in .x:hover{color:#ffb4b4}
-.chip.out{color:var(--accent);border-style:dashed}
+.chip.out{color:var(--accent-text,var(--accent));border-style:dashed}
 .chip.out:hover{background:var(--surface2);border-style:solid}
 .chip.act{outline:2px solid var(--accent);background:var(--surface2)}
 

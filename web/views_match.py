@@ -239,6 +239,13 @@ def match_frame(mid):
         t = max(0.0, float(request.args.get("t", "0")))
     except ValueError:
         t = 0.0
+    return send_file(str(frame_png(m, t)), mimetype="image/png", conditional=False)
+
+
+def frame_png(m, t):
+    """Standbild zum Zeitpunkt t als PNG-Datei (gecacht in data/clips) — dieselbe Datei für
+    Anzeige, Farb-Pipette und Marker-Erkennung, damit die Pixel übereinstimmen."""
+    mid = m["id"]
     cdir = DATA / "clips"
     cdir.mkdir(exist_ok=True)
     out = cdir / f"frame_{mid}_{int(t * 1000)}.png"
@@ -249,7 +256,7 @@ def match_frame(mid):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0 or not out.exists():
             abort(500, "Frame konnte nicht erstellt werden.")
-    return send_file(str(out), mimetype="image/png", conditional=False)
+    return out
 
 
 @app.route("/match/<mid>/clip")
@@ -330,6 +337,9 @@ def match_calibrate(mid):
                         "error_m": res["error_m"], "ref_t": round(ref_t, 3),
                         "box_depth": _num("box_depth", 16.5), "box_width": _num("box_width", 40.32),
                         "pen_dist": _num("pen_dist", 11.0),
+                        "custom_points": [{"name": str(c.get("name", ""))[:40], "x": float(c.get("x", 0)), "y": float(c.get("y", 0))}
+                                          for c in (data.get("custom_points") or [])[:30] if isinstance(c, dict)],
+                        "frames_used": int(data.get("frames_used") or 1),
                         "circle_radius": _num("circle_radius", calib_mod.default_circle_radius(float(pitch[0]), float(pitch[1])))}
     save_match_meta(m)
     return jsonify(ok=True, error_m=res["error_m"], H_pitch2img=res["H_pitch2img"])

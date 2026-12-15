@@ -61,7 +61,23 @@
           <p class="hint" style="margin:.2rem 0">Großfeld: 16,5 × 40,32 m, Elfmeter 11 m, Mittelkreis 9,15 m. Kleinfeld (7er/9er) weicht je
             Verband ab — nur Punkte anklicken, deren Maße stimmen. Mehr gut verteilte Punkte = genauere Meter.</p>
         </details>
+        <details style="margin:.2rem 0 .6rem"><summary class="hint">Eigener Punkt (Pylone, Bodenmarker) mit gemessener Lage</summary>
+          <div class="row" style="gap:.5rem;margin:.4rem 0;flex-wrap:wrap;align-items:flex-end">
+            <label class="hint">Name <input id="cpN" maxlength="40" placeholder="Pylone 16er links" style="width:9.5rem"></label>
+            <label class="hint">m ab linker Torlinie <input type="number" id="cpX" step="0.1" style="width:4.5rem"></label>
+            <label class="hint">m ab oberer Seitenlinie <input type="number" id="cpY" step="0.1" style="width:4.5rem"></label>
+            <button type="button" onclick="addCustom()">＋ Punkt</button>
+          </div>
+          <p class="hint" style="margin:.2rem 0">„Oben" ist die Seitenlinie, die im Bild hinten liegt (wie bei „Ecke oben-links"). Eigene Punkte stehen unten in der Liste; × entfernt sie.</p>
+        </details>
         <strong>Referenzpunkte</strong>
+        <div class="row" style="gap:.8rem;margin:.4rem 0;flex-wrap:wrap;align-items:center">
+          <label class="hint" style="display:inline-flex;align-items:center;gap:.3rem"><input type="checkbox" id="snap" checked onchange="redraw()"> an erkannten Markern einrasten</label>
+          <button type="button" id="sugg" onclick="suggestRest()" disabled title="Ab 4 gesetzten Punkten: offene Punkte auf erkannte Pylonen/Marker legen">✨ Rest vorschlagen</button>
+          <button type="button" onclick="resetPicks()">Punkte zurücksetzen</button>
+        </div>
+        <p class="hint" style="margin:.2rem 0">Zeigt die Kamera nie das ganze Feld: Punkte in mehreren Standbildern setzen (z. B. Schwenk links, Mitte, rechts).
+          Das erste Bild ist die Referenz, weitere Bilder werden per Direktvergleich dorthin umgerechnet — sie brauchen gemeinsamen Hintergrund mit der Referenz.</p>
         <div id="pickTarget" role="status" style="margin:.6rem 0;padding:.6rem .75rem;background:#302916;border-left:3px solid #ffc933;color:#ffdc68;font-weight:650"></div>
         <div class="chips" id="lmchips" style="margin:.4rem 0"></div>
         <p class="hint" id="count">0 Punkte gesetzt</p>
@@ -84,6 +100,7 @@
         <p class="hint" style="margin:0 0 .5rem">Spielstand, Uhr und Logo bewegen sich beim Schwenk nicht mit und stören den Abgleich. Nur ausblenden,
           was die Kamera wirklich einblendet — jeder ausgeblendete Bereich fehlt als Bildinformation. Gilt auch für den Direktvergleich.</p>
         <button type="button" id="mbtn" onclick="runMotion()">🎥 Kamera-Ausgleich berechnen</button>
+        <button type="button" id="mcancel" class="del" style="display:none" onclick="cancelMotion()">Abbrechen</button>
         <p class="hint" id="mstat" style="margin-top:.5rem">
           {% if m.motion %}{{ m.motion.method or "Älterer Kamera-Ausgleich" }}{% else %}Noch nicht berechnet.{% endif %}
         </p>
@@ -110,13 +127,51 @@ var LM=[["Ecke oben-links","frac",0,0],["Ecke oben-rechts","frac",1,0],["Ecke un
         ["Elfmeterpunkt rechts","right","E",0]];
 function circleR(){ return num("pR", Math.min(9.15, W()/3)); }
 function num(id,d){ var v=parseFloat(document.getElementById(id).value); return isFinite(v)&&v>0?v:d; }
+{% for c in (cal.custom_points if cal and cal.custom_points else []) %}LM.push([{{ c.name|tojson }},"abs",{{ c.x }},{{ c.y }}]);
+{% endfor %}
 function lmPos(it){ var l=L(), w=W(), D=num("pD",16.5), B=num("pB",40.32), E=num("pE",11);
+  if(it[1]==="abs") return [it[2], it[3]];
   if(it[1]==="frac") return [it[2]*l, it[3]*w];
   if(it[1]==="circle") return [l/2, w/2+it[3]*circleR()];
   var dx=(it[2]==="D")?D:(it[2]==="E")?E:it[2];
   var x=(it[1]==="left")?dx:(l-dx), y=w/2+it[3]*B/2;
   return [x,y]; }
 var imgW=0, imgH=0, active=null, picks={}, previewH=null;
+// Mehrere Standbilder: picks liegen immer in Pixeln des Referenzbildes (refT). curM bildet das
+// gerade gezeigte Bild auf das Referenzbild ab (null = es IST das Referenzbild), curMinv zurück.
+var refT=null, curM=null, curMinv=null, frameOk=true, framesUsed={}, markers=[], autoPick={};
+function inv3(m){ var a=m[0][0],b=m[0][1],c=m[0][2],d=m[1][0],e=m[1][1],f=m[1][2],g=m[2][0],h=m[2][1],i=m[2][2];
+  var A=e*i-f*h,B=-(d*i-f*g),C=d*h-e*g,det=a*A+b*B+c*C; if(Math.abs(det)<1e-12) return null;
+  return [[A/det,-(b*i-c*h)/det,(b*f-c*e)/det],[B/det,(a*i-c*g)/det,-(a*f-c*d)/det],[C/det,-(a*h-b*g)/det,(a*e-b*d)/det]]; }
+function toRef(x,y){ return curM ? ap(curM,x,y) : [x,y]; }
+// previewH zeigt ins Referenzbild; im geschwenkten Standbild zusätzlich dorthin umrechnen
+function apV(H,x,y){ return toView(ap(H,x,y)); }
+function toView(p){ return (curMinv && !following) ? ap(curMinv,p[0],p[1]) : p; }
+function addCustom(){
+  var n=document.getElementById("cpN").value.trim(), x=parseFloat(document.getElementById("cpX").value), y=parseFloat(document.getElementById("cpY").value);
+  if(!n || !isFinite(x) || !isFinite(y)){ hintK("Eigener Punkt: Name und beide Maße angeben."); return; }
+  if(LM.some(function(it){return it[0]===n;})){ hintK("Diesen Namen gibt es schon."); return; }
+  LM.push([n,"abs",x,y]); active=n; document.getElementById("cpN").value=""; chips();
+  hintK("Jetzt im Bild auf "+n+" klicken.");
+}
+function resetPicks(){ picks={}; autoPick={}; framesUsed={}; active=null; refT=imgW?shownT:null; curM=curMinv=null; frameOk=true; previewH=null; redraw(); chips();
+  hintK(imgW ? "Punkte zurückgesetzt — dieses Bild ist jetzt die Referenz." : "Punkte zurückgesetzt."); }
+async function suggestRest(){
+  if(!imgW || following || !frameOk) return;
+  var ip=[], pp=[], open={};
+  LM.forEach(function(it){ if(picks[it[0]]){ ip.push(toView(picks[it[0]])); pp.push(lmPos(it)); } else open[it[0]]=lmPos(it); });
+  hintK("Suche Pylonen/Marker …");
+  try{
+    var r=await fetch("/match/"+MIDk+"/calib_suggest",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({t:shownT,image_points:ip,pitch_points:pp,open:open})});
+    var d=await r.json(); if(!r.ok){ hintK(d.error||"Kein Vorschlag möglich."); return; }
+    var n=0; Object.keys(d.suggest).forEach(function(name){ var s=d.suggest[name];
+      picks[name]=toRef(s.x,s.y); autoPick[name]=1; framesUsed[shownT.toFixed(2)]=1; n++; });
+    redraw(); chips();
+    hintK(n ? n+" Punkt(e) vorgeschlagen (gelb umrandet) — bitte prüfen; zum Korrigieren rechts anklicken und neu setzen."
+            : "Kein offener Punkt lag eindeutig auf einem erkannten Marker ("+d.markers+" Marker im Bild).");
+  }catch(e){ hintK("Fehler beim Vorschlagen."); }
+}
 var HAS_MOTION={{ 'true' if m.motion else 'false' }};
 var showDirect=false;
 var Hcal=null, requestId=0, following=false, drawPicks=true, shownT=0;
@@ -143,10 +198,14 @@ function chips(){
     b.textContent=(target===name?"➜ ":picks[name]?"✓ ":"")+name;
     b.onclick=function(){ active=name; chips(); hintK("Jetzt im Bild auf "+name+" klicken."); };
     el.appendChild(b);
+    if(it[1]==="abs"){ var x=document.createElement("button"); x.type="button"; x.className="chip out"; x.textContent="×"; x.title=name+" entfernen";
+      x.onclick=function(){ LM.splice(LM.indexOf(it),1); delete picks[name]; delete autoPick[name]; if(active===name) active=null; redraw(); chips(); };
+      el.appendChild(x); }
   });
-  var n=Object.keys(picks).length;
-  document.getElementById("count").textContent=n+" Punkte gesetzt"+(n<4?" (mind. 4)":"");
+  var n=Object.keys(picks).length, nf=Object.keys(framesUsed).length, na=Object.keys(autoPick).length;
+  document.getElementById("count").textContent=n+" Punkte gesetzt"+(n<4?" (mind. 4)":"")+(nf>1?" · aus "+nf+" Standbildern":"")+(na?" · "+na+" vorgeschlagen":"");
   document.getElementById("save").disabled=following||n<4||!imgW;
+  document.getElementById("sugg").disabled=following||n<4||!imgW||!frameOk;
 }
 function ap(H,x,y){ var a=H[0][0]*x+H[0][1]*y+H[0][2], b=H[1][0]*x+H[1][1]*y+H[1][2],
   c=H[2][0]*x+H[2][1]*y+H[2][2]||1e-9; return [a/c,b/c]; }
@@ -155,22 +214,25 @@ function redraw(){
   var svg=document.getElementById("ov"); if(!imgW){ svg.innerHTML=""; return; }
   var s="";
   if(drawPicks){
-    LM.forEach(function(it){ var p=picks[it[0]]; if(!p) return;
-      s+='<circle cx="'+p[0]+'" cy="'+p[1]+'" r="10" fill="var(--accent)" stroke="#06240f" stroke-width="3"/>';
+    if(document.getElementById("snap").checked && !following){
+      markers.forEach(function(k){ s+='<circle cx="'+k.x+'" cy="'+k.y+'" r="'+Math.max(9,imgW/220)+'" fill="none" stroke="#7dd3fc" stroke-width="2" stroke-dasharray="5 4"/>'; });
+    }
+    LM.forEach(function(it){ var p=picks[it[0]]; if(!p) return; p=toView(p);
+      s+='<circle cx="'+p[0]+'" cy="'+p[1]+'" r="10" fill="var(--accent)" stroke="'+(autoPick[it[0]]?"#ffd33a":"#06240f")+'" stroke-width="'+(autoPick[it[0]]?5:3)+'"/>';
       s+='<text x="'+(p[0]+14)+'" y="'+(p[1]-10)+'" fill="#fff" font-size="22">'+it[0]+'</text>';
     });
   }
   if(previewH){
     var l=L(), w=W();
-    s+=poly([[0,0],[l,0],[l,w],[0,w],[0,0]].map(function(pt){return ap(previewH,pt[0],pt[1]);}),"#ffd33a");
-    s+=poly([[l/2,0],[l/2,w]].map(function(pt){return ap(previewH,pt[0],pt[1]);}),"#ffd33a");
+    s+=poly([[0,0],[l,0],[l,w],[0,w],[0,0]].map(function(pt){return apV(previewH,pt[0],pt[1]);}),"#ffd33a");
+    s+=poly([[l/2,0],[l/2,w]].map(function(pt){return apV(previewH,pt[0],pt[1]);}),"#ffd33a");
     var D=num("pD",16.5), B=num("pB",40.32), y0=w/2-B/2, y1=w/2+B/2;
     if(D<l/2 && B<w){
-      s+=poly([[0,y0],[D,y0],[D,y1],[0,y1]].map(function(pt){return ap(previewH,pt[0],pt[1]);}),"#ffd33a");
-      s+=poly([[l,y0],[l-D,y0],[l-D,y1],[l,y1]].map(function(pt){return ap(previewH,pt[0],pt[1]);}),"#ffd33a");
+      s+=poly([[0,y0],[D,y0],[D,y1],[0,y1]].map(function(pt){return apV(previewH,pt[0],pt[1]);}),"#ffd33a");
+      s+=poly([[l,y0],[l-D,y0],[l-D,y1],[l,y1]].map(function(pt){return apV(previewH,pt[0],pt[1]);}),"#ffd33a");
     }
     var circ=[], r=circleR();
-    for(var a=0;a<=48;a++){ var t=a/48*6.283; circ.push(ap(previewH,l/2+r*Math.cos(t),w/2+r*Math.sin(t))); }
+    for(var a=0;a<=48;a++){ var t=a/48*6.283; circ.push(apV(previewH,l/2+r*Math.cos(t),w/2+r*Math.sin(t))); }
     s+=poly(circ,"#ffd33a");
   }
   svg.innerHTML=s;
@@ -179,15 +241,15 @@ function redraw(){
 function grabFrame(){
   var player=document.getElementById("player");
   var t=(player&&player.currentTime)||0;
-  if(Math.abs(t-shownT)>0.001 && Object.keys(picks).length && !following &&
-     !confirm("Punkte im aktuellen Standbild zurücksetzen? Die gespeicherte Kalibrierung bleibt erhalten.")) return;
   requestId++;
   document.getElementById("compare").style.display="none";
   hintK("Frame wird geladen …");
   var img=document.getElementById("frame");
   img.onload=function(){
-    if(Math.abs(t-shownT)>0.001){ picks={}; }
     imgW=img.naturalWidth; imgH=img.naturalHeight; shownT=t;
+    markers=[]; curM=curMinv=null; frameOk=true;
+    if(refT===null || !Object.keys(picks).length) refT=t;
+    if(!following) loadFrameExtras(t, requestId);
     document.getElementById("ov").setAttribute("viewBox","0 0 "+imgW+" "+imgH);
     document.getElementById("stage").style.display="block";
     document.getElementById("player").currentTime=t;
@@ -232,14 +294,37 @@ async function followAt(t,direct){
     if(!HAS_MOTION) btn.textContent="Erneut vergleichen";
   }catch(err){ if(id===requestId) hintK("Fehler beim Kamera-Ausgleich."); }
 }
+// Marker im Bild suchen und (bei einem weiteren Standbild) die Abbildung aufs Referenzbild holen
+async function loadFrameExtras(t, id){
+  fetch("/match/"+MIDk+"/markers?t="+t.toFixed(2)).then(function(r){return r.json();}).then(function(d){
+    if(id===requestId && d.markers){ markers=d.markers; redraw(); } }).catch(function(){});
+  if(Math.abs(t-refT)<0.001) return;
+  frameOk=false; chips();
+  hintK("Rechne dieses Bild auf das Referenzbild ("+refT.toFixed(1)+" s) um …");
+  try{
+    var r=await fetch("/match/"+MIDk+"/frame_to_ref?t="+t.toFixed(2)+"&ref_t="+refT.toFixed(2)+"&overlay="+encodeURIComponent(document.getElementById("movl").value),{cache:"no-store"});
+    var d=await r.json(); if(id!==requestId) return;
+    var inv=r.ok ? inv3(d.M) : null;
+    if(!inv){ hintK((d.error||"Dieses Bild lässt sich nicht auf die Referenz umrechnen.")+" Punkte hier nicht setzbar — Bild näher an der Referenz wählen oder „Punkte zurücksetzen“."); redraw(); return; }
+    curM=d.M; curMinv=inv; frameOk=true; redraw(); chips();
+    var nx=currentTarget();
+    hintK("Weiteres Standbild ("+d.inliers+" Bildtreffer zur Referenz) — "+(nx ? "ins Bild klicken auf: "+nx : "alle Punkte gesetzt."));
+  }catch(e){ if(id===requestId) hintK("Fehler beim Umrechnen auf das Referenzbild."); }
+}
 function hideFrame(){ requestId++; document.getElementById("compare").style.display="none"; frameLoupe.hide(); document.getElementById("stage").style.display="none"; }
 function clickFrame(e){
   if(!imgW) return;
   if(following){ hintK("Kamera-Folgen ist an — zum Setzen neuer Punkte erst abschalten."); return; }
   const target=currentTarget();
   if(!target){ hintK("Alle Punkte gesetzt. Rechts einen anklicken, um ihn neu zu setzen."); return; }
-  const {x,y}=frameLoupe.pixel(e);
-  picks[target]=[x,y]; active=null; redraw(); chips();
+  if(!frameOk){ hintK("Dieses Bild ist (noch) nicht auf die Referenz umgerechnet — hier keine Punkte setzen."); return; }
+  var {x,y}=frameLoupe.pixel(e), snapped=false;
+  if(document.getElementById("snap").checked && markers.length){
+    var best=null, bd=Math.max(14, imgW*0.012);
+    markers.forEach(function(k){ var dd=Math.hypot(k.x-x,k.y-y); if(dd<bd){ bd=dd; best=k; } });
+    if(best){ x=best.x; y=best.y; snapped=true; }
+  }
+  picks[target]=toRef(x,y); delete autoPick[target]; framesUsed[shownT.toFixed(2)]=1; active=null; redraw(); chips();
   var nx=currentTarget();
   hintK(nx ? (target+" gesetzt. Weiter mit "+nx) : "Alle Punkte gesetzt — jetzt speichern.");
 }
@@ -247,12 +332,14 @@ async function saveCalib(){
   var ip=[], pp=[];
   LM.forEach(function(it){ var name=it[0]; if(picks[name]){ ip.push(picks[name]); pp.push(lmPos(it)); } });
   var r=await fetch("/match/"+MIDk+"/calibrate",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({image_points:ip,pitch_points:pp,pitch:[L(),W()],ref_t:shownT,
-      box_depth:num("pD",16.5),box_width:num("pB",40.32),pen_dist:num("pE",11),circle_radius:circleR()})});
+    body:JSON.stringify({image_points:ip,pitch_points:pp,pitch:[L(),W()],ref_t:refT,
+      box_depth:num("pD",16.5),box_width:num("pB",40.32),pen_dist:num("pE",11),circle_radius:circleR(),
+      frames_used:Math.max(1,Object.keys(framesUsed).length),
+      custom_points:LM.filter(function(it){return it[1]==="abs";}).map(function(it){return {name:it[0],x:it[2],y:it[3]};})})});
   var d=await r.json();
   if(r.ok){ previewH=d.H_pitch2img; drawPicks=true; redraw();
     Hcal=d.H_pitch2img;
-    document.getElementById("result").textContent="Referenz bei "+shownT.toFixed(2)+" s · Abweichung an den gesetzten Punkten "+d.error_m+" m. "
+    document.getElementById("result").textContent="Referenz bei "+refT.toFixed(2)+" s · Abweichung an den gesetzten Punkten "+d.error_m+" m. "
       +(ip.length===4?"Vier Punkte erlauben keine unabhängige Fehlerprüfung. ":"")+"Bitte bei Schwenk und Zoom prüfen.";
   } else { document.getElementById("result").textContent="Fehler: "+(d.error||r.status); }
 }
@@ -267,9 +354,20 @@ async function runMotion(){
   catch(e){ document.getElementById("mstat").textContent="Fehler beim Starten."; btn.disabled=false; return; }
   pollMotion();
 }
+async function cancelMotion(){
+  document.getElementById("mcancel").disabled=true;
+  try{ await fetch("/match/"+MIDk+"/motion_cancel",{method:"POST"}); }catch(e){}
+  document.getElementById("mstat").textContent="Wird abgebrochen …"; cancelling=true;
+}
+var cancelling=false;
 function pollMotion(){
   fetch("/match/"+MIDk+"/motion_progress").then(function(r){return r.json();}).then(function(p){
-    var st=document.getElementById("mstat"), btn=document.getElementById("mbtn");
+    var st=document.getElementById("mstat"), btn=document.getElementById("mbtn"), cb=document.getElementById("mcancel");
+    var busy=(p.state==="queued"||p.state==="running");
+    cb.style.display=busy?"inline-block":"none"; if(!busy) cb.disabled=false;
+    if(cancelling && !busy){ cancelling=false; btn.disabled=false;
+      st.textContent="Abgebrochen."+(HAS_MOTION?" Der bisherige Ausgleich bleibt gültig.":""); return; }
+    if(cancelling && busy){ setTimeout(pollMotion, 1000); return; }
     if(p.state==="queued"){
       btn.disabled=true;
       st.textContent="Wartet in der Warteschlange …";

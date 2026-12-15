@@ -418,20 +418,42 @@ def _nearest_frame(data, f):
     return min(cand, key=lambda k: abs(k - f))
 
 
+class MotionCancelled(Exception):
+    pass
+
+
+def cancel_motion(mid):
+    """Laufenden oder wartenden Kamera-Ausgleich abbrechen. True, wenn etwas zu stoppen war."""
+    prog = _MOTION_PROGRESS.get(mid)
+    if not prog or prog.get("state") not in ("queued", "running"):
+        return False
+    prog["cancel"] = True
+    return True
+
+
 def _motion_worker(mid):
     m = matches.get(mid)
     prog = _MOTION_PROGRESS.get(mid)
     if not m or prog is None:
         return
+    if prog.get("cancel"):                 # schon in der Warteschlange abgebrochen
+        prog.update(state="idle" if m.get("motion") else "error", error="Abgebrochen.")
+        _MOTION_PROGRESS.pop(mid, None)
+        return
     prog["state"] = "running"
 
     def cb(i, n):
         prog["done"], prog["total"] = i, n
+        if prog.get("cancel"):             # wird alle 50 Bilder geprüft
+            raise MotionCancelled()
 
     try:
         info = _run_motion(m, progress=cb)
         prog.update(state="done", info=info, done=prog.get("total", 1) or 1,
                     total=prog.get("total", 1) or 1)
+    except MotionCancelled:
+        # nichts gespeichert: der bisherige Ausgleich (falls vorhanden) bleibt gültig
+        _MOTION_PROGRESS.pop(mid, None)
     except Exception as e:
         prog.update(state="error", error=str(e))
 

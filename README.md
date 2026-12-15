@@ -426,6 +426,23 @@ Jeder Verein hat eigenes Branding (Logo, Farben, Sportart) und wird am aufgerufe
   oben. Mails an diesen Verein verlinken dann auf diese Domain.
 - Download-Links werden immer unter dem Host erzeugt, über den man gerade angemeldet ist.
 
+### Feldkalibrierung: mehrere Standbilder, Pylonen, eigene Punkte
+
+Die Kalibrierung braucht mindestens 4, besser 8–10 Punkte mit bekannter Lage — auch nahe an der
+Kamera, sonst ist die Feldtiefe geraten. Hilfen dafür:
+
+- **Mehrere Standbilder:** Zeigt die Kamera nie das ganze Feld, Punkte in mehreren Bildern setzen
+  (Schwenk links / Mitte / rechts). Das erste Bild ist die Referenz, weitere werden per
+  Direktvergleich dorthin umgerechnet (brauchen gemeinsamen Hintergrund mit der Referenz).
+- **Pylonen/Bodenmarker:** werden im Standbild erkannt (gestrichelte Ringe); Klicks rasten am
+  Fußpunkt ein. Ab 4 gesetzten Punkten legt „Rest vorschlagen" die offenen Punkte auf passende
+  Marker (gelb umrandet, bitte prüfen). Empfehlung am Spieltag: Pylonen an Ecken, Mittellinie
+  oben/unten und den vorderen Strafraumecken, in anderer Farbe als die Seitenlinien-Hütchen.
+- **Eigene Punkte:** beliebiger Punkt mit gemessener Lage (m ab linker Torlinie / oberer
+  Seitenlinie), z. B. für Marker eines Kleinfelds ohne Linien. Strafraummaße und
+  Mittelkreis-Radius sind einstellbar.
+- Der Kamera-Ausgleich lässt sich abbrechen; der bisherige bleibt dann gültig.
+
 ### Download-Link mit Passwort (Weitergabe an andere Vereine)
 
 Auf der Spielseite (Abschnitt „Download-Link") erzeugt jeder, der das Spiel verwalten darf, einen

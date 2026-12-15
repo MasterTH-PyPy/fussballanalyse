@@ -459,6 +459,45 @@ check(metr and metr["teams"].get("home", {}).get("distance_m", 0) > 1000, f"Metr
 # Einblendungsmaske: Standard aus Einstellungen, je Spiel über die Kalibrierung
 r = c.get(f"/match/{mid}/calibration")
 check(b"Mittelkreis oben (auf der Mittellinie)" in r.data and b'id="pR"' in r.data, "Kalibrierung: Mittelkreis-Punkte und Radius")
+check(b'id="sugg"' in r.data and b'id="cpN"' in r.data and b'id="mcancel"' in r.data and b"frame_to_ref" in r.data,
+      "Kalibrierung: Vorschläge, eigene Punkte, Abbrechen, mehrere Standbilder")
+r = c.get(f"/match/{mid}/markers?t=0.5")
+check(r.status_code == 200 and isinstance(r.json["markers"], list) and r.json["width"] == 640, "Marker-Erkennung auf Standbild")
+r = c.get(f"/match/{mid}/frame_to_ref?t=0.4&ref_t=0.4")
+check(r.status_code == 200 and r.json["M"][0][0] == 1.0 and r.json["M"][0][2] == 0.0, "Bild -> Referenzbild (gleiches Bild = Identität)")
+r = c.get(f"/match/{mid}/frame_to_ref?t=999&ref_t=0")
+check(r.status_code == 422 and r.json["error"], "Zeitpunkt außerhalb: saubere Fehlermeldung")
+r = c.post(f"/match/{mid}/calib_suggest", json={"t": 0.5, "image_points": [[1, 1]], "pitch_points": [[0, 0]], "open": {}})
+check(r.status_code == 400, "Vorschlag braucht 4 Punkte")
+r = c.post(f"/match/{mid}/calib_suggest", json={"t": 0.5, "image_points": [[10, 10], [600, 12], [620, 340], [15, 330]],
+                                                "pitch_points": [[0, 0], [70, 0], [70, 50], [0, 50]], "open": {"Mittelpunkt": [35, 25]}})
+check(r.status_code == 200 and isinstance(r.json["suggest"], dict), "Vorschlag-Route")
+_cal_keep = dict(A.matches[mid].get("calibration") or {})
+r = c.post(f"/match/{mid}/calibrate", json={"image_points": [[10, 10], [600, 12], [620, 340], [15, 330], [310, 170]],
+                                            "pitch_points": [[0, 0], [70, 0], [70, 50], [0, 50], [35, 25]], "pitch": [70, 50], "ref_t": 0.4,
+                                            "frames_used": 3, "custom_points": [{"name": "Pylone 16er", "x": 12, "y": 10}]})
+_cal = A.matches[mid]["calibration"]
+check(r.status_code == 200 and _cal["custom_points"] == [{"name": "Pylone 16er", "x": 12.0, "y": 10.0}] and _cal["frames_used"] == 3,
+      "Kalibrierung speichert eigene Punkte und Zahl der Standbilder")
+r = c.get(f"/match/{mid}/calibration")
+check(b'LM.push(["Pylone 16er","abs",12.0,10.0])' in r.data, "eigene Punkte erscheinen wieder")
+if _cal_keep:
+    A.matches[mid]["calibration"] = _cal_keep
+else:
+    A.matches[mid].pop("calibration")
+A.save_match_meta(A.matches[mid])
+# Kamera-Ausgleich abbrechen
+r = c.post(f"/match/{mid}/motion_cancel")
+check(r.status_code == 200 and r.json["cancelled"] is False, "Abbrechen ohne laufenden Ausgleich")
+A.persist._MOTION_PROGRESS[mid] = {"state": "running", "done": 5, "total": 100}
+r = c.post(f"/match/{mid}/motion_cancel")
+check(r.json["cancelled"] is True and A.persist._MOTION_PROGRESS[mid]["cancel"], "Abbrechen setzt Stopp-Marke")
+A.persist._motion_worker.__globals__["_run_motion"], _orig_rm = (lambda m_, progress=None: progress(50, 100)), A.persist._run_motion
+A.persist._motion_worker(mid)
+A.persist._motion_worker.__globals__["_run_motion"] = _orig_rm
+check(mid not in A.persist._MOTION_PROGRESS, "abgebrochener Ausgleich hinterlässt keinen Fehlerzustand")
+check(A.readable_on_dark("#0b1f4d") != "#0b1f4d" and A.readable_on_dark("#22c55e") == "#22c55e", "dunkle Vereinsfarbe wird für Text aufgehellt")
+r = c.get(f"/match/{mid}/calibration")
 check(r.status_code == 200 and b'id="movl"' in r.data and b'<option value="alle" selected' in r.data, "Kalibrierung: Auswahl der Einblendungsmaske")
 check(A.match_overlay(m) == "alle", "Standard-Maske")
 _st = A.load_settings(); _st["motion_overlay"] = "veo"; A.save_settings(_st)

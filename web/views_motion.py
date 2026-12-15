@@ -6,7 +6,9 @@ from flask import abort, jsonify, request
 
 from core import app, matches
 from auth import can_manage, require
-from persist import _MOTION_PROGRESS, _load_motion, _nearest_frame, _start_motion, match_overlay, save_match_meta
+from persist import _MOTION_PROGRESS, _load_motion, _nearest_frame, _start_motion, cancel_motion, match_overlay, save_match_meta
+from views_match import frame_png
+import markers as markers_mod
 
 @app.route("/match/<mid>/motion", methods=["POST"])
 def match_motion(mid):
@@ -22,6 +24,81 @@ def match_motion(mid):
         save_match_meta(m)
     _start_motion(mid)
     return jsonify(ok=True, running=True)
+
+
+@app.route("/match/<mid>/motion_cancel", methods=["POST"])
+def match_motion_cancel(mid):
+    m = matches.get(mid)
+    if not m:
+        abort(404)
+    require(can_manage(m))
+    return jsonify(ok=True, cancelled=cancel_motion(mid))
+
+
+def _float_arg(name, default=0.0):
+    try:
+        return float(request.args.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+@app.route("/match/<mid>/frame_to_ref")
+def match_frame_to_ref(mid):
+    """Kalibrierung über mehrere Standbilder: Abbildung Bild(t) -> Referenzbild(ref_t) per
+    Direktvergleich. Damit lassen sich in einem geschwenkten Bild gesetzte Punkte ins
+    Referenzbild umrechnen — auch wenn die Kamera nie das ganze Feld zeigt."""
+    m = matches.get(mid)
+    if not m or not m.get("video"):
+        abort(404)
+    require(can_manage(m))
+    ov = request.args.get("overlay")
+    try:
+        matrix, n, _ = motion_mod.direct_at(m["video"], _float_arg("ref_t"), _float_arg("t"),
+                                            overlay=ov if ov in motion_mod.OVERLAYS else match_overlay(m))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 422
+    except (ArithmeticError, np.linalg.LinAlgError, motion_mod.cv2.error):
+        return jsonify(error="Direktvergleich nicht berechenbar."), 422
+    return jsonify(ok=True, M=np.asarray(matrix, float).tolist(), inliers=n)
+
+
+@app.route("/match/<mid>/markers")
+def match_markers(mid):
+    """Erkannte Pylonen/Bodenmarker im Standbild (Einrastpunkte für die Kalibrierung)."""
+    m = matches.get(mid)
+    if not m or not m.get("video"):
+        abort(404)
+    require(can_manage(m))
+    img = motion_mod.cv2.imread(str(frame_png(m, max(0.0, _float_arg("t")))))
+    if img is None:
+        return jsonify(error="Standbild nicht lesbar."), 422
+    return jsonify(ok=True, markers=markers_mod.detect(img), width=img.shape[1], height=img.shape[0])
+
+
+@app.route("/match/<mid>/calib_suggest", methods=["POST"])
+def match_calib_suggest(mid):
+    """Aus den schon gesetzten Punkten (mind. 4, im aktuellen Standbild) die Lage der noch
+    offenen Referenzpunkte schätzen und auf erkannte Marker legen."""
+    m = matches.get(mid)
+    if not m or not m.get("video"):
+        abort(404)
+    require(can_manage(m))
+    d = request.get_json(silent=True) or {}
+    ip, pp, wanted = d.get("image_points") or [], d.get("pitch_points") or [], d.get("open") or {}
+    if len(ip) < 4 or len(ip) != len(pp):
+        return jsonify(error="Erst mindestens 4 Punkte in diesem Bild setzen."), 400
+    try:
+        H = calib.homography(pp, ip)
+        img = motion_mod.cv2.imread(str(frame_png(m, max(0.0, float(d.get("t") or 0)))))
+        if img is None:
+            raise ValueError("Standbild nicht lesbar.")
+        found = markers_mod.detect(img)
+        # schon belegte Marker nicht noch einmal vergeben
+        free = [k for k in found if all(abs(k["x"] - p[0]) + abs(k["y"] - p[1]) > 6 for p in ip)]
+        res = markers_mod.suggest(free, H, {str(k): v for k, v in wanted.items()}, img.shape[1])
+    except Exception as exc:
+        return jsonify(error=str(exc)), 422
+    return jsonify(ok=True, suggest=res, markers=len(found))
 
 
 @app.route("/match/<mid>/motion_progress")

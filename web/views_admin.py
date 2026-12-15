@@ -488,6 +488,30 @@ def verein_logo():
     return redirect(url_for("admin"))
 
 
+def readable_on_dark(color, bg=(18, 23, 30), want=4.5):
+    """Vereinsfarbe für Text auf dem dunklen Design: dunkle Töne (z. B. Marineblau) so weit
+    aufhellen, bis der Kontrast zum Hintergrund reicht. Flächen (Buttons) behalten das Original."""
+    m = re.fullmatch(r"#?([0-9a-fA-F]{6}|[0-9a-fA-F]{3})", (color or "").strip())
+    if not m:
+        return color
+    h = m.group(1)
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    rgb = [int(h[i:i + 2], 16) for i in (0, 2, 4)]
+
+    def lum(c):
+        v = [x / 255 for x in c]
+        v = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in v]
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+
+    lb = lum(bg)
+    for step in range(0, 21):
+        c = [round(x + (255 - x) * step / 20) for x in rgb]
+        if (lum(c) + 0.05) / (lb + 0.05) >= want:
+            return "#%02x%02x%02x" % tuple(c)
+    return "#ffffff"
+
+
 @app.route("/branding.css")
 def branding_css():
     v = load_vereine().get(active_vid()) or {}
@@ -498,6 +522,7 @@ def branding_css():
         decl = []
         if a:
             decl.append(f"--accent:{a}")
+            decl.append(f"--accent-text:{readable_on_dark(a)}")
         if a2:
             decl.append(f"--accent2:{a2}")
         if tx:
