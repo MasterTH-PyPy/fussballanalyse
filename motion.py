@@ -85,7 +85,7 @@ _VEO = [(0.83, 0.83, 1.0, 1.0)]                              # Logo unten rechts
 # XbotGo (Falcon): Spielstand oben links, Uhrzeit unten links, Logo unten rechts
 _XBOTGO = [(0.0, 0.0, 0.44, 0.17), (0.0, 0.88, 0.22, 1.0), (0.80, 0.90, 1.0, 1.0)]
 OVERLAYS = {"alle": _VEO + _XBOTGO, "xbotgo": _XBOTGO, "veo": _VEO, "keine": []}
-OVERLAY_LABELS = {"alle": "alle bekannten (Veo + XbotGo)", "xbotgo": "XbotGo (Spielstand oben links, Uhrzeit unten links, Logo unten rechts)",
+OVERLAY_LABELS = {"alle": "alle bekannten (Veo + XbotGo)", "xbotgo": "XbotGo (Spielstand, Uhrzeit, Logo)",
                   "veo": "Veo (Logo unten rechts)", "keine": "keine Einblendungen"}
 
 

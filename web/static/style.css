@@ -208,3 +208,6 @@ ul.plain{list-style:none;padding:0}
 ul.items{list-style:none;padding:0}
 ul.items li{padding:.6rem .7rem;border:1px solid var(--border);border-radius:9px;margin-bottom:.45rem;
   display:flex;justify-content:space-between;align-items:center;background:var(--surface)}
+
+/* Auswahlfelder mit langen Einträgen bleiben in ihrer Box (auch bei style="width:auto") */
+select{max-width:100%;text-overflow:ellipsis}

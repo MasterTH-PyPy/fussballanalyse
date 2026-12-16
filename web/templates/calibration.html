@@ -94,7 +94,7 @@
           „Direktvergleich“ vergleicht das Bild einmalig mit dem Referenzbild, ohne Spielermasken.
           Der Test ändert keine Daten. Prüfe die Mittellinie und die Seitenlinien bei mehreren Schwenks.</p>
         <label class="f">Feste Einblendungen der Kamera ausblenden</label>
-        <select id="movl" style="width:auto;margin-bottom:.5rem">
+        <select id="movl" style="width:100%;margin-bottom:.5rem">
           {% for k, lbl in overlays.items() %}<option value="{{ k }}" {{ 'selected' if k == overlay }}>{{ lbl }}</option>{% endfor %}
         </select>
         <p class="hint" style="margin:0 0 .5rem">Spielstand, Uhr und Logo bewegen sich beim Schwenk nicht mit und stören den Abgleich. Nur ausblenden,
