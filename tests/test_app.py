@@ -172,7 +172,6 @@ m = A.matches[mid]
 # Video: synthetisches mini.mp4 muss existieren (tests/make_video.py)
 src = Path(os.environ.get("MINI_VIDEO", "/tmp/fa/mini.mp4"))
 if not src.exists():                   # z. B. in der CI: kleines Testvideo selbst erzeugen
-    import subprocess
     src.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25",
                     "-t", "1.6", "-c:v", "mpeg4", "-q:v", "5", str(src)], check=True)

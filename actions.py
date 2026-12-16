@@ -77,7 +77,7 @@ def fmt_ts(sec):
     return f"{m:02d}:{s:02d}"
 
 
-def _projector(cal, motion):
+def projector(cal, motion):
     """Bild -> stabilisiertes Feld in Metern, oder None für die Bildheuristik."""
     if not (cal.get("H_img2pitch") and cal.get("pitch") and cal.get("ref_t") is not None
             and motion.get("frames")):
@@ -109,7 +109,7 @@ def _projector(cal, motion):
     return at
 
 
-def _xy(matrix, x, y):
+def project_xy(matrix, x, y):
     if matrix is None:
         return x, y
     d = matrix[6]*x + matrix[7]*y + matrix[8]
@@ -134,7 +134,7 @@ def _observations(frames, width, height, teams, project, pause):
         if project and matrix is None:
             part += 1
             continue
-        x, y = _xy(matrix, *fr["b"][:2])
+        x, y = project_xy(matrix, *fr["b"][:2])
         margin = 1 if project else 0
         if not (-margin <= x <= width+margin and -margin <= y <= height+margin):
             # Maximal drei einzelne Außenmessungen bis zur Rückkehr zulassen.
@@ -147,7 +147,7 @@ def _observations(frames, width, height, teams, project, pause):
         for pid, px, py in fr.get("p") or []:
             if pid < 0 or teams.get(str(pid)) == "ref":
                 continue
-            px, py = _xy(matrix, px, py)
+            px, py = project_xy(matrix, px, py)
             if project and not (-0.5 <= px <= width+0.5 and -0.5 <= py <= height+0.5):
                 continue
             distance = math.hypot(px-x, py-y)
@@ -283,7 +283,7 @@ def _controlled(segs, pts, pitch):
 
 def detect(meta, frames, teams=None, calibration=None, motion=None, pause=None, side_home=None):
     teams = teams or {}
-    project = _projector(calibration or {}, motion or {})
+    project = projector(calibration or {}, motion or {})
     if project:
         w, h = map(float, calibration["pitch"])
     else:

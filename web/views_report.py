@@ -12,10 +12,6 @@ import calib as calib_mod   # noqa: E402  (Projektroot, sys.path in core)
 import events as events_mod   # noqa: E402  (Projektroot, sys.path in core)
 import metrics as metrics_mod   # noqa: E402  (Projektroot, sys.path in core)
 
-REPORT_MARKERS = ("linkes Tor", "rechtes Tor", "Chance", "Ecke", "Freistoß", "Elfmeter",
-                  "Foul", "Gelbe Karte", "Rote Karte", "Abseits", "Parade", "Sonstiges")
-
-
 def _intensity_series(job, n=140):
     """Geglättete Intensitätskurve aus der Analyse-JSONL (wie events.py), auf 0..1 normiert."""
     if not job:

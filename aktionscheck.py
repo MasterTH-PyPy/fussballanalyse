@@ -11,7 +11,7 @@ import actions as a
 
 
 def check(frames, meta, teams, cal, motion, pause, side):
-    project = a._projector(cal, motion)
+    project = a.projector(cal, motion)
     w, h = map(float, cal["pitch"]) if project else (meta["width"], meta["height"])
     pts = list(a._samples(frames, w, h, teams, project, pause))
     segs = [s for s in a._segments(pts) if s["owner"] is not None]
@@ -88,7 +88,7 @@ def main():
         prev = json.loads(saved.read_text()) if saved.exists() else {}
         print("Teil", n, "direkt erkannt", sum(bool(f.get("b")) and not f.get("bi") for f in frames),
               "gespeichert", prev.get("counts"), "owned_pct", prev.get("owned_pct"))
-        if a._projector(cal, motion):
+        if a.projector(cal, motion):
             print("Feld", check(frames, meta, teams, cal, motion, pause, m.get("side_home")))
         print("Bild", check(frames, meta, teams, {}, {}, pause, None), flush=True)
 

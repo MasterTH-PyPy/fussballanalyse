@@ -11,6 +11,7 @@ from auth import (_slug, audit, can_analyze, coaches_in_verein, cur, edit_users,
                   load_users, load_vereine, my_groups, players_in_verein, require, save_groups, trainer_can_manage_player, verein_of)
 from core import MIN_PW
 from persist import match_analyses, save_match_meta
+from views_users import delete_user, rename_user
 
 # ── Gruppen (= Mannschaften): Spieler UND Trainer sind Mitglieder der Gruppe ──
 @app.route("/team")
@@ -91,7 +92,6 @@ def group_rename():
     if _name_taken(g, grp.get("verein"), new, except_gid=gid):
         return redirect(url_for("team", err=f"Es gibt im Verein schon eine Mannschaft „{new}“."))
     old = grp.get("name") or ""
-    from views_admin import delete_user, rename_user
     users = load_users()
     affected = pattern_players(grp, users) if _slug(old) != _slug(new) else []
     changes = []

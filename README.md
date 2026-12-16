@@ -574,7 +574,8 @@ konsistent kopieren: `sqlite3 data/app.db ".backup data/app-backup.db"`.
 | `store.py` | SQLite-Zugriff |
 | `selftest.py` | GPU-Selbsttest mit Referenzclip |
 | `preview.py` | Wiedergabe-Fassung (ffmpeg VAAPI/CPU), Warteschlange, Status |
-| `views_*.py` | Routen nach Bereich: auth, admin, team, match, report, motion, sketch, upload, job, storage, download |
+| `views_*.py` | Routen nach Bereich: auth, admin (Übersicht/Einstellungen), users (Nutzer, Löschkonzept), verein (Branding), label (Ball-Labeling), team, match, report, motion, sketch, upload, job, storage, download |
+| `markers.py` | Pylonen-/Marker-Erkennung für die Kalibrierung |
 
 Die Module bauen in dieser Reihenfolge aufeinander auf (core → auth → engine → persist → views);
 Rückwärts-Abhängigkeiten gibt es nicht.

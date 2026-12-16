@@ -126,9 +126,9 @@ def real_ball_pct(frames):
 
 def select_on_pitch(frames, calibration, motion):
     """Nur bei mehreren Kandidaten und gültigem Kameraausgleich neu wählen."""
-    from actions import _projector, _xy
+    from actions import projector, project_xy
     import math
-    project = _projector(calibration, motion)
+    project = projector(calibration, motion)
     if project is None:
         return 0
     length, width = map(float, calibration["pitch"])
@@ -144,7 +144,7 @@ def select_on_pitch(frames, calibration, motion):
         t = fr["t"]
         best = None
         for x, y, confidence in fr.get("ball_candidates", []):
-            X, Y = _xy(matrix, x, y)
+            X, Y = project_xy(matrix, x, y)
             if not (-3 <= X <= length+3 and -3 <= Y <= width+3):
                 continue
             score = confidence
@@ -157,7 +157,7 @@ def select_on_pitch(frames, calibration, motion):
         if best and best[1] != fr["b"]:
             fr["b"] = best[1]
             changed += 1
-        X, Y = _xy(matrix, *fr["b"][:2])
+        X, Y = project_xy(matrix, *fr["b"][:2])
         if -3 <= X <= length+3 and -3 <= Y <= width+3:
             previous = (t, X, Y)
     return changed

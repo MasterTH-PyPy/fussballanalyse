@@ -21,6 +21,8 @@ strong{font-weight:700}
   gap:1rem;padding:.85rem 1.4rem;background:rgba(18,23,30,.82);backdrop-filter:blur(10px);
   border-bottom:1px solid var(--border)}
 .topbar .brand{font-weight:800;font-size:1.05rem;letter-spacing:.01em;color:var(--text);white-space:nowrap;flex:0 0 auto}
+/* Vereinslogo im Schriftzug */
+.topbar .brand img{height:26px;vertical-align:middle;margin-right:.45rem;border-radius:4px}
 .topbar .brand b{color:var(--accent-text,var(--accent))}
 .topbar .right{font-size:.86rem;color:var(--muted);display:flex;gap:.3rem .9rem;
   align-items:center;flex-wrap:wrap;justify-content:flex-end}

@@ -87,7 +87,6 @@ def sport_cfg(key):
     return SPORTS.get(key) or SPORTS[DEFAULT_SPORT]
 
 
-FORMS = (7, 9, 11)
 TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
          "C-Jugend", "B-Jugend", "A-Jugend", "2. Mannschaft", "1. Mannschaft")
 # Qualitätsstufen statt roher Modellwahl: (Modell, Inferenzauflösung, jeder N-te Frame)
@@ -95,7 +94,6 @@ TEAMS = ("Bambini", "G-Jugend", "F-Jugend", "E-Jugend", "D-Jugend",
 PRESET_KEYS = ("schnell", "normal", "gruendlich")          # eingebaute Stufen (nicht löschbar)
 PRESET_LABELS = {"schnell": "schnell", "normal": "normal", "gruendlich": "gründlich"}
 PRESET_DESC = {"schnell": "grob, schnell", "normal": "empfohlen", "gruendlich": "genau, langsam"}
-PRESET_FIELDS = ("model", "imgsz", "fps_step", "tracker", "track_buffer", "ball_crop", "ball_model")
 # tracker: bytetrack | botsort · track_buffer: Sekunden, die ein verlorener Track seine ID
 # behält · ball_crop: Zoom-Pass für den Ball · ball_model: optionales Ball-Spezialmodell (Pfad)
 DEFAULT_PRESETS = {
@@ -169,8 +167,6 @@ def visible_presets(admin):
 
 def save_presets(pr):
     store.kv_set("presets", pr)
-
-
 
 
 DEFAULT_SETTINGS = {

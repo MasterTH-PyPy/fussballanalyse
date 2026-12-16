@@ -96,11 +96,6 @@ def anchor_img2pitch(H_cal, M_cal):
     return _m(H_cal) @ np.linalg.inv(_m(M_cal))
 
 
-def img2pitch_at(H0, M_t):
-    """Bild(Frame t) -> Feld für einen beliebigen Frame:  H_t = H0 · M_t."""
-    return _m(H0) @ _m(M_t)
-
-
 def pitch2img_at(H0, M_t):
     """Feld -> Bild(Frame t): inv(H_t) = inv(M_t) · inv(H0).
     Damit lässt sich das Feldmodell auf jeden Frame 'mitgezogen' zeichnen."""

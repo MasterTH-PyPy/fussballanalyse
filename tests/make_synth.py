@@ -7,7 +7,6 @@ ByteTrack es bei Verdeckungen tut). Ball: Spur mit Lücken + Ausreißern.
 """
 
 import json
-import math
 import random
 import sys
 

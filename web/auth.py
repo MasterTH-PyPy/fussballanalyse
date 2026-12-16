@@ -52,10 +52,6 @@ def save_vereine(v):
     store.replace_all("vereine", v)
 
 
-def edit_vereine():
-    return store.edit("vereine")
-
-
 def verein_of(name):
     return (load_users().get(name) or {}).get("verein")
 
@@ -160,8 +156,6 @@ def _hexval(s):
     return s if re.fullmatch(r"#[0-9a-f]{6}", s) else ""
 
 
-
-
 GROUP_SHARES_FILE = DATA / "group_shares.json"   # Alt-Datei, nur für die einmalige Migration
 
 
@@ -222,10 +216,6 @@ def save_groups(g):
     store.replace_all("groups", g)
 
 
-def edit_groups():
-    return store.edit("groups")
-
-
 def groups_in_verein(vid):
     return {gid: g for gid, g in load_groups().items() if g.get("verein") == vid}
 
@@ -259,15 +249,6 @@ def trainer_can_manage_player(grp, who):
     return not (set(roles_of(who)) - {"spieler", "viewer"})
 
 
-def trainers_of(player, users=None):
-    """Trainer eines Spielers = Trainer aller Gruppen, in denen der Spieler ist."""
-    out = set()
-    for grp in load_groups().values():
-        if player in (grp.get("players") or []):
-            out.update(grp.get("trainers") or [])
-    return sorted(out)
-
-
 def groups_of_player(player, groups=None):
     """Gruppennamen, in denen der Spieler ist (für die Admin-Anzeige). groups übergeben, wenn
     es für viele Spieler aufgerufen wird (sonst je Aufruf eine DB-Abfrage)."""
@@ -282,19 +263,6 @@ def players_of(trainer):
         if trainer in (grp.get("trainers") or []):
             out.update(grp.get("players") or [])
     return sorted(out)
-
-
-def controllable_players(user):
-    """Spieler, die 'user' freigeben darf: aus allen Gruppen, die er sieht/verwaltet."""
-    out = set()
-    for grp in my_groups().values():
-        out.update(grp.get("players") or [])
-    return out
-
-
-def all_players():
-    u = load_users()
-    return sorted(n for n, rec in u.items() if _rec_has(rec, "spieler"))
 
 
 def trainers():

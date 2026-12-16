@@ -14,7 +14,7 @@ import actions as a
 
 
 def analyze(frames, meta, teams, cal, motion, pause, side):
-    project = a._projector(cal, motion)
+    project = a.projector(cal, motion)
     if not project:
         raise SystemExit("Keine gültige Feldprojektion für diesen Job.")
     w, h = map(float, cal["pitch"])
@@ -39,7 +39,7 @@ def analyze(frames, meta, teams, cal, motion, pause, side):
         if not fr.get("b") or fr.get("bi") or (pause and pause[0]<=t<pause[1]):
             continue
         matrix = project(fr["f"])
-        x,y = a._xy(matrix, *fr["b"][:2]) if matrix else (None,None)
+        x,y = a.project_xy(matrix, *fr["b"][:2]) if matrix else (None,None)
         nearest = None
         dist = 5.0
         if matrix is None:
@@ -60,7 +60,7 @@ def analyze(frames, meta, teams, cal, motion, pause, side):
             for pid,px,py in fr.get("p") or []:
                 if pid<0 or teams.get(str(pid))=="ref":
                     continue
-                px,py=a._xy(matrix,px,py)
+                px,py=a.project_xy(matrix,px,py)
                 if not (-.5<=px<=w+.5 and -.5<=py<=h+.5):
                     continue
                 d=math.hypot(x-px,y-py)

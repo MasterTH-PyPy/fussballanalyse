@@ -133,7 +133,6 @@ def main():
     n_val = int(len(samples) * args.val)
     val_set = set(id(s) for s in samples[:n_val])
 
-    half = args.box / 2.0
     written = {"train": 0, "val": 0}
     skipped = 0
     for i, (t, (kind, data)) in enumerate(samples):
