@@ -751,6 +751,7 @@ check(r.json["grouped"] == 2 and {t["title"] for t in A.matches[mid]["topics"]} 
 r = c.get(f"/match/{mid}/markierungen")
 check(r.status_code == 200 and r.data.count(b'class="tpc"') == 4 and b"0 ohne Thema" in r.data.replace(b"<b>", b"").replace(b"</b>", b""), "Übersicht mit Themen")
 r = c.get("/analyse")
+check(b'id="skopen"' in r.data and b'id="skc"' in r.data and b"/sketch/save" in r.data, "Analyseabend: Skizze direkt in der Präsentation")
 check(r.status_code == 200 and b'"topic": "Pressing"' in r.data and b'"topic_note": "neu"' in r.data and b'id="ptopic"' in r.data, "Analyseabend kennt die Themen")
 # Marker gelöscht -> Verweis verschwindet; Thema auflösen lässt Marker stehen
 A.matches[mid]["user_highlights"]["trainer1"] = [h for h in A.matches[mid]["user_highlights"]["trainer1"] if h["t"] != 10.0]

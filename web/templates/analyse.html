@@ -38,6 +38,14 @@
   .arrow{position:absolute;top:50%;transform:translateY(-50%);font-size:2rem;
          background:#0008;border:1px solid #fff3;border-radius:50%;width:54px;height:54px;color:#fff}
   #prev{left:.8rem} #next{right:.8rem}
+  /* Skizze direkt in der Präsentation */
+  #stage{position:relative}
+  #skc{position:absolute;display:none;touch-action:none;cursor:crosshair;border-radius:8px}
+  #skbar{display:none;justify-content:center;gap:.4rem;padding:.35rem 1rem;background:#0d1310;flex-wrap:wrap;align-items:center}
+  #skbar button{padding:.35rem .6rem;font-size:.95rem}
+  #skbar button.on{border-color:var(--accent,#22c55e);background:#223}
+  #skbar .col{width:26px;height:26px;border-radius:50%;border:2px solid #0000;padding:0}
+  #skbar .col.on{border-color:#fff}
   .pill{display:inline-block;padding:.1rem .5rem;border-radius:999px;background:#1c262c;
         border:1px solid #2b3b2b;font-size:.8rem;margin-left:.4rem}
 </style>
@@ -76,6 +84,22 @@
     <div id="stage">
       <video id="pvid" controls style="display:none"></video>
       <img id="pimg" alt="" style="display:none">
+      <canvas id="skc"></canvas>
+    </div>
+    <div id="skbar">
+      <button type="button" data-tool="draw" class="on" title="Freihand">✏️</button>
+      <button type="button" data-tool="arrow" title="Pfeil">➔</button>
+      <button type="button" data-tool="line" title="Linie">╱</button>
+      <button type="button" data-tool="ellipse" title="Kreis / Ellipse">◯</button>
+      <button type="button" class="col on" data-col="#ffd33a" style="background:#ffd33a" title="Gelb"></button>
+      <button type="button" class="col" data-col="#ff4d4d" style="background:#ff4d4d" title="Rot"></button>
+      <button type="button" class="col" data-col="#4da3ff" style="background:#4da3ff" title="Blau"></button>
+      <button type="button" class="col" data-col="#ffffff" style="background:#ffffff" title="Weiß"></button>
+      <button type="button" id="skundo" title="Rückgängig (Strg+Z)">↶</button>
+      <button type="button" id="skclear">leeren</button>
+      <button type="button" id="sksave" class="primary">als Skizze speichern</button>
+      <button type="button" id="skdone">fertig (Esc)</button>
+      <span class="hint" id="skmsg"></span>
     </div>
     <div id="seekrow" style="display:none;justify-content:center;gap:.4rem;padding:.3rem 1rem;background:#0d1310">
       <button type="button" data-d="-10">-10s</button>
@@ -91,6 +115,7 @@
       <select id="ptyp" title="Typ"></select>
       <select id="pwho" title="Markierer"></select>
       <span class="ctr" id="ctr"></span>
+      <button type="button" id="skopen" title="Auf dem aktuellen Bild zeichnen (S)">✏️ Skizze</button>
       <button type="button" id="close">beenden (Esc)</button>
     </div>
     <div id="cap"><div class="t1" id="cap1">—</div><div class="t2" id="cap2"></div></div>
@@ -236,17 +261,82 @@
       cap2.textContent=base+(it.by?(" · "+it.by):"");
     }
   }
-  function go(d){ const n=idx+d; if(n<0||n>=SHOW.length) return; idx=n; render(); }
+  function go(d){ const n=idx+d; if(n<0||n>=SHOW.length) return; sketchOff(); idx=n; render(); }
   function rebuildShow(){ SHOW=buildItems(); if(idx>=SHOW.length) idx=0; render(); }
   function open(){ SHOW=buildItems(); if(!SHOW.length) return; idx=0;
     vid.dataset.mid=""; showEl.style.display="flex"; render(); }
-  function close(){ showEl.style.display="none"; try{ vid.pause(); }catch(e){} vid.src=""; vid.dataset.mid=""; }
+  function close(){ sketchOff(); showEl.style.display="none"; try{ vid.pause(); }catch(e){} vid.src=""; vid.dataset.mid=""; }
+
+  // ---- Skizze direkt auf dem laufenden Bild ----
+  // Video anhalten, Zeichenfläche deckungsgleich über das Bild legen; optional als Skizze des
+  // Spiels speichern (Standbild + Zeichnung), sie erscheint dann auch in dieser Präsentation.
+  const skc=document.getElementById("skc"), skbar=document.getElementById("skbar"), skmsg=document.getElementById("skmsg"),
+        skopen=document.getElementById("skopen"), stage=document.getElementById("stage");
+  const sctx=skc.getContext("2d");
+  let sketching=false, strokes=[], curS=null, tool="draw", color="#ffd33a";
+  function videoRect(){            // sichtbares Bild innerhalb des <video>-Elements (object-fit: contain)
+    const r=vid.getBoundingClientRect(), sr=stage.getBoundingClientRect(), vw=vid.videoWidth||16, vh=vid.videoHeight||9;
+    const k=Math.min(r.width/vw, r.height/vh), w=vw*k, h=vh*k;
+    return {x:r.left-sr.left+(r.width-w)/2, y:r.top-sr.top+(r.height-h)/2, w:w, h:h};
+  }
+  function placeCanvas(){ const b=videoRect(); skc.style.left=b.x+"px"; skc.style.top=b.y+"px"; skc.style.width=b.w+"px"; skc.style.height=b.h+"px";
+    const W=vid.videoWidth||1280, H=vid.videoHeight||720; if(skc.width!==W||skc.height!==H){ skc.width=W; skc.height=H; } redrawSk(); }
+  function drawOne(c,s){ const lw=Math.max(4,skc.width/260); c.strokeStyle=s.color; c.fillStyle=s.color; c.lineWidth=lw; c.lineCap="round"; c.lineJoin="round";
+    const p=s.pts; if(!p.length) return; const a=p[0], b=p[p.length-1];
+    c.beginPath();
+    if(s.tool==="draw"){ c.moveTo(a[0],a[1]); for(let i=1;i<p.length;i++) c.lineTo(p[i][0],p[i][1]); c.stroke(); }
+    else if(s.tool==="ellipse"){ c.ellipse((a[0]+b[0])/2,(a[1]+b[1])/2,Math.abs(b[0]-a[0])/2,Math.abs(b[1]-a[1])/2,0,0,Math.PI*2); c.stroke(); }
+    else { c.moveTo(a[0],a[1]); c.lineTo(b[0],b[1]); c.stroke();
+      if(s.tool==="arrow"){ const ang=Math.atan2(b[1]-a[1],b[0]-a[0]), L=lw*4.5;
+        c.beginPath(); c.moveTo(b[0],b[1]); c.lineTo(b[0]-L*Math.cos(ang-.45),b[1]-L*Math.sin(ang-.45));
+        c.lineTo(b[0]-L*Math.cos(ang+.45),b[1]-L*Math.sin(ang+.45)); c.closePath(); c.fill(); } }
+  }
+  function redrawSk(){ sctx.clearRect(0,0,skc.width,skc.height); strokes.forEach(s=>drawOne(sctx,s)); if(curS) drawOne(sctx,curS); }
+  function skPos(e){ const r=skc.getBoundingClientRect(); return [(e.clientX-r.left)/r.width*skc.width,(e.clientY-r.top)/r.height*skc.height]; }
+  skc.addEventListener("pointerdown",e=>{ skc.setPointerCapture(e.pointerId); curS={tool:tool,color:color,pts:[skPos(e)]}; });
+  skc.addEventListener("pointermove",e=>{ if(!curS) return; const p=skPos(e);
+    if(curS.tool==="draw") curS.pts.push(p); else curS.pts[1]=p; redrawSk(); });
+  function endSk(){ if(!curS) return; if(curS.pts.length>1) strokes.push(curS); curS=null; redrawSk(); }
+  skc.addEventListener("pointerup",endSk); skc.addEventListener("pointercancel",endSk);
+  skbar.querySelectorAll("[data-tool]").forEach(b=>b.onclick=()=>{ tool=b.dataset.tool;
+    skbar.querySelectorAll("[data-tool]").forEach(x=>x.classList.toggle("on",x===b)); });
+  skbar.querySelectorAll(".col").forEach(b=>b.onclick=()=>{ color=b.dataset.col;
+    skbar.querySelectorAll(".col").forEach(x=>x.classList.toggle("on",x===b)); });
+  document.getElementById("skundo").onclick=()=>{ strokes.pop(); redrawSk(); };
+  document.getElementById("skclear").onclick=()=>{ strokes=[]; redrawSk(); };
+  function sketchOn(){ const it=SHOW[idx]; if(!it || it.kind!=="marker" || vid.style.display==="none" || !vid.videoWidth) return;
+    try{ vid.pause(); }catch(e){} vid.controls=false; sketching=true; strokes=[]; curS=null; skmsg.textContent="";
+    skc.style.display="block"; skbar.style.display="flex"; seekEl.style.display="none"; placeCanvas(); }
+  function sketchOff(){ if(!sketching) return; sketching=false; skc.style.display="none"; skbar.style.display="none"; vid.controls=true;
+    if(SHOW[idx] && SHOW[idx].kind==="marker") seekEl.style.display="flex"; }
+  skopen.onclick=()=>{ sketching?sketchOff():sketchOn(); };
+  document.getElementById("skdone").onclick=sketchOff;
+  window.addEventListener("resize",()=>{ if(sketching) placeCanvas(); });
+  document.getElementById("sksave").onclick=()=>{ const it=SHOW[idx]; if(!it||!strokes.length){ skmsg.textContent="Erst etwas zeichnen."; return; }
+    const c=document.createElement("canvas"); c.width=skc.width; c.height=skc.height; const x=c.getContext("2d");
+    try{ x.drawImage(vid,0,0,c.width,c.height); }catch(e){ skmsg.textContent="Standbild nicht lesbar."; return; }
+    strokes.forEach(s=>drawOne(x,s)); const t=vid.currentTime||it.t; skmsg.textContent="speichere …";
+    c.toBlob(async blob=>{ if(!blob){ skmsg.textContent="Bild konnte nicht erzeugt werden."; return; }
+      const fd=new FormData(); fd.append("img",blob,"skizze.jpg"); fd.append("t",t.toFixed(2));
+      try{ const r=await fetch("/match/"+it.mid+"/sketch/save",{method:"POST",body:fd});
+        if(!r.ok){ skmsg.textContent=r.status===403?"Keine Berechtigung, in diesem Spiel Skizzen zu speichern.":"Speichern fehlgeschlagen ("+r.status+")."; return; }
+        const d=await r.json().catch(()=>({}));
+        if(d.id){ ITEMS.push({kind:"sketch",mid:it.mid,t:Math.round(t*100)/100,date:it.date,mlabel:it.mlabel,sid:d.id,by:{{ me|tojson }},
+          url:"/match/"+it.mid+"/sketch/"+d.id,topic:it.topic,topic_note:it.topic_note,topic_pos:it.topic_pos}); counts[it.mid]=(counts[it.mid]||0)+1; }
+        skmsg.textContent="Gespeichert — steht jetzt bei den Skizzen des Spiels.";
+      }catch(e){ skmsg.textContent="Speichern fehlgeschlagen."; }
+    },"image/jpeg",0.9); };
 
   startB.onclick=open;
   document.getElementById("prev").onclick=()=>go(-1);
   document.getElementById("next").onclick=()=>go(1);
   document.getElementById("close").onclick=close;
   document.addEventListener("keydown",e=>{ if(showEl.style.display==="none") return;
+    if(sketching){        // beim Zeichnen: Esc beendet nur die Skizze, Pfeile blättern nicht
+      if(e.key==="Escape") sketchOff();
+      else if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="z"){ e.preventDefault(); strokes.pop(); redrawSk(); }
+      return; }
+    if(e.key==="s"||e.key==="S"){ sketchOn(); return; }
     if(e.key==="ArrowLeft") go(-1);
     else if(e.key==="ArrowRight") go(1);
     else if(e.key==="Escape") close();
