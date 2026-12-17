@@ -227,7 +227,8 @@
            <label class="ck"><input type="checkbox" name="on" value="1" {{ 'checked' if m.show_report }} onchange="this.form.submit()"> Spieler dürfen den Bericht sehen</label>
          </form>
          {% endif %}
-         <p style="margin:.5rem 0 0"><a href="/match/{{ m.id }}/report" class="markchip">📊 Bericht öffnen</a></p>
+         <p style="margin:.5rem 0 0"><a href="/match/{{ m.id }}/report" class="markchip">📊 Bericht öffnen</a>
+           {% if can_marks %}<a href="/match/{{ m.id }}/markierungen" class="markchip">📌 Markierungen ({{ n_marks }}){% if n_topics %} · {{ n_topics }} Themen{% endif %}</a>{% endif %}</p>
          <p class="hint" style="margin-top:.4rem">Das Spiel auf einen Blick: Tore, Chancen und Marker, dazu Momentum und Heatmaps.</p>
        </div>
        {% endif %}

@@ -8,13 +8,13 @@ import os
 
 import core, auth, engine, persist                         # noqa: E401,F401
 import views_auth, views_admin, views_label, views_verein, views_users   # noqa: E401,F401
-import views_team, views_match                              # noqa: E401,F401
+import views_team, views_match, views_marks                 # noqa: E401,F401
 import views_report, views_motion, views_sketch, views_upload  # noqa: E401,F401
 import views_job, views_storage, views_download, selftest, preview   # noqa: E401,F401
 from core import app                                        # noqa: F401
 
 for _m in (core, auth, engine, persist, views_auth, views_admin, views_label, views_verein, views_users,
-           views_team, views_match,
+           views_team, views_match, views_marks,
            views_report, views_motion, views_sketch, views_upload, views_job, views_storage, views_download):
     globals().update({k: v for k, v in vars(_m).items() if not k.startswith("__")})
 

@@ -57,12 +57,20 @@ def analyse_evening():
         vid = m.get("verein") or ""
         gids = [g for g in (m.get("shared_groups") or []) if isinstance(g, str)]
         mlist.append({"id": mid, "label": label, "date": date, "groups": gids, "verein": vid})
+        # Themen (konsolidierte Marker): Reihenfolge + Titel an den Marker hängen
+        tidx = {}
+        for pos, tp in enumerate(m.get("topics") or []):
+            for it in tp.get("items") or []:
+                tidx[(it.get("user"), round(float(it.get("t", 0)), 2), it.get("type"))] = (pos, tp)
         for user, lst in (m.get("user_highlights") or {}).items():
             for h in (lst or []):
+                pos, tp = tidx.get((user, round(float(h.get("t", 0)), 2), h.get("type", "")), (None, None))
                 items.append({"kind": "marker", "mid": mid, "t": round(float(h.get("t", 0)), 2),
                               "date": date, "mlabel": label, "type": h.get("type", ""),
                               "team": goal_team(m, h.get("t", 0), h.get("type", "")),
-                              "note": h.get("note", ""), "by": user})
+                              "note": h.get("note", ""), "by": user,
+                              "topic": tp["title"] if tp else "", "topic_note": tp.get("note", "") if tp else "",
+                              "topic_pos": pos if tp else -1})
         for user, lst in (m.get("sketches") or {}).items():
             for s in (lst or []):
                 if not s.get("id"):
@@ -161,6 +169,9 @@ def match_page(mid):
     no_consent = {u for u in share_players if not has_consent(u, _users)}
     return render_template("match.html", m=m, analyses=match_analyses(mid), me=cur(),
                            no_consent=no_consent, preview_status=preview.status(m),
+                           can_marks=can_view(m) and (can_analyze() or cur() == m.get("owner")),
+                           n_marks=sum(len(v or []) for v in (m.get("user_highlights") or {}).values()),
+                           n_topics=len(m.get("topics") or []),
                            server_videos=(_importable_videos() if is_admin() else []),
                            can_edit=can_edit, can_analyze=can_analyze(), can_manage=can_manage(m), can_run=can_run_analysis(m),
                            see_analyses=see_analyses, see_report=see_report, is_admin=is_admin(),

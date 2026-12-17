@@ -30,7 +30,7 @@ def delete_prefix(prefix):
 def save_match_meta(m):
     keys = ("id", "home", "away", "score", "date", "time", "note", "players_per_team",
             "team", "side_home", "filename", "fps", "total", "width", "height", "marks",
-            "user_highlights", "owner", "shared", "shared_groups", "created", "team_colors",
+            "user_highlights", "topics", "owner", "shared", "shared_groups", "created", "team_colors",
             "calibration", "motion", "sketches", "verein",
             "show_analyses", "show_report", "sport", "video_deleted", "overlay",
             "preview", "preview_info", "orig_deleted")

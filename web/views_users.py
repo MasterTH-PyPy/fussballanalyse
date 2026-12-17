@@ -199,6 +199,14 @@ def rename_user(old, new):
             if old in d:
                 d[new] = d.pop(old)
                 ch = True
+        for tp in mm.get("topics") or []:
+            if tp.get("by") == old:
+                tp["by"] = new
+                ch = True
+            for it in tp.get("items") or []:
+                if it.get("user") == old:
+                    it["user"] = new
+                    ch = True
         if ch:
             save_match_meta(mm)
     for j in jobs.values():
@@ -243,6 +251,13 @@ def purge_user_data(u):
         if u in (mm.get("shared") or []):
             mm["shared"] = [x for x in mm["shared"] if x != u]
             ch = True
+        for tp in mm.get("topics") or []:
+            n0 = len(tp.get("items") or [])
+            tp["items"] = [it for it in tp.get("items") or [] if it.get("user") != u]
+            if tp.get("by") == u:
+                tp["by"] = "[gelöscht]"
+                ch = True
+            ch = ch or len(tp["items"]) != n0
         if u in (mm.get("user_highlights") or {}):
             mm["user_highlights"].pop(u, None)
             ch = True

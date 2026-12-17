@@ -426,6 +426,19 @@ Jeder Verein hat eigenes Branding (Logo, Farben, Sportart) und wird am aufgerufe
   oben. Mails an diesen Verein verlinken dann auf diese Domain.
 - Download-Links werden immer unter dem Host erzeugt, über den man gerade angemeldet ist.
 
+### Markierungen und Themen (Analyseabend)
+
+Jeder Nutzer setzt seine Marker auf der Spielseite; sie bleiben je Person erhalten. Trainer,
+Analysten, Manager und der Besitzer sehen unter **„📌 Markierungen"** auf der Spielseite alle
+Marker eines Spiels in einer Liste (unabhängig von einer Analyse): Zeit, Art, wer, Notiz, mit
+Filtern und Sprung ins Video.
+
+Für den Analyseabend lassen sich dort viele Marker zu wenigen **Themen** bündeln: Marker
+anhaken → „Zusammenfassen" mit Titel und Notiz; „freie Marker nach Art bündeln" legt je Art ein
+Thema an. Themen sind sortierbar, umbenennbar und auflösbar — die Marker selbst werden dabei nie
+gelöscht oder verändert. Im Analyseabend steht „Nur Themen" zur Auswahl (Voreinstellung, sobald es
+Themen gibt): die Präsentation läuft dann Thema für Thema durch dessen Szenen.
+
 ### Feldkalibrierung: mehrere Standbilder, Pylonen, eigene Punkte
 
 Die Kalibrierung braucht mindestens 4, besser 8–10 Punkte mit bekannter Lage — auch nahe an der
@@ -574,7 +587,7 @@ konsistent kopieren: `sqlite3 data/app.db ".backup data/app-backup.db"`.
 | `store.py` | SQLite-Zugriff |
 | `selftest.py` | GPU-Selbsttest mit Referenzclip |
 | `preview.py` | Wiedergabe-Fassung (ffmpeg VAAPI/CPU), Warteschlange, Status |
-| `views_*.py` | Routen nach Bereich: auth, admin (Übersicht/Einstellungen), users (Nutzer, Löschkonzept), verein (Branding), label (Ball-Labeling), team, match, report, motion, sketch, upload, job, storage, download |
+| `views_*.py` | Routen nach Bereich: auth, admin (Übersicht/Einstellungen), users (Nutzer, Löschkonzept), verein (Branding), label (Ball-Labeling), team, match, marks (Markierungen/Themen), report, motion, sketch, upload, job, storage, download |
 | `markers.py` | Pylonen-/Marker-Erkennung für die Kalibrierung |
 
 Die Module bauen in dieser Reihenfolge aufeinander auf (core → auth → engine → persist → views);

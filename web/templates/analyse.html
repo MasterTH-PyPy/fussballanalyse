@@ -67,7 +67,8 @@
       <button type="button" id="all">alle</button>
       <button type="button" id="none">keine</button>
       <span class="hint" id="selinfo" style="margin-left:.3rem"></span>
-      <button type="button" id="start" class="primary" style="margin-left:auto" disabled>Präsentation starten</button>
+      <select id="ptopic" title="Themen: zusammengefasste Marker (auf der Seite „Markierungen" eines Spiels anlegen)" style="margin-left:auto;width:auto"></select>
+      <button type="button" id="start" class="primary" disabled>Präsentation starten</button>
     </div>
   </div>
 
@@ -110,7 +111,7 @@
         verEl=document.getElementById("ver"),
         grpEl=document.getElementById("grp"), startB=document.getElementById("start"),
         selInfo=document.getElementById("selinfo"),
-        typEl=document.getElementById("ptyp"), whoEl=document.getElementById("pwho");
+        typEl=document.getElementById("ptyp"), whoEl=document.getElementById("pwho"), topEl=document.getElementById("ptopic");
   const chosen=new Set();
 
   // Filter-Optionen aus den vorhandenen Daten aufbauen
@@ -130,7 +131,13 @@
     if(hasSketch) addOpt(typEl,"__sketch","Skizzen");
     who.sort((a,b)=>a.toLowerCase().localeCompare(b.toLowerCase()));
     addOpt(whoEl,"","alle"); who.forEach(w=>addOpt(whoEl,w,w));
+    // Themen: konsolidierte Marker. Gibt es welche, ist „Nur Themen" die Voreinstellung.
+    const seenP={}, tops=[]; ITEMS.forEach(it=>{ if(it.topic && !seenP[it.topic]){ seenP[it.topic]=1; tops.push(it.topic); } });
+    addOpt(topEl,"","Alle Marker"); 
+    if(tops.length){ addOpt(topEl,"__topics","Nur Themen ("+tops.length+")"); tops.forEach(t=>addOpt(topEl,"t:"+t,"Thema: "+t)); topEl.value="__topics"; }
+    else topEl.style.display="none";
   })();
+  topEl.addEventListener("change",()=>onFilter());
   // Filter sitzen in der Präsentation: Änderung baut die laufende Diashow neu auf
   function onFilter(){ updateSel(); if(showEl.style.display!=="none"){ idx=0; rebuildShow(); } }
   typEl.addEventListener("change",onFilter);
@@ -163,17 +170,21 @@
     startB.disabled = items.length===0;
   }
   function buildItems(){
-    const ty=typEl.value, wh=whoEl.value;
+    const ty=typEl.value, wh=whoEl.value, tp=topEl.value;
     const list=ITEMS.filter(it=>{
       if(!chosen.has(it.mid)) return false;
       if(wh && it.by!==wh) return false;
+      if(tp==="__topics" && !it.topic) return false;
+      if(tp.indexOf("t:")===0 && it.topic!==tp.slice(2)) return false;
       if(ty==="__sketch") return it.kind==="sketch";
       if(ty==="__tore") return it.kind==="marker" && (it.type==="linkes Tor"||it.type==="rechtes Tor");
       if(ty) return it.kind==="marker" && it.type===ty;
       return true;   // Alles
     });
     list.sort((a,b)=>{ const d=(a.date||"").localeCompare(b.date||""); if(d) return d;
-      if(a.mid!==b.mid) return a.mid<b.mid?-1:1; return (a.t||0)-(b.t||0); });
+      if(a.mid!==b.mid) return a.mid<b.mid?-1:1;
+      if(tp && (a.topic_pos||0)!==(b.topic_pos||0)) return (a.topic_pos||0)-(b.topic_pos||0);   // Themen in der festgelegten Reihenfolge
+      return (a.t||0)-(b.t||0); });
     return list;
   }
 
@@ -214,8 +225,10 @@
       img.style.display="none"; vid.style.display=""; seekEl.style.display="flex";
       if(vid.dataset.mid!==it.mid){ vid.dataset.mid=it.mid; pendingT=it.t; vid.src="/match/"+it.mid+"/video"; vid.load(); }
       else { try{ vid.currentTime=it.t; }catch(e){} }
-      cap1.innerHTML=(it.type||"Marker")+(it.team?("<span class='pill'>"+it.team+"</span>"):"");
-      cap2.textContent=base+(it.note?(" · "+it.note):"")+(it.by?(" · "+it.by):"");
+      cap1.textContent=(it.topic && topEl.value) ? it.topic : (it.type||"Marker");
+      if(it.team){ const p=document.createElement("span"); p.className="pill"; p.textContent=it.team; cap1.appendChild(p); }
+      cap2.textContent=((it.topic && topEl.value)?((it.topic_note?it.topic_note+" · ":"")+(it.type||"")+" · "):"")
+        +base+(it.note?(" · "+it.note):"")+(it.by?(" · "+it.by):"");
     } else {
       try{ vid.pause(); }catch(e){}
       vid.style.display="none"; seekEl.style.display="none"; img.style.display=""; img.src=it.url;

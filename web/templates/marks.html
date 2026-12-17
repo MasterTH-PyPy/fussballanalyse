@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markierungen — {{ m.home }} vs {{ m.away }} — {{ (brand_name ~ ' · ') if brand_name }}{{ sport_name }}analyse</title>
+<link rel="stylesheet" href="/static/style.css">
+<meta name="theme-color" content="{{ brand_accent }}">
+<link rel="stylesheet" href="/branding.css">
+<style>
+.mk-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:1rem;align-items:start}
+@media(max-width:900px){.mk-grid{grid-template-columns:1fr}}
+.mk-vid{position:sticky;top:4.5rem}
+.mk-vid video{width:100%;border-radius:10px;background:#000}
+.mk-tbl{max-height:70vh;overflow:auto}
+.mk-tbl tr.on{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.mk-tbl td{vertical-align:top}
+.tpc{border:1px solid var(--border);border-radius:10px;padding:.6rem .8rem;margin:.4rem 0}
+.tpc.sel{border-color:var(--accent)}
+.tpc h3{margin:0;font-size:1rem;display:inline}
+.tag{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:0 .5rem;font-size:.75rem;margin-left:.3rem;color:var(--muted)}
+.tlink{cursor:pointer;color:var(--blue);font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div class="topbar">
+  {% include "_brand.html" %}
+  <div class="right"><a href="/match/{{ m.id }}">← {{ m.home }} vs {{ m.away }}</a> <span class="sep">|</span> {% include "_nav.html" %}</div>
+</div>
+
+<div class="wrap" style="max-width:1280px">
+  <h1 style="margin-bottom:.2rem">Markierungen</h1>
+  <p class="meta">{{ m.home }} {{ m.score or '—' }} {{ m.away }}{% if m.date %} · {{ m.date }}{% endif %} ·
+    <b>{{ marks | length }}</b> Marker von {{ users | length }} Person(en) · <b>{{ topics | length }}</b> Themen · {{ n_free }} ohne Thema</p>
+
+  <div class="mk-grid">
+    <div class="mk-vid">
+      {% if m.video %}<video id="player" controls preload="metadata" src="/match/{{ m.id }}/video"></video>
+      {% else %}<p class="err">Kein Video vorhanden — die Marker bleiben als Liste erhalten.</p>{% endif %}
+      <p class="hint" style="margin:.3rem 0 0">Zeit anklicken springt im Video 5 s vor den Marker.</p>
+
+      <h2 style="margin-top:1rem">Themen für den Analyseabend</h2>
+      <p class="hint" style="margin:.2rem 0 .5rem">Viele Marker zu wenigen Punkten bündeln (z. B. „Pressing nach Ballverlust", „Standards defensiv").
+        Im Analyseabend lässt sich dann auf „Nur Themen" stellen. Die einzelnen Marker bleiben erhalten.</p>
+      <div id="topics">
+        {% for t in topics %}
+        <div class="tpc" data-tid="{{ t.id }}">
+          <h3>{{ loop.index }}. {{ t.title }}</h3><span class="tag">{{ t.n }} Marker</span>
+          {% for ty in t.types %}<span class="tag">{{ ty }}</span>{% endfor %}
+          {% if t.note %}<p style="margin:.3rem 0 0">{{ t.note }}</p>{% endif %}
+          <p class="hint" style="margin:.3rem 0 0">von {{ t.users | join(', ') }}</p>
+          <div class="row" style="gap:.4rem;margin-top:.4rem;flex-wrap:wrap">
+            <button type="button" data-act="show">nur diese zeigen</button>
+            {% if can_edit %}
+            <button type="button" data-act="add" title="Angehakte Marker in dieses Thema">＋ angehakte</button>
+            <button type="button" data-act="edit">umbenennen</button>
+            <button type="button" data-act="up" title="nach oben">↑</button>
+            <button type="button" data-act="down" title="nach unten">↓</button>
+            <button type="button" data-act="del" class="del">auflösen</button>
+            {% endif %}
+          </div>
+        </div>
+        {% else %}<p class="hint">Noch keine Themen.</p>{% endfor %}
+      </div>
+      {% if can_edit %}
+      <div class="box" style="margin-top:.6rem">
+        <strong>Neues Thema aus den angehakten Markern</strong>
+        <input id="ntitle" maxlength="80" placeholder="Titel, z. B. Pressing nach Ballverlust" style="margin:.4rem 0">
+        <input id="nnote" maxlength="300" placeholder="Notiz für den Abend (optional)">
+        <div class="row" style="gap:.5rem;margin-top:.5rem;flex-wrap:wrap;align-items:center">
+          <button type="button" id="ncreate" disabled>Zusammenfassen</button>
+          <span class="hint" id="nsel">0 angehakt</span>
+          <button type="button" id="nauto" style="margin-left:auto" title="Alle Marker ohne Thema: je Art ein Thema">freie Marker nach Art bündeln</button>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    <div>
+      <div class="row" style="gap:.5rem;flex-wrap:wrap;align-items:center;margin-bottom:.5rem">
+        <input id="fq" placeholder="Notiz suchen…" autocomplete="off" style="flex:1;min-width:9rem;margin:0">
+        <select id="ftype" style="width:auto"><option value="">alle Arten</option>{% for ty in types %}<option>{{ ty }}</option>{% endfor %}</select>
+        <select id="fuser" style="width:auto"><option value="">alle Personen</option>{% for u in users %}<option>{{ u }}</option>{% endfor %}</select>
+        <select id="ftopic" style="width:auto"><option value="">alle</option><option value="-">ohne Thema</option>
+          {% for t in topics %}<option value="{{ t.id }}">{{ t.title }}</option>{% endfor %}</select>
+        <span class="hint" id="fcount"></span>
+      </div>
+      <div class="mk-tbl">
+        <table>
+          <tr><th>{% if can_edit %}<input type="checkbox" id="call" title="alle sichtbaren">{% endif %}</th><th>Zeit</th><th>Art</th><th>von</th><th>Notiz</th><th>Thema</th></tr>
+          {% for h in marks %}
+          <tr data-user="{{ h.user }}" data-t="{{ h.t }}" data-type="{{ h.type }}" data-topic="{{ h.topic }}" data-q="{{ (h.note ~ ' ' ~ h.type ~ ' ' ~ h.user) | lower }}">
+            <td>{% if can_edit %}<input type="checkbox" class="ck">{% endif %}</td>
+            <td><span class="tlink">{{ '%d:%02d' | format((h.t // 60) | int, (h.t % 60) | int) }}</span></td>
+            <td>{{ h.type }}{% if h.team %} <span class="tag">{{ h.team }}</span>{% endif %}</td>
+            <td>{{ h.user }}</td>
+            <td>{{ h.note }}</td>
+            <td class="tp">{% for t in topics if t.id == h.topic %}{{ t.title }}{% if can_edit %} <span class="x" title="aus dem Thema nehmen" style="cursor:pointer">×</span>{% endif %}{% endfor %}</td>
+          </tr>
+          {% else %}<tr><td colspan="6" class="hint">Noch keine Marker in diesem Spiel.</td></tr>{% endfor %}
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const MID={{ m.id|tojson }}, rows=[...document.querySelectorAll(".mk-tbl tr[data-t]")], player=document.getElementById("player");
+  const fq=document.getElementById("fq"), ft=document.getElementById("ftype"), fu=document.getElementById("fuser"), fp=document.getElementById("ftopic"),
+        fc=document.getElementById("fcount"), nsel=document.getElementById("nsel"), ncreate=document.getElementById("ncreate"), call=document.getElementById("call");
+  const item=r=>({user:r.dataset.user,t:parseFloat(r.dataset.t),type:r.dataset.type});
+  const checked=()=>rows.filter(r=>r.querySelector(".ck")&&r.querySelector(".ck").checked);
+  async function post(url,body){ const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})});
+    const d=await r.json().catch(()=>({})); if(!r.ok){ alert(d.error||"Das hat nicht geklappt."); return null; } return d; }
+  function reload(){ try{ sessionStorage.setItem("mk_y",window.scrollY); sessionStorage.setItem("mk_f",JSON.stringify([fq.value,ft.value,fu.value,fp.value])); }catch(e){} location.reload(); }
+  function apply(){
+    const q=fq.value.trim().toLowerCase(); let n=0;
+    rows.forEach(r=>{ const ok=(!q||r.dataset.q.includes(q))&&(!ft.value||r.dataset.type===ft.value)&&(!fu.value||r.dataset.user===fu.value)
+        &&(!fp.value||(fp.value==="-"?!r.dataset.topic:r.dataset.topic===fp.value));
+      r.style.display=ok?"":"none"; if(ok) n++; });
+    fc.textContent=n+" von "+rows.length;
+    document.querySelectorAll(".tpc").forEach(b=>b.classList.toggle("sel",b.dataset.tid===fp.value));
+    count();
+  }
+  function count(){ if(!nsel) return; const n=checked().length; nsel.textContent=n+" angehakt"; ncreate.disabled=!n; }
+  [fq,ft,fu,fp].forEach(e=>e.addEventListener(e===fq?"input":"change",apply));
+  try{ const f=JSON.parse(sessionStorage.getItem("mk_f")||"null"); if(f){ sessionStorage.removeItem("mk_f"); fq.value=f[0]; ft.value=f[1]; fu.value=f[2]; fp.value=f[3]; if(fp.selectedIndex<0) fp.value=""; }
+       const y=sessionStorage.getItem("mk_y"); if(y){ sessionStorage.removeItem("mk_y"); requestAnimationFrame(()=>window.scrollTo(0,+y)); } }catch(e){}
+  rows.forEach(r=>{
+    r.querySelector(".tlink").onclick=()=>{ rows.forEach(x=>x.classList.remove("on")); r.classList.add("on");
+      if(player){ player.currentTime=Math.max(0,parseFloat(r.dataset.t)-5); player.play().catch(()=>{}); } };
+    const ck=r.querySelector(".ck"); if(ck) ck.onchange=count;
+    const x=r.querySelector(".tp .x"); if(x) x.onclick=async()=>{ if(await post("/match/"+MID+"/topics/"+r.dataset.topic+"/update",{op:"remove",items:[item(r)]})) reload(); };
+  });
+  if(call) call.onchange=()=>{ rows.forEach(r=>{ if(r.style.display!=="none") r.querySelector(".ck").checked=call.checked; }); count(); };
+  if(ncreate){
+    ncreate.onclick=async()=>{ const title=document.getElementById("ntitle").value.trim(); if(!title){ alert("Bitte einen Titel für das Thema eingeben."); return; }
+      if(await post("/match/"+MID+"/topics/create",{title:title,note:document.getElementById("nnote").value,items:checked().map(item)})) reload(); };
+    document.getElementById("nauto").onclick=async()=>{ if(!confirm("Alle Marker ohne Thema nach ihrer Art bündeln (je Art ein Thema)?")) return;
+      if(await post("/match/"+MID+"/topics/auto")) reload(); };
+  }
+  document.querySelectorAll(".tpc").forEach(b=>{ const tid=b.dataset.tid, url="/match/"+MID+"/topics/"+tid;
+    b.querySelectorAll("button").forEach(btn=>btn.onclick=async()=>{ const a=btn.dataset.act;
+      if(a==="show"){ fp.value=(fp.value===tid?"":tid); apply(); return; }
+      if(a==="add"){ const it=checked().map(item); if(!it.length){ alert("Erst rechts Marker anhaken."); return; } if(await post(url+"/update",{op:"add",items:it})) reload(); }
+      if(a==="edit"){ const t=prompt("Titel des Themas:",b.querySelector("h3").textContent.replace(/^\d+\.\s*/,"")); if(t===null) return;
+        const n=prompt("Notiz für den Abend (leer = keine):",(b.querySelector("p:not(.hint)")||{}).textContent||""); if(n===null) return;
+        if(await post(url+"/update",{title:t,note:n})) reload(); }
+      if(a==="up"||a==="down"){ if(await post(url+"/update",{move:a})) reload(); }
+      if(a==="del"){ if(confirm("Thema auflösen? Die Marker selbst bleiben erhalten.") && await post(url+"/delete")) reload(); }
+    }); });
+  apply();
+})();
+</script>
+</body>
+</html>

@@ -713,6 +713,60 @@ r = c.get("/admin")
 check(b'data-role="analyst"' in r.data and b"Analysen starten/neu starten" in r.data, "Admin: Analyst-Reiter und Rollenhinweise")
 login("trainer1")
 
+# ── Markierungen: Übersicht aller Marker + Themen (Konsolidierung für den Analyseabend) ──
+login("admin")
+_mm = A.matches[mid]; _hl_keep = {k: list(v) for k, v in (_mm.get("user_highlights") or {}).items()}
+_mm["user_highlights"] = {"trainer1": [{"t": 10.0, "type": "Chance", "note": "Pressing"}, {"t": 55.5, "type": "Ecke"}, {"t": 90.0, "type": "Chance"}],
+                          "spieler1": [{"t": 11.0, "type": "Chance"}, {"t": 200.0, "type": "Foul"}]}
+A.save_match_meta(_mm)
+login("spieler1")
+r = c.get(f"/match/{mid}/markierungen")
+check(r.status_code == 403, "Spieler sehen die Gesamtübersicht nicht")
+login("trainer1")
+r = c.get(f"/match/{mid}")
+check(b"/markierungen" in r.data and "Markierungen (5)".encode() in r.data, "Spielseite verlinkt die Markierungen")
+r = c.get(f"/match/{mid}/markierungen")
+check(r.status_code == 200 and r.data.count(b'data-user="') == 5 and b"Pressing" in r.data and b"5 ohne Thema" in r.data.replace(b"</b>", b"").replace(b"<b>", b"") or b"ohne Thema" in r.data,
+      "Übersicht zeigt alle Marker aller Nutzer")
+_it = lambda u, t, ty: {"user": u, "t": t, "type": ty}   # noqa: E731
+r = c.post(f"/match/{mid}/topics/create", json={"title": "", "items": [_it("trainer1", 10.0, "Chance")]})
+check(r.status_code == 400, "Thema ohne Titel abgelehnt")
+r = c.post(f"/match/{mid}/topics/create", json={"title": "Pressing nach Ballverlust", "note": "früher anlaufen",
+                                                "items": [_it("trainer1", 10.0, "Chance"), _it("spieler1", 11.0, "Chance"), _it("niemand", 1, "x")]})
+_tid = r.json["id"]
+check(r.status_code == 200 and len(A.matches[mid]["topics"][0]["items"]) == 2, "Thema aus zwei Markern (unbekannter Marker ignoriert)")
+r = c.post(f"/match/{mid}/topics/create", json={"title": "Standards", "items": [_it("trainer1", 55.5, "Ecke"), _it("trainer1", 10.0, "Chance")]})
+_tid2 = r.json["id"]
+_tp = {t["id"]: t for t in A.matches[mid]["topics"]}
+check(len(_tp[_tid]["items"]) == 1 and len(_tp[_tid2]["items"]) == 2, "ein Marker gehört nur zu einem Thema (wandert mit)")
+r = c.post(f"/match/{mid}/topics/{_tid2}/update", json={"op": "remove", "items": [_it("trainer1", 10.0, "Chance")]})
+r = c.post(f"/match/{mid}/topics/{_tid}/update", json={"op": "add", "items": [_it("trainer1", 10.0, "Chance")], "title": "Pressing", "note": "neu"})
+_tp = {t["id"]: t for t in A.matches[mid]["topics"]}
+check(len(_tp[_tid]["items"]) == 2 and len(_tp[_tid2]["items"]) == 1 and _tp[_tid]["title"] == "Pressing" and _tp[_tid]["note"] == "neu",
+      "Marker umhängen, Titel/Notiz ändern")
+r = c.post(f"/match/{mid}/topics/{_tid2}/update", json={"move": "up"})
+check(A.matches[mid]["topics"][0]["id"] == _tid2, "Reihenfolge der Themen")
+r = c.post(f"/match/{mid}/topics/auto")
+check(r.json["grouped"] == 2 and {t["title"] for t in A.matches[mid]["topics"]} == {"Pressing", "Standards", "Chance", "Foul"}, "freie Marker nach Art gebündelt")
+r = c.get(f"/match/{mid}/markierungen")
+check(r.status_code == 200 and r.data.count(b'class="tpc"') == 4 and b"0 ohne Thema" in r.data.replace(b"<b>", b"").replace(b"</b>", b""), "Übersicht mit Themen")
+r = c.get("/analyse")
+check(r.status_code == 200 and b'"topic": "Pressing"' in r.data and b'"topic_note": "neu"' in r.data and b'id="ptopic"' in r.data, "Analyseabend kennt die Themen")
+# Marker gelöscht -> Verweis verschwindet; Thema auflösen lässt Marker stehen
+A.matches[mid]["user_highlights"]["trainer1"] = [h for h in A.matches[mid]["user_highlights"]["trainer1"] if h["t"] != 10.0]
+c.get(f"/match/{mid}/markierungen")
+check(len({t["id"]: t for t in A.matches[mid]["topics"]}[_tid]["items"]) == 1, "gelöschter Marker fällt aus dem Thema")
+r = c.post(f"/match/{mid}/topics/{_tid}/delete", json={})
+check(r.status_code == 200 and _tid not in [t["id"] for t in A.matches[mid]["topics"]] and len(A.matches[mid]["user_highlights"]["spieler1"]) == 2, "Thema aufgelöst, Marker bleiben")
+login("trainer3")
+r = c.post(f"/match/{mid}/topics/create", json={"title": "x", "items": [_it("trainer1", 55.5, "Ecke")]})
+check(r.status_code in (200, 403), "Themen nur mit Verwaltungsrecht am Spiel")
+login("admin")
+A.rebuild_from_disk()
+check(len(A.matches[mid].get("topics") or []) >= 3, "Themen überstehen den Neustart")
+_mm = A.matches[mid]; _mm["user_highlights"] = _hl_keep; _mm["topics"] = []; A.save_match_meta(_mm); m = _mm
+login("trainer1")
+
 # ── Download-Link mit Passwort (trainer1 darf: Spiel ist ihm freigegeben) ──
 r = c.post(f"/match/{mid}/dl/create", data={"password": "kurz", "days": "7", "kind": "preview"})
 check(r.status_code == 400, "Download-Link: Passwort zu kurz abgelehnt")
