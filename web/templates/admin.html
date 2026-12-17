@@ -179,7 +179,7 @@
 
       <label class="f">Subdomain <span class="hint">(leer = automatisch aus dem Namen)</span></label>
       <input name="subdomain" value="{{ v.subdomain or '' }}" placeholder="z. B. skv-buettelborn" autocomplete="off" style="max-width:320px">
-      <p class="hint" style="margin:.2rem 0 0">→ {% for b in (bds or ['deine-domain.de']) %}<b>{{ v.subdomain or '<Name>' }}.{{ b }}</b>{{ ', ' if not loop.last }}{% endfor %}</p>
+      <p class="hint" style="margin:.2rem 0 0">→ {% for b in (bds or ['deine-domain.de']) %}<b>{{ v.subdomain or (v.name | subdomain_label) }}.{{ b }}</b>{{ ', ' if not loop.last }}{% endfor %}</p>
       <label class="f" style="margin-top:.5rem">Eigene Domain(s) <span class="hint">(vollständig, mehrere durch Komma; DNS und Proxy-Host müssen auf den Server zeigen)</span></label>
       <input name="domains" value="{{ (v.domains or []) | join(', ') }}" placeholder="z. B. analyse.skv-buettelborn.de" autocomplete="off" style="max-width:420px">
 
@@ -248,6 +248,9 @@
   {% if is_admin %}
   <section class="apane" data-pane="einstellungen">
     <details class="sec" open><summary>Domains</summary>
+    <p class="box" style="margin:.4rem 0">Du rufst die Seite gerade über <b>{{ host_check.host }}</b> auf →
+      {% if host_check.verein %}erkannt als <b>{{ host_check.verein }}</b> ({{ host_check.how }}){% else %}<b>kein Verein erkannt</b> — es gilt das neutrale Design bzw. das der Hauptdomain{% endif %}.
+      <span class="hint">Erwartete Adressen: {% for vid, v in vereine.items() %}{{ v.name }} = <code>{{ v.subdomain or (v.name | subdomain_label) }}.…</code>{% if v.domains %} / <code>{{ v.domains | join(', ') }}</code>{% endif %}{{ ' · ' if not loop.last }}{% endfor %}</span></p>
     <p class="hint">Die Domain(s), unter denen die Plattform läuft — mehrere durch Komma, die erste ist die Hauptdomain
       (für Links in Mails). Unter jeder Basis-Domain wird je Verein die Subdomain gebildet
       (z. B. <b>skv-buettelborn.{{ base_domain or 'deine-domain.de' }}</b>) und beim Aufruf automatisch das passende

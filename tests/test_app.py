@@ -866,6 +866,8 @@ c.post("/verein/style", data={"id": vid, "css": "", "subdomain": "skv", "sport":
 check(A.load_vereine()[vid].get("domains") == [], "Domain eines anderen Vereins nicht übernehmbar")
 r = c.get("/admin")
 check(b"spielanalyse.app" in r.data and b'name="domains"' in r.data, "Admin zeigt Domains")
+check("Du rufst die Seite gerade über <b>localhost</b>".encode() in r.data and b"kein Verein erkannt" in r.data, "Admin: Host-Prüfung")
+check("Anderer = <code>anderer.".encode() in r.data, "Admin zeigt die erwartete Subdomain auch ohne Eintrag")
 c.post("/admin/settings", data={"section": "domain", "base_domain": ""})
 
 r = c.post("/admin/settings", data={"section": "preview", "preview_enabled": "on", "preview_height": "720", "preview_mbit": "4", "preview_encoder": "cpu"})

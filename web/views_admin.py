@@ -5,7 +5,7 @@ import time
 from flask import abort, jsonify, redirect, render_template, request, url_for
 from pathlib import Path
 
-from auth import (ACTIVITY, CONSENT_STATES, _rec_has, _rec_roles, assignable_roles, audit, consent_of, cur, groups_of_player, is_admin, load_groups, load_users, load_vereine, manageable_users, require, role_of, trainers, trainers_in_verein, verein_of)
+from auth import (ACTIVITY, CONSENT_STATES, _rec_has, _rec_roles, _slug, assignable_roles, audit, consent_of, cur, groups_of_player, is_admin, load_groups, load_users, load_vereine, manageable_users, require, role_of, trainers, trainers_in_verein, verein_domains, verein_of, vid_for_host)
 from core import (MIN_PW, NUM_GPUS, PRESETS, PRESET_KEYS, PRESET_LABELS, ROLES, ROLE_HINTS, SLOTS_PER_GPU, TOTAL_SLOTS, TRACKERS, YOLO_MODELS, app, base_domain, base_domains, job_label, jobs, load_settings, matches, queue_position, save_presets, save_settings, visible_presets)
 from engine import send_mail
 from views_auth import DEFAULT_PRIVACY
@@ -16,6 +16,21 @@ import store                          # noqa: E402
 
 
 # ── Admin ────────────────────────────────────────────────────────────────────
+def _host_check():
+    """Für die Admin-Seite: welcher Verein wird am gerade aufgerufenen Host erkannt, und wodurch?"""
+    host = (request.host or "").split(":")[0].lower()
+    vereine = load_vereine()
+    vid = vid_for_host(host, vereine)
+    v = vereine.get(vid) or {}
+    how = "eigene Domain" if host in verein_domains(v) else "Subdomain"
+    return {"host": host, "verein": v.get("name") or "", "how": how}
+
+
+@app.template_filter("subdomain_label")
+def _subdomain_label(name):
+    return _slug(name)
+
+
 @app.route("/admin")
 def admin():
     mv = verein_of(cur())
@@ -49,7 +64,7 @@ def admin():
                            presets=PRESETS, preset_keys=PRESET_KEYS, trackers=TRACKERS,
                            preset_list=visible_presets(True), builtin_keys=PRESET_KEYS,
                            preset_labels=PRESET_LABELS, yolo_models=YOLO_MODELS,
-                           base_domain=base_domain(), base_domains=base_domains(), settings=st, smtp=st.get("smtp") or {},
+                           base_domain=base_domain(), base_domains=base_domains(), settings=st, host_check=_host_check(), smtp=st.get("smtp") or {},
                            total_slots=TOTAL_SLOTS, num_gpus=NUM_GPUS, slots_per_gpu=SLOTS_PER_GPU,
                            post=st.get("post") or {}, privacy_default=DEFAULT_PRIVACY)
 
